@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,7 +54,7 @@ def create_app(
     price_client = PriceFeedClient(price_feed_url, market_state) if price_feed_url.strip() else None
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI):
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.market_state = market_state
         app.state.price_feed_client = price_client
         if price_client is not None:
