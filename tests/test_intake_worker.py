@@ -18,7 +18,7 @@ class FakeBootstrap:
         self.runtime = runtime
         self.calls = 0
 
-    async def prepare_new_order(self, user_id: str) -> Any:
+    async def prepare_new_order(self, user_id: str, current_request_id: str | None = None) -> Any:
         assert user_id == "u1"
         self.calls += 1
         return self.runtime
