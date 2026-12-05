@@ -6,6 +6,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
@@ -40,10 +42,12 @@ class FakeFinancialSupabase:
         self.failed: list[dict[str, Any]] = []
         self.renewed: list[str] = []
         self.sync_versions: list[int] = []
+        self.claim_batch_sizes: list[int] = []
 
     async def claim_financial_events(
         self, worker_id: str, batch_size: int = 10, lease_seconds: int = 60,
     ) -> list[dict[str, Any]]:
+        self.claim_batch_sizes.append(batch_size)
         claimed, self.events = self.events[:batch_size], self.events[batch_size:]
         return claimed
 
@@ -51,7 +55,11 @@ class FakeFinancialSupabase:
         self, request_id: str, worker_id: str, lease_seconds: int = 60,
     ) -> dict[str, Any]:
         self.renewed.append(request_id)
-        return {"request_id": request_id, "worker_id": worker_id}
+        return {
+            "request_id": request_id,
+            "worker_id": worker_id,
+            "lease_expires_at": datetime.now(UTC).isoformat(),
+        }
 
     async def fail_financial_event(
         self, request_id: str, worker_id: str, error: str, retry_delay_seconds: int = 5,
@@ -137,6 +145,7 @@ def test_deposit_approval_is_applied_once_and_persisted(tmp_path: Path) -> None:
     receipt = store.get_financial_event_receipt("f1")
     assert receipt is not None and receipt["state"] == "completed"
     assert len(supabase.completed) == 1
+    assert supabase.claim_batch_sizes == [1]
 
 
 def test_withdrawal_request_is_rejected_without_negative_balance(tmp_path: Path) -> None:
@@ -264,3 +273,32 @@ def test_withdrawal_closes_open_and_cancels_pending_before_completion(
     assert supabase.sync_versions == [2, 3]
     assert supabase.completed[0]["p_expected_account_version"] == 3
     assert store.account_versions("u1") == (4, 4)
+
+    
+def test_financial_completion_ack_rejects_snapshot_mismatch() -> None:
+    expected_snapshot = {
+        "balance": Decimal("1005.00000000"),
+        "equity": Decimal("1005.00000000"),
+        "floating_pnl": Decimal("0E-8"),
+        "used_margin": Decimal("0E-8"),
+        "free_margin": Decimal("1005.00000000"),
+        "pending_margin": Decimal("0E-8"),
+        "margin_level": None,
+    }
+    result = {
+        "request_id": "f5",
+        "event_type": "deposit_approval",
+        "outcome": "applied",
+        "account_version": 2,
+        "account_snapshot": {**expected_snapshot, "balance": Decimal("1004.00000000")},
+    }
+
+    with pytest.raises(ValueError, match="financial_event_ack_mismatch"):
+        FinancialEventWorker._validate_ack(
+            result,
+            request_id="f5",
+            event_type="deposit_approval",
+            outcome="applied",
+            expected_version=1,
+            expected_snapshot=expected_snapshot,
+        )
