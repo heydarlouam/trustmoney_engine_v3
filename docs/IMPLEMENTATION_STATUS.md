@@ -221,6 +221,7 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 ## Bounded multi-account concurrency — 2026-12-05
 
 - Added `TM_MAX_CONCURRENT_ACCOUNTS` (default 16, allowed range 1–32) as one shared capacity limit for independent account work.
+- The Worker-facing order-intent API now signals the Intake loop immediately after the SQLite acceptance transaction commits; the loop otherwise sleeps on a wake event with a bounded polling fallback. Requests are never acknowledged before durable local acceptance.
 - Order Intake now claims a batch up to the configured capacity. The SQLite claim query selects only the oldest unresolved request for each user, so a batch can contain different users but cannot lease two requests from the same user's FIFO stream. Claimed work is processed concurrently; each request still takes the existing per-user Runtime lock before reading or mutating account state.
 - Financial Event delivery now claims a batch up to the configured capacity. The Supabase claim RPC applies the same per-user FIFO-head rule. Independent users are processed concurrently, while each account's financial event, order closure, and completion ACK remain protected by the same per-user lock. Lease renewal remains active while a withdrawal waits for fresh prices or Outbox acknowledgements.
 - Outbox delivery remains parallel across independent users and is now bounded by the same configured capacity. Its SQLite claim query preserves per-user FIFO.
