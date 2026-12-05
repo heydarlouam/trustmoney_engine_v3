@@ -220,7 +220,10 @@ class OrderIntakeWorker:
             instrument = self.instruments.get(symbol)
             if instrument is None or not instrument.enabled:
                 raise ValueError("instrument_unavailable")
-            quote = self.quotes.get_fresh(symbol, now)
+            quote = (
+                self.quotes.get_fresh(symbol, now)
+                if payload["order_type"] == "market" else None
+            )
             decision = self.processor.place_order(
                 request_id=request_id,
                 user_id=user_id,
