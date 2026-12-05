@@ -1,146 +1,74 @@
 # TrustMoney Engine V3
 
-TrustMoney Engine V3 is an **in-progress Python demo-trading engine foundation**. The intended boundary is that the Engine owns trading decisions and financial calculations, while the backend provides account/bootstrap data and receives durable result synchronization.
+TrustMoney Engine V3 is the Python authority for demo-trading decisions, account calculations, order lifecycle transitions, liquidation, and application of queued financial events. SQLite is the Engine's durable operational store; Supabase is the bootstrap/synchronization target and the source of queued user/admin financial events.
 
-> **Status: in-progress demo engine — not ready for live or demo-user trading.** The current branch implements quote-driven account valuation, account-level atomic liquidation, a durable Supabase Outbox Dispatcher, and FastAPI-managed Order Intake startup/recovery. Financial-event application, successful PostgREST service-role round trips, process fencing, and the Cloudflare Order Worker remain incomplete.
+> **Status: in-progress demo engine. Not approved for live-money or public demo-user traffic.** The trading, liquidation, financial-event, SQLite durability, outbox, recovery, and bounded-concurrency components are implemented and covered by automated tests. Full production readiness, multi-host fencing, complete live price coverage, and end-to-end financial HTTP lifecycle verification remain open.
 
-## Implemented foundation
+## Implemented and tested
 
-The following is present in the current source tree:
+- **Trading calculations:** Decimal-only commission, margin, realized/unrealized PnL, account metrics, bid/ask execution sides, instrument size/price precision, and quote freshness validation.
+- **Order lifecycle:** Market, limit, and stop order placement; pending triggers/fills; insufficient-margin pending rejection; SL/TP evaluation (SL precedence); manual close/cancel; protection modification; versioned transitions.
+- **Market processing:** BiQuote Worker WebSocket client with strict handshake and tick validation, out-of-order protection, Engine-local quote freshness, bounded tick queue, seven-symbol readiness, account-level quote gating, and atomic SQLite updates.
+- **Liquidation:** Equity <= 0 triggers account-level liquidation only when all seven symbols have fresh quotes. Open orders close at correct bid/ask, pending orders cancel, margins release, and one account-level sync event commits atomically.
+- **Financial events:** Supabase financial-event claim/lease/renew/fail/complete flow; deposit approval/rejection, withdrawal request/approval/rejection, and balance adjustment application; withdrawal closes/cancels active orders and waits for their Supabase outbox acknowledgements before final debit; prepared completion recovery handles lost remote responses.
+- **Durable local state:** SQLite WAL + FULL synchronous mode, immediate transactions, durable account snapshots, active orders, intake queue, Outbox, financial receipts, idempotency receipts, lease recovery, and terminal-order cleanup only after confirmed Supabase acknowledgement.
+- **Supabase integration:** Atomic bootstrap; order, pending-fill, and liquidation sync RPCs; financial-event RPC adapter; Decimal-preserving JSON serialization/deserialization. GitHub Actions exercises the PostgREST HTTP bootstrap/order/pending-fill/liquidation success paths and idempotent replay.
+- **Lifecycle and concurrency:** FastAPI-managed startup/shutdown; same-host single-instance SQLite process lock; bounded independent-account intake, financial, outbox and market processing; per-account mutation locks; worker-thread market evaluation; shutdown waits for in-flight account work.
+- **Capacity verification:** Deterministic stress test with 32 accounts and 96 open orders, proving a configured eight-account parallel execution cohort, snapshot/version correctness, SQLite integrity, and worker drain.
 
-- **Domain model:** instrument, quote, account snapshot, order, and lifecycle status types in `src/trustmoney_engine/domain.py`.
-- **Financial calculations:** Decimal-based commission, margin, realized/unrealized PnL, bid/ask execution-side helpers, account metrics, size checks, and quote freshness checks in `trading/calculations.py`.
-- **Trading decision layer (partial):** deterministic Market/Pending order decisions, quote-driven valuation, SL/TP ordering, and manual order mutation decisions in `trading/processor.py`.
-- **Durable intake worker:** claims accepted requests, applies place/modify/cancel/close decisions, and atomically commits the local account snapshot, changed order, request completion, and Supabase Outbox intent. FastAPI starts and stops it when Supabase server credentials are configured.
-- **SQLite durability:** WAL journal mode, FULL synchronous setting, immediate write transactions, account snapshots, local orders, request receipts, intake queue, outbox, financial-event receipts, and engine metadata in `storage/sqlite_store.py`.
-- **Request intake API:** FastAPI health endpoint and worker-token-protected order-intent intake endpoint in `api/app.py`. Accepted requests are durably recorded in SQLite; this endpoint does not itself execute trades.
-- **Runtime cache:** lazy account runtime loading and guarded idle eviction in `runtime/manager.py`.
-- **Conditional account bootstrap:** local active-order check, unresolved-work checks, Supabase bootstrap call, and basic trading-eligibility checks in `runtime/bootstrap.py`.
-- **Supabase RPC adapter:** server-side HTTP RPC methods for bootstrap, order/pending-fill/liquidation sync, and financial-event operations in `integrations/supabase.py`.
-- **Market data integration:** reconnecting BiQuote WebSocket client, strict JSON tick parsing, worker handshake validation, Engine-local freshness, out-of-order protection, and seven-symbol readiness in `marketdata/price_feed.py`, `marketdata/state.py`, and `marketdata/readiness.py`.
-- **Live Worker verification:** deployed Worker health and the actual Engine PriceFeedClient WebSocket handshake verified; 109 BTCUSD and 31 ETHUSD ticks accepted in the 30-second observation. Five symbols had no fresh tick, so global seven-symbol readiness remains false.
-- **Quote-driven account processing:** ordered bounded tick queue, per-account fresh-symbol gating, shared account mutation locks, and atomic SQLite account/order/outbox commits in `trading/market_loop.py`. Floating-PnL-only ticks do not create Supabase writes.
-- **Atomic liquidation:** Equity <= 0 triggers one account-level close/cancel decision after all seven instrument quotes are fresh. All order states, final account metrics, and one liquidation Outbox event commit in one SQLite transaction.
-- **Outbox Dispatcher:** `trading/outbox.py` routes order, pending-fill, and liquidation events to the matching Supabase RPC; it validates ACK identity/version/state and retries ambiguous responses with the exact original payload.
-- **Startup recovery:** FastAPI restores Runtime for active/unresolved accounts, starts Outbox delivery before Order Intake, and reclaims expired durable leases after restart.
-
-The implementation status checklist is maintained in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). That file is the source of truth for completed versus outstanding engine work.
-
-## Current architecture boundary
-
-The intended flow is:
+## Architecture boundaries
 
 ```text
-BiQuote
-  -> Cloudflare Price Worker / Durable Object
-  -> Python Engine
-
-Flutter
-  -> Cloudflare Order Worker
-  -> Python Engine intake API
-  -> SQLite durable state
-  -> Supabase synchronization
-
-Supabase financial events
-  -> Python Engine financial-event processing
+BiQuote -> Cloudflare Price Worker / Durable Object -> Python Engine
+Flutter -> Cloudflare Order Worker (not implemented) -> Python Engine API
+Python Engine -> SQLite durable state -> Supabase synchronization
+Supabase financial_events -> Python Engine financial-event worker
 ```
 
-This diagram describes the target architecture, **not a claim that every arrow is implemented**. Quote-driven multi-order tick commits, account-level atomic liquidation, the SQLite Outbox Dispatcher, and FastAPI-managed Order Intake/restart recovery are implemented in this repository. The Cloudflare Order Worker, financial-event application processor, multi-process fencing, and production deployment controls remain outstanding.
+- Python Engine alone makes trading and financial calculations.
+- Supabase does not receive prices and is not the order-ingress queue.
+- Cloudflare Order Worker is a future order-only gateway. It must not process deposits or withdrawals.
+- `order_events` and `liquidation_events` are completed synchronization receipts, not inbound work queues.
+- `financial_events` is the Supabase-to-Engine financial work queue.
+- SQLite account snapshots remain durable even when RAM Runtime is evicted. Terminal local order rows are removed only after matching Supabase acknowledgement.
+- One Engine process per SQLite database is enforced on the same host/local filesystem. This is not distributed multi-host fencing; do not run multiple Engine replicas against independent local databases as if they were coordinated.
+- SQLite WAL permits concurrent readers; SQLite write transactions remain serialized.
 
-SQLite preserves account snapshots and operational work across Runtime eviction. Bootstrap hydration is committed atomically with its active orders and unresolved financial-event receipts. The Supabase adapter preserves PostgreSQL numeric values as Decimal on both request and response paths. A valid HTTP success-path test against PostgREST using the deployment's service-role key remains a release gate.
+## Current release gates
+
+1. Complete deterministic and integration coverage for every financial event type, including valid PostgREST HTTP success-path and idempotency tests for the full financial lifecycle.
+2. Verify Supabase Data API exposed schemas and effective privileges, especially that `private` is not exposed. The private schema currently contains SECURITY DEFINER implementations invoked by authenticated invoker wrappers; keep their internal authorization checks and schema exposure restrictions intact.
+3. Verify the live Price Worker produces fresh ticks for all seven required symbols for a sustained observation. A prior 30-second observation confirmed the Engine handshake and ticks for BTCUSD and ETHUSD, but not the other five symbols; global readiness correctly remained false.
+4. Add deployment-level recovery drills, metrics/alerting, queue-age visibility, resource limits, and documented operational procedures.
+5. Re-run the complete CI, Supabase HTTP smoke, and capacity/recovery suite before considering the Engine complete.
+
+Do not begin Cloudflare Order Worker implementation until these Engine release gates are closed and the user explicitly approves the next phase.
 
 ## Authentication and secrets
 
-### Implemented request gate
+The internal FastAPI order-intent endpoint uses `X-Worker-Token` with constant-time comparison. This is a shared service-to-service credential, **not end-user authentication**; the future Order Worker must authenticate/authorize users before forwarding intents. The Engine's `TM_SUPABASE_SERVICE_ROLE_KEY` is server-only and must never be embedded in Flutter, browser code, or a Cloudflare Worker bundle.
 
-The current FastAPI order-intent endpoint checks the `X-Worker-Token` header using constant-time comparison against the configured `TM_ENGINE_WORKER_TOKEN` value. The token must be at least 32 characters long.
-
-This is a **shared worker-to-engine credential check**, not end-user authentication. The current API code does not validate user JWTs, identity-provider claims, or user roles. Do not expose this internal endpoint directly to untrusted clients.
-
-### Supabase credentials
-
-The configuration model includes:
-
-- `TM_SUPABASE_URL`
-- `TM_SUPABASE_SERVICE_ROLE_KEY`
-
-The Supabase adapter uses the configured service-role key for server-side RPC requests. Keep it exclusively in a trusted server environment. Never place it in Flutter, a browser, a Cloudflare Worker bundle, source control, or logs.
-
-### Configuration
-
-Settings are loaded through Pydantic Settings with the `TM_` prefix and optional local `.env` loading. The sanitized variable template is [.env.example](.env.example). Never commit real credentials.
-
-Other current settings include:
-
-- `TM_ENV`
-- `TM_DATABASE_PATH`
-- `TM_PRICE_FEED_WS_URL`
-- `TM_PRICE_STALENESS_SECONDS`
-- `TM_PRICE_STARTUP_TIMEOUT_SECONDS`
-- `TM_HTTP_HOST`
-- `TM_HTTP_PORT`
-
-`TM_PRICE_FEED_WS_URL` configures the WebSocket endpoint. The client is started by FastAPI when this value is non-empty. Startup waits up to `TM_PRICE_STARTUP_TIMEOUT_SECONDS` for all seven symbols; timeout leaves the service running but not market-ready. The optional feed token is not used because the Worker authentication header contract has not been verified.
+Required settings are documented in [.env.example](.env.example). Never commit `.env` or real credentials.
 
 ## Development
 
-### Requirements
-
-- Python `>=3.11,<3.14`
-
-### Install
+Python >=3.11,<3.14.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
-```
-
-### Configure
-
-```bash
 cp .env.example .env
-```
-
-Set a strong `TM_ENGINE_WORKER_TOKEN` and the required deployment-specific values in the local environment. Do not commit `.env`.
-
-### Run tests and quality checks
-
-```bash
 pytest
 ruff check .
 mypy src
 ```
 
-### Start the API
+Start with `uvicorn trustmoney_engine.main:app --host 127.0.0.1 --port 8080` after configuring required settings.
 
-After configuring the required environment variables:
+- `GET /health` reports process liveness.
+- `GET /ready` reports market-data readiness and is HTTP 200 only after the Worker handshake and fresh quotes for all seven symbols.
+- `POST /internal/v1/order-intents` is a shared-worker-token-protected durable intake endpoint. It returns 202 only when the Supabase-backed intake processor is configured and the request has been committed to SQLite; otherwise it returns 503.
 
-```bash
-uvicorn trustmoney_engine.main:app --host 127.0.0.1 --port 8080
-```
-
-The API currently exposes:
-
-- `GET /health` — basic process health response.
-- `GET /ready` — market-feed readiness; returns HTTP 200 only after a valid Worker handshake and fresh quotes for all seven supported symbols, otherwise HTTP 503.
-- `POST /internal/v1/order-intents` — worker-token-protected durable order-intent intake; responds with HTTP 202 when accepted.
-
-## Remaining work — do not treat as production-ready
-
-As tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), outstanding work includes:
-
-1. Financial-event application and local completion state transitions.
-2. Valid PostgREST HTTP success-path tests using the deployment service-role key.
-3. Multi-thread/process fencing and complete crash/concurrency integration tests.
-4. Cloudflare Order Worker and end-to-end authentication/authorization contract.
-
-Do not connect this foundation to real-money trading or present it as a complete trading engine.
-
-## Documentation maintenance
-
-Update this README and the implementation status document whenever implementation changes. Security and architecture claims must be supported by the actual source code and tests; planned components must remain clearly labeled as planned until implemented and verified.
-
-
-Latest verification (2026-12-05): Main CI run 47500399887 passed with 69 tests, Ruff, and strict Mypy (24 source files), after PR #2 was merged. The earlier live Engine PriceFeedClient smoke also passed. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for the observed per-symbol live feed state and remaining integration gates.
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for phase history and the current audited checklist, [docs/SUPABASE_CONTRACT.md](docs/SUPABASE_CONTRACT.md) for the RPC contract, and [docs/SUPABASE_APPLIED_STATE.md](docs/SUPABASE_APPLIED_STATE.md) for the live database audit.
