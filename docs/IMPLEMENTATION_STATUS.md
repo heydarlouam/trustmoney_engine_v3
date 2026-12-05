@@ -85,7 +85,7 @@ The worker is currently an explicitly callable processing service; it is not yet
 - Ruff: passed.
 - Mypy: passed with no issues in 21 source files.
 - Automated tests cover the supplied tick shape, Decimal parsing, invalid-message rejection, exact handshake identity, worker receive-time ordering, Engine-local freshness, all-seven-symbol readiness, and degraded HTTP readiness.
-- Live Worker smoke test run 47495499761 passed: `/health` reported `feed=live`, the WebSocket handshake identity matched, and live BTCUSD/ETHUSD ticks were received. The 30-second observation contained 64 BTCUSD ticks and 25 ETHUSD ticks; XAUUSD, XAGUSD, UKOIL, USOIL, and US30 did not emit fresh ticks during that window. The Worker had seven persisted snapshots, which are not treated as live quotes.
+- Live Engine-client smoke test run 47496102822 passed using the actual `PriceFeedClient.start()` loop: `/health` reported `feed=live`, the WebSocket opened, the exact Worker handshake completed, and the Engine callback accepted 87 BTCUSD ticks and 27 ETHUSD ticks in the 30-second observation. XAUUSD, XAGUSD, UKOIL, USOIL, and US30 did not emit fresh ticks during that window. The Worker had seven persisted snapshots, which are not treated as live quotes.
 - The live stream is confirmed, but global seven-symbol market readiness was not achieved during the observation. `GET /ready` must remain unavailable until all seven symbols have fresh live ticks.
 
 
@@ -103,8 +103,8 @@ The worker is currently an explicitly callable processing service; it is not yet
 
 ### Live Worker smoke and Phase 4 quality gate — 2026-12-05
 
-- Live Worker smoke workflow: [run 47495499761](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47495499761) — passed.
-- Engine CI: [run 47495967082](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47495967082) — passed.
+- Live Engine-client smoke workflow: [run 47496102822](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47496102822) — passed.
+- Engine CI on latest code: [run 47496154409](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47496154409) — passed.
 - pytest: 57 passed, 2 third-party deprecation warnings.
 - Ruff: passed.
 - Mypy: no issues in 23 source files.
