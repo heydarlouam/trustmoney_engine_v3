@@ -149,7 +149,9 @@ class FinancialEventWorker:
         return sum(outcomes)
 
     async def _recover_prepared_item(self, receipt: dict[str, Any]) -> int:
-        completion = receipt["completion"]
+        completion = self._normalize_completion(
+            receipt["completion"], worker_id=receipt["completion"]["p_worker_id"],
+        )
         try:
             async with self.runtimes.account_lock(receipt["user_id"]):
                 result = await self.supabase.apply_financial_event(completion)
@@ -210,11 +212,8 @@ class FinancialEventWorker:
             if receipt["state"] == "completed":
                 return
             if receipt["completion"] is not None:
-                completion = dict(receipt["completion"])
-                completion["p_worker_id"] = self.worker_id
-                self.store.prepare_financial_event_completion(
-                    request_id, user_id, event_type, payload, completion,
-                    datetime.now(UTC).isoformat(),
+                completion = self._normalize_completion(
+                    receipt["completion"], worker_id=self.worker_id,
                 )
                 await self._complete_and_ack(
                     request_id, user_id, event_type, completion,
@@ -349,6 +348,24 @@ class FinancialEventWorker:
                 extra={"request_id": request_id},
             )
 
+    @staticmethod
+    def _normalize_completion(
+        completion: dict[str, Any], *, worker_id: str,
+    ) -> dict[str, Any]:
+        # SQLite receipts can outlive an Engine upgrade. Convert the previous
+        # snapshot-based completion format without trusting its caller-computed
+        # balance or account metrics.
+        reject_reason = completion.get("p_reject_reason")
+        if reject_reason is None and completion.get("p_reason") == "withdrawal_active_orders":
+            reject_reason = "withdrawal_active_orders"
+        if reject_reason not in (None, "withdrawal_active_orders"):
+            reject_reason = None
+        return {
+            "p_request_id": completion["p_request_id"],
+            "p_worker_id": worker_id,
+            "p_expected_account_version": int(completion["p_expected_account_version"]),
+            "p_reject_reason": reject_reason,
+        }
     @staticmethod
     def _numeric_snapshot(
         snapshot: dict[str, Any], *, include_local_flags: bool = False,
