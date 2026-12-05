@@ -5,6 +5,12 @@ from typing import Any
 import httpx
 
 
+def _require_object(value: Any, error_code: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise ValueError(error_code)
+    return {key: item for key, item in value.items()}
+
+
 class SupabaseEngineClient:
     """Server-side Supabase RPC adapter. Never import this in Flutter or Worker code."""
 
@@ -32,18 +38,19 @@ class SupabaseEngineClient:
 
     async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
         result = await self.rpc("engine_bootstrap_account_v1", {"p_user_id": user_id})
-        if not isinstance(result, dict):
-            raise ValueError("invalid_engine_bootstrap_response")
-        return result
+        return _require_object(result, "invalid_engine_bootstrap_response")
 
     async def sync_order(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return await self.rpc("sync_engine_order_result_v1", {"p_sync_payload": payload})
+        result = await self.rpc("sync_engine_order_result_v1", {"p_sync_payload": payload})
+        return _require_object(result, "invalid_sync_order_response")
 
     async def sync_pending_fill(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return await self.rpc("sync_engine_pending_fill_v1", {"p_sync_payload": payload})
+        result = await self.rpc("sync_engine_pending_fill_v1", {"p_sync_payload": payload})
+        return _require_object(result, "invalid_sync_pending_fill_response")
 
     async def sync_liquidation(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return await self.rpc("sync_engine_liquidation_result_v1", {"p_sync_payload": payload})
+        result = await self.rpc("sync_engine_liquidation_result_v1", {"p_sync_payload": payload})
+        return _require_object(result, "invalid_sync_liquidation_response")
 
     async def claim_financial_events(self, worker_id: str, batch_size: int = 10,
                                      lease_seconds: int = 60) -> Any:
@@ -54,4 +61,5 @@ class SupabaseEngineClient:
         })
 
     async def complete_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return await self.rpc("engine_complete_financial_event_v1", payload)
+        result = await self.rpc("engine_complete_financial_event_v1", payload)
+        return _require_object(result, "invalid_complete_financial_event_response")
