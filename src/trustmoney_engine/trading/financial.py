@@ -10,6 +10,7 @@ from uuid import uuid4
 from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.trading.calculations import money
 from trustmoney_engine.trading.processor import OrderProcessor
 
 logger = logging.getLogger(__name__)
