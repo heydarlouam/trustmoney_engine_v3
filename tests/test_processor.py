@@ -67,7 +67,7 @@ def test_pending_buy_limit_fills_at_current_ask_and_releases_reservation(
     assert filled.entry_price == D("2000.5")
     assert filled.version == 2
     assert result.account_snapshot["pending_margin"] == "0.00000000"
-    assert result.account_snapshot["balance"] == "996"
+    assert result.account_snapshot["balance"] == "996.00000000"
 
 
 def test_stop_loss_has_precedence_over_take_profit(
@@ -160,7 +160,7 @@ def test_cancel_pending_order_releases_pending_margin(processor: OrderProcessor)
         snapshot=account(pending_margin="66.66666667"), order=pending
     )
     assert result.orders[0].status == "cancelled"
-    assert result.account_snapshot["pending_margin"] == "0"
+    assert result.account_snapshot["pending_margin"] == "0.00000000"
     assert result.orders[0].version == 2
 
 
@@ -181,7 +181,7 @@ def test_manual_close_realizes_pnl_and_releases_margin(
     assert result.orders[0].pnl == D("100.00000000")
     assert result.account_snapshot["balance"] == "1100.00000000"
     assert result.account_snapshot["floating_pnl"] == "0.00000000"
-    assert result.account_snapshot["used_margin"] == "0E-8"
+    assert result.account_snapshot["used_margin"] == "0.00000000"
 
 
 def test_modify_protection_increments_order_version(
