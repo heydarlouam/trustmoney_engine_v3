@@ -19,6 +19,27 @@ class SmokeError(RuntimeError):
     pass
 
 
+def json_dumps(value: Any) -> str:
+    """Serialize Decimal values as exact JSON numbers, never quoted strings."""
+    replacements: dict[str, str] = {}
+
+    def normalize(item: Any) -> Any:
+        if isinstance(item, Decimal):
+            token = f"__trustmoney_decimal_{len(replacements)}__"
+            replacements[token] = format(item, "f")
+            return token
+        if isinstance(item, dict):
+            return {key: normalize(child) for key, child in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [normalize(child) for child in item]
+        return item
+
+    encoded = json.dumps(normalize(value), separators=(",", ":"))
+    for token, number in replacements.items():
+        encoded = encoded.replace(json.dumps(token), number)
+    return encoded
+
+
 class SupabaseHTTP:
     def __init__(self, base_url: str, service_key: str) -> None:
         self.base_url = base_url.rstrip("/")
@@ -42,7 +63,7 @@ class SupabaseHTTP:
         data = None
         if payload is not None:
             headers["Content-Type"] = "application/json"
-            data = json.dumps(payload, separators=(",", ":"), default=str).encode()
+            data = json_dumps(payload).encode("utf-8")
         if prefer:
             headers["Prefer"] = prefer
         request = Request(
@@ -143,7 +164,6 @@ def finish_event(
     event_type: str,
     delta: Decimal,
     worker_id: str,
-    expected_transaction_status: str | None = None,
 ) -> dict[str, Any]:
     prepare_event(api, request_id, worker_id)
     current = account(api, user_id)
@@ -184,14 +204,6 @@ def finish_event(
         Decimal(str(updated["balance"])) == expected_balance,
         f"Balance mismatch after {event_type}",
     )
-    if expected_transaction_status is not None:
-        txs = rows(
-            api, "transactions",
-            f"balance_request_id=eq.{quote(request_id)}&select=status",
-        )
-        # Review request IDs and transaction request IDs differ. Transaction
-        # status is checked by transaction id in the caller when needed.
-        del txs
     return result
 
 
@@ -284,8 +296,9 @@ def main() -> int:
     cleanup_passed = False
     try:
         user_id, user_email, user_password = create_user(api, "user")
+        user_ids.append(user_id)
         admin_id, admin_email, admin_password = create_user(api, "admin")
-        user_ids.extend([user_id, admin_id])
+        user_ids.append(admin_id)
         api.request(
             "PATCH", f"/rest/v1/profiles?id=eq.{quote(admin_id)}",
             {"role": "admin", "is_active": True}, prefer="return=minimal",
