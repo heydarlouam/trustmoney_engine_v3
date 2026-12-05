@@ -101,3 +101,27 @@ def test_pending_financial_event_blocks_new_order(tmp_path: Path) -> None:
     with pytest.raises(AccountReconciliationPending, match="financial_event"):
         asyncio.run(service.prepare_new_order("u1"))
     assert fake.calls == 0
+
+
+def test_startup_restore_warms_only_accounts_with_active_or_unresolved_work(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = "2026-12-05T00:00:00+00:00"
+    store.save_account("active-user", "a1", {"balance": "10"}, 1, now)
+    store.save_order(
+        "o1", "active-user", "a1", "open", 1,
+        {"id": "o1", "status": "open"}, now,
+    )
+    store.save_account("queued-user", "a2", {"balance": "20"}, 1, now)
+    store.accept_request(
+        "r1", "queued-user", "place_order", {"request_id": "r1"}, now
+    )
+    store.save_account("idle-user", "a3", {"balance": "30"}, 1, now)
+
+    manager = RuntimeManager(store)
+    restored = manager.restore_required_runtimes()
+
+    assert restored == 2
+    assert manager.cached_user_ids() == {"active-user", "queued-user"}
+    assert store.load_account("idle-user") == {"balance": "30"}

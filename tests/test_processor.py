@@ -201,3 +201,27 @@ def test_modify_protection_increments_order_version(
     assert result.orders[0].stop_loss == D(1990)
     assert result.orders[0].take_profit == D(2020)
     assert result.account_snapshot["balance"] == "1000"
+
+
+def test_pending_fill_rejection_preserves_original_reservation_terms(
+    processor: OrderProcessor, now: datetime
+) -> None:
+    pending = Order(
+        id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
+        side="buy", order_type="limit", size=D("0.10"), status="pending",
+        leverage=300, margin=D("66.66666667"), commission=D(0),
+        pending_price=D(2001), version=1,
+    )
+    result = processor.evaluate_quotes(
+        snapshot=account(
+            balance="10", equity="10", pending_margin="66.66666667",
+            free_margin="-56.66666667",
+        ),
+        orders=[pending], quotes={"XAUUSD": quote(now)}, now=now,
+    )
+    rejected = result.orders[0]
+    assert rejected.status == "rejected"
+    assert rejected.reject_reason == "insufficient_margin"
+    assert rejected.margin == pending.margin
+    assert rejected.pending_price == pending.pending_price
+    assert result.account_snapshot["pending_margin"] == "0.00000000"

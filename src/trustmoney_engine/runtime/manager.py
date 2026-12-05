@@ -73,6 +73,14 @@ class RuntimeManager:
             self._runtimes.pop(user_id, None)
             return True
 
+    def restore_required_runtimes(self) -> int:
+        """Warm RAM only for durable accounts with active orders or unresolved work."""
+        restored = 0
+        for user_id in self.store.list_users_requiring_runtime():
+            self.get_or_load(user_id)
+            restored += 1
+        return restored
+
     def cached_user_ids(self) -> set[str]:
         with self._lock:
             return set(self._runtimes)

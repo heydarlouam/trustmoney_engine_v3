@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 from trustmoney_engine.domain import Instrument, MarketQuote, Order, OrderType, Side
 from trustmoney_engine.trading.calculations import (
@@ -45,6 +46,7 @@ def _snapshot_decimal(snapshot: Mapping[str, Any], field: str) -> Decimal:
 class OrderTransition:
     order: Order
     reason: str
+    account_snapshot: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +111,7 @@ class OrderProcessor:
                 side=side, order_type=order_type, size=size, status="open",
                 leverage=leverage, margin=required_margin, commission=fee,
                 entry_price=entry, stop_loss=stop_loss, take_profit=take_profit,
+                client_request_id=request_id,
             )
             balance = balance - fee
             used_margin += required_margin
@@ -127,6 +130,7 @@ class OrderProcessor:
                 side=side, order_type=order_type, size=size, status="pending",
                 leverage=leverage, margin=required_margin, commission=ZERO,
                 pending_price=pending_price, stop_loss=stop_loss, take_profit=take_profit,
+                client_request_id=request_id,
             )
             new_pending_margin = pending_margin + required_margin
             reason = "pending_accepted"
@@ -183,21 +187,27 @@ class OrderProcessor:
                 if available < required_margin + fee:
                     rejected = self._replace_order(
                         order, status="rejected", version=order.version + 1,
-                        margin=ZERO, commission=ZERO, pending_price=None,
+                        reject_reason="insufficient_margin",
                     )
                     updated_orders.append(rejected)
-                    transitions.append(OrderTransition(rejected, "pending_fill_insufficient_margin"))
+                    transitions.append(OrderTransition(
+                        rejected, "pending_fill_insufficient_margin",
+                        self._snapshot(snapshot, balance, floating_total, used_margin, pending_margin),
+                    ))
                     continue
                 opened = self._replace_order(
                     order, status="open", version=order.version + 1,
                     entry_price=entry, margin=required_margin, commission=fee,
-                    pending_price=None,
+                    execution_request_id=str(uuid4()), filled_at=(now or datetime.now(UTC)).isoformat(),
                 )
                 balance -= fee
                 used_margin += required_margin
                 floating_total += unrealized_pnl(order.side, order.size, entry, quote, instrument)
                 updated_orders.append(opened)
-                transitions.append(OrderTransition(opened, "pending_filled"))
+                transitions.append(OrderTransition(
+                    opened, "pending_filled",
+                    self._snapshot(snapshot, balance, floating_total, used_margin, pending_margin),
+                ))
                 continue
 
             current_pnl = unrealized_pnl(
@@ -221,7 +231,10 @@ class OrderProcessor:
             used_margin -= order.margin
             floating_total -= current_pnl
             updated_orders.append(closed)
-            transitions.append(OrderTransition(closed, exit_reason))
+            transitions.append(OrderTransition(
+                closed, exit_reason,
+                self._snapshot(snapshot, balance, floating_total, used_margin, pending_margin),
+            ))
 
         floating_total = sum(
             (
@@ -237,6 +250,88 @@ class OrderProcessor:
         updated = self._snapshot(snapshot, balance, floating_total, used_margin, pending_margin)
         return ProcessingResult(updated, tuple(updated_orders), tuple(transitions))
 
+    def current_equity(
+        self,
+        *,
+        snapshot: Mapping[str, Any],
+        orders: tuple[Order, ...] | list[Order],
+        quotes: Mapping[str, MarketQuote],
+        now: datetime | None = None,
+    ) -> Decimal:
+        """Calculate mark-to-market equity without mutating orders."""
+        floating = ZERO
+        for order in orders:
+            if order.status != "open":
+                continue
+            quote = quotes.get(order.symbol)
+            if quote is None:
+                raise ValueError("required_quote_missing")
+            self._validate_quote(quote, order.symbol, now)
+            floating += unrealized_pnl(
+                order.side, order.size, self._required(order.entry_price, "entry_price"),
+                quote, self._instrument(order.symbol),
+            )
+        return money(_snapshot_decimal(snapshot, "balance") + floating)
+
+    def liquidate_account(
+        self,
+        *,
+        snapshot: Mapping[str, Any],
+        orders: tuple[Order, ...] | list[Order],
+        quotes: Mapping[str, MarketQuote],
+        liquidation_id: str,
+        now: datetime,
+    ) -> ProcessingResult | None:
+        """Close/cancel all active orders in one deterministic account decision."""
+        equity = self.current_equity(snapshot=snapshot, orders=orders, quotes=quotes, now=now)
+        if equity > ZERO:
+            return None
+        balance = _snapshot_decimal(snapshot, "balance")
+        used_margin = _snapshot_decimal(snapshot, "used_margin")
+        pending_margin = _snapshot_decimal(snapshot, "pending_margin")
+        changed: list[Order] = []
+        transitions: list[OrderTransition] = []
+        for order in orders:
+            if order.status == "open":
+                quote = quotes[order.symbol]
+                instrument = self._instrument(order.symbol)
+                exit_price = close_execution_price(order.side, quote)
+                realized = realized_pnl(
+                    order.side, order.size,
+                    self._required(order.entry_price, "entry_price"),
+                    exit_price, instrument,
+                )
+                closed = self._replace_order(
+                    order, status="closed", version=order.version + 1,
+                    exit_price=exit_price, pnl=realized,
+                    close_reason="liquidation", cancel_reason=None, reject_reason=None,
+                    liquidation_id=liquidation_id, closed_at=now.isoformat(),
+                )
+                balance += realized
+                used_margin -= order.margin
+                changed.append(closed)
+                transitions.append(OrderTransition(closed, "liquidation"))
+            elif order.status == "pending":
+                cancelled = self._replace_order(
+                    order, status="cancelled", version=order.version + 1,
+                    cancel_reason="liquidation", close_reason=None, reject_reason=None,
+                    liquidation_id=liquidation_id,
+                )
+                pending_margin -= order.margin
+                changed.append(cancelled)
+                transitions.append(OrderTransition(cancelled, "liquidation"))
+        if used_margin < ZERO or pending_margin < ZERO:
+            raise ValueError("liquidation_margin_invariant_violation")
+        if used_margin != ZERO or pending_margin != ZERO:
+            raise ValueError("liquidation_did_not_release_all_margin")
+        updated = self._snapshot(snapshot, balance, ZERO, ZERO, ZERO)
+        updated["liquidation_status"] = "liquidated"
+        updated["liquidation_id"] = liquidation_id
+        updated["liquidated_at"] = now.isoformat()
+        if _decimal(updated["equity"], "equity") > ZERO:
+            raise ValueError("liquidation_equity_must_be_non_positive")
+        return ProcessingResult(updated, tuple(changed), tuple(transitions))
+
     def cancel_order(
         self, *, snapshot: Mapping[str, Any], order: Order
     ) -> ProcessingResult:
@@ -246,8 +341,8 @@ class OrderProcessor:
         if pending_margin < ZERO:
             raise ValueError("pending_margin_invariant_violation")
         cancelled = self._replace_order(
-            order, status="cancelled", version=order.version + 1, margin=ZERO,
-            pending_price=None,
+            order, status="cancelled", version=order.version + 1,
+            cancel_reason="manual",
         )
         updated = self._snapshot(
             snapshot, _snapshot_decimal(snapshot, "balance"),
@@ -294,7 +389,8 @@ class OrderProcessor:
             raise ValueError("used_margin_invariant_violation")
         closed = self._replace_order(
             order, status="closed", version=order.version + 1,
-            exit_price=exit_price, pnl=realized, margin=ZERO,
+            exit_price=exit_price, pnl=realized, close_reason="manual",
+            closed_at=(now or datetime.now(UTC)).isoformat(),
         )
         balance = _snapshot_decimal(snapshot, "balance") + realized
         floating = _snapshot_decimal(snapshot, "floating_pnl") - current_floating

@@ -1,8 +1,31 @@
 from __future__ import annotations
 
+import json
+from decimal import Decimal
 from typing import Any
 
 import httpx
+
+
+def _json_dumps(value: Any) -> str:
+    """Encode Decimal values as exact JSON number tokens for PostgREST."""
+    replacements: dict[str, str] = {}
+
+    def normalize(item: Any) -> Any:
+        if isinstance(item, Decimal):
+            token = f"__trustmoney_decimal_{len(replacements)}__"
+            replacements[token] = format(item, "f")
+            return token
+        if isinstance(item, dict):
+            return {key: normalize(child) for key, child in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [normalize(child) for child in item]
+        return item
+
+    encoded = json.dumps(normalize(value), separators=(",", ":"))
+    for token, number in replacements.items():
+        encoded = encoded.replace(json.dumps(token), number)
+    return encoded
 
 
 def _require_object(value: Any, error_code: str) -> dict[str, Any]:
@@ -31,7 +54,7 @@ class SupabaseEngineClient:
             response = await client.post(
                 f"{self.base_url}/rest/v1/rpc/{function_name}",
                 headers=headers,
-                json=payload,
+                content=_json_dumps(payload).encode("utf-8"),
             )
             response.raise_for_status()
             return response.json()

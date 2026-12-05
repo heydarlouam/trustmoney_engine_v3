@@ -131,3 +131,18 @@ def test_worker_retries_wrong_account_identity_without_mutating_account(
     assert result == {"claimed": 1, "completed": 0, "retried": 1}
     assert store.load_account("u1")["balance"] == "1000"
     assert store.list_active_orders("u1") == []
+
+
+def test_intake_worker_has_managed_start_and_stop_lifecycle(tmp_path: Path) -> None:
+    import asyncio
+
+    _, _, _, worker = _setup(tmp_path)
+
+    async def run() -> None:
+        await worker.start(poll_interval_seconds=0.01)
+        await asyncio.sleep(0)
+        assert worker.is_running
+        await worker.stop()
+        assert not worker.is_running
+
+    asyncio.run(run())

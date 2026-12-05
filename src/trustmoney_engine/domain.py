@@ -72,3 +72,11 @@ class Order:
     stop_loss: Decimal | None = None
     take_profit: Decimal | None = None
     version: int = 1
+    liquidation_id: str | None = None
+    close_reason: str | None = None
+    cancel_reason: str | None = None
+    reject_reason: str | None = None
+    closed_at: str | None = None
+    filled_at: str | None = None
+    execution_request_id: str | None = None
+    client_request_id: str | None = None

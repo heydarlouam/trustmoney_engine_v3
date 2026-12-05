@@ -11,13 +11,17 @@ from uuid import UUID
 from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, Field, model_validator
 
+from trustmoney_engine.integrations.supabase import SupabaseEngineClient
 from trustmoney_engine.marketdata.price_feed import PriceFeedClient
 from trustmoney_engine.marketdata.readiness import market_readiness
 from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.instruments import INSTRUMENTS
+from trustmoney_engine.trading.intake import OrderIntakeWorker
 from trustmoney_engine.trading.market_loop import AccountMarketProcessor
+from trustmoney_engine.trading.outbox import OutboxDispatcher
 from trustmoney_engine.trading.processor import OrderProcessor
 
 
@@ -52,12 +56,36 @@ def create_app(
     price_feed_url: str = "",
     price_staleness_seconds: float = 5.0,
     price_startup_timeout_seconds: float = 15.0,
+    supabase_url: str = "",
+    supabase_service_role_key: str = "",
 ) -> FastAPI:
     store = SQLiteStore(database_path)
     market_state = MarketState(price_staleness_seconds)
     runtimes = RuntimeManager(store)
     order_processor = OrderProcessor(INSTRUMENTS, price_staleness_seconds)
     market_processor = AccountMarketProcessor(store, runtimes, market_state, order_processor)
+    supabase_client = (
+        SupabaseEngineClient(supabase_url, supabase_service_role_key)
+        if supabase_url.strip() and supabase_service_role_key.strip()
+        else None
+    )
+    bootstrap = (
+        AccountBootstrapService(store, runtimes, supabase_client)
+        if supabase_client is not None
+        else None
+    )
+    intake_worker = (
+        OrderIntakeWorker(
+            store, runtimes, bootstrap, order_processor, market_state, INSTRUMENTS
+        )
+        if bootstrap is not None
+        else None
+    )
+    outbox_dispatcher = (
+        OutboxDispatcher(store, supabase_client, runtimes)
+        if supabase_client is not None
+        else None
+    )
     price_client = (
         PriceFeedClient(price_feed_url, market_state, on_quote=market_processor.notify_quote)
         if price_feed_url.strip()
@@ -69,6 +97,13 @@ def create_app(
         app.state.market_state = market_state
         app.state.price_feed_client = price_client
         app.state.market_tick_processor = market_processor
+        app.state.order_intake_worker = intake_worker
+        app.state.outbox_dispatcher = outbox_dispatcher
+        runtimes.restore_required_runtimes()
+        if outbox_dispatcher is not None:
+            await outbox_dispatcher.start()
+        if intake_worker is not None:
+            await intake_worker.start()
         if price_client is not None:
             await market_processor.start()
             await price_client.start()
@@ -81,6 +116,10 @@ def create_app(
         try:
             yield
         finally:
+            if intake_worker is not None:
+                await intake_worker.stop()
+            if outbox_dispatcher is not None:
+                await outbox_dispatcher.stop()
             if price_client is not None:
                 await price_client.stop()
                 await market_processor.stop()

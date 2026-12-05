@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,27 @@ CREATE TABLE IF NOT EXISTS engine_meta (
     value TEXT NOT NULL
 );
 """
+
+
+def _json_dumps(value: Any) -> str:
+    """Serialize Decimal values as JSON numbers without binary-float conversion."""
+    replacements: dict[str, str] = {}
+
+    def normalize(item: Any) -> Any:
+        if isinstance(item, Decimal):
+            token = f"__trustmoney_decimal_{len(replacements)}__"
+            replacements[token] = format(item, "f")
+            return token
+        if isinstance(item, dict):
+            return {key: normalize(child) for key, child in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [normalize(child) for child in item]
+        return item
+
+    encoded = json.dumps(normalize(value), separators=(",", ":"))
+    for token, number in replacements.items():
+        encoded = encoded.replace(json.dumps(token), number)
+    return encoded
 
 
 def _load_json_object(value: str) -> dict[str, Any]:
@@ -200,6 +222,31 @@ class SQLiteStore:
                 (order_id,user_id,account_id,status,version,encoded_order,now),
             )
 
+    def list_users_requiring_runtime(self) -> list[str]:
+        """Return accounts with active positions or durable work that needs recovery."""
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT DISTINCT a.user_id FROM account_snapshots AS a
+                   WHERE EXISTS (
+                       SELECT 1 FROM orders AS o
+                       WHERE o.user_id=a.user_id AND o.status IN ('open','pending')
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM intake_queue AS q
+                       WHERE q.user_id=a.user_id AND q.status<>'completed'
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM outbox AS o
+                       WHERE o.user_id=a.user_id AND o.status<>'delivered'
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM financial_event_receipts AS f
+                       WHERE f.user_id=a.user_id AND f.state<>'completed'
+                   )
+                   ORDER BY a.user_id"""
+            ).fetchall()
+            return [str(row["user_id"]) for row in rows]
+
     def list_users_with_active_orders(self) -> list[str]:
         with self.reader() as db:
             rows = db.execute(
@@ -291,7 +338,7 @@ class SQLiteStore:
                     "request_id": row["request_id"],
                     "user_id": row["user_id"],
                     "operation": row["operation"],
-                    "payload": json.loads(row["payload_json"]),
+                    "payload": json.loads(row["payload_json"], parse_float=Decimal),
                 })
         return claimed
 
@@ -357,7 +404,7 @@ class SQLiteStore:
                     "request_id": row["request_id"],
                     "user_id": row["user_id"],
                     "event_type": row["event_type"],
-                    "payload": json.loads(row["payload_json"]),
+                    "payload": json.loads(row["payload_json"], parse_float=Decimal),
                 })
         return claimed
 
@@ -416,7 +463,7 @@ class SQLiteStore:
     ) -> None:
         """Atomically commits local decision, account/order state, intake completion and sync outbox."""
         encoded_snapshot = json.dumps(account_snapshot, separators=(",", ":"))
-        encoded_payload = json.dumps(sync_payload, separators=(",", ":"))
+        encoded_payload = _json_dumps(sync_payload)
         with self.transaction() as db:
             existing_outbox = db.execute(
                 "SELECT payload_json FROM outbox WHERE request_id=?", (request_id,)
@@ -574,11 +621,92 @@ class SQLiteStore:
                         request_id,
                         user_id,
                         event_type,
-                        json.dumps(payload, separators=(",", ":")),
+                        _json_dumps(payload),
                         now,
                         now,
                     ),
                 )
+        return True
+
+    def commit_liquidation(
+        self, *, user_id: str, account_id: str, account_snapshot: dict[str, Any],
+        expected_account_version: int, expected_local_version: int, new_local_version: int,
+        changed_orders: list[dict[str, Any]], request_id: str, liquidation_id: str,
+        sync_payload: dict[str, Any], now: str,
+    ) -> bool:
+        """Atomically persist all terminal orders and one account-level sync event."""
+        if new_local_version <= expected_local_version:
+            raise ValueError("liquidation_local_version_must_increase")
+        if (sync_payload.get("request_id") != request_id
+            or sync_payload.get("liquidation_id") != liquidation_id
+            or sync_payload.get("orders") != changed_orders
+            or account_snapshot.get("liquidation_status") != "liquidated"):
+            raise ValueError("liquidation_sync_payload_invalid")
+        if not changed_orders:
+            raise ValueError("liquidation_requires_active_orders")
+        encoded_snapshot = json.dumps(account_snapshot, separators=(",", ":"))
+        encoded_payload = _json_dumps(sync_payload)
+        with self.transaction() as db:
+            existing = db.execute(
+                "SELECT user_id,event_type,payload_json FROM outbox WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if existing is not None:
+                if (existing["user_id"] == user_id
+                    and existing["event_type"] == "sync_liquidation"
+                    and existing["payload_json"] == encoded_payload):
+                    return False
+                raise ValueError("liquidation_request_id_payload_conflict")
+            account = db.execute(
+                """SELECT account_id,account_version,local_version
+                   FROM account_snapshots WHERE user_id=?""", (user_id,)
+            ).fetchone()
+            if account is None or account["account_id"] != account_id:
+                raise ValueError("liquidation_account_not_found")
+            if int(account["account_version"]) != expected_account_version:
+                raise ValueError("liquidation_supabase_version_conflict")
+            if int(account["local_version"]) != expected_local_version:
+                raise ValueError("liquidation_local_version_conflict")
+            active = db.execute(
+                """SELECT order_id FROM orders WHERE user_id=? AND account_id=?
+                   AND status IN ('open','pending') ORDER BY order_id""",
+                (user_id, account_id),
+            ).fetchall()
+            expected_ids = [str(row["order_id"]) for row in active]
+            supplied_ids = sorted(str(order["id"]) for order in changed_orders)
+            if expected_ids != supplied_ids:
+                raise ValueError("liquidation_must_include_every_active_order")
+            for order in changed_orders:
+                order_id = str(order["id"])
+                previous = db.execute(
+                    """SELECT user_id,account_id,status,version FROM orders WHERE order_id=?""",
+                    (order_id,),
+                ).fetchone()
+                if (previous is None or previous["user_id"] != user_id
+                    or previous["account_id"] != account_id
+                    or previous["status"] not in {"open", "pending"}
+                    or int(order["version"]) != int(previous["version"]) + 1):
+                    raise ValueError("liquidation_order_identity_or_version_conflict")
+                terminal = "closed" if previous["status"] == "open" else "cancelled"
+                if order["status"] != terminal or order.get("liquidation_id") != liquidation_id:
+                    raise ValueError("liquidation_order_terminal_state_invalid")
+                db.execute(
+                    """UPDATE orders SET status=?,version=?,order_json=?,updated_at=?
+                       WHERE order_id=? AND user_id=?""",
+                    (terminal, int(order["version"]),
+                     json.dumps(order, separators=(",", ":")), now, order_id, user_id),
+                )
+            db.execute(
+                """UPDATE account_snapshots SET snapshot_json=?,local_version=?,updated_at=?
+                   WHERE user_id=? AND account_id=?""",
+                (encoded_snapshot, new_local_version, now, user_id, account_id),
+            )
+            db.execute(
+                """INSERT INTO outbox(
+                       request_id,user_id,event_type,payload_json,status,next_attempt_at,created_at
+                   ) VALUES(?,?,'sync_liquidation',?,'pending',?,?)""",
+                (request_id, user_id, encoded_payload, now, now),
+            )
         return True
 
     def acknowledge_outbox(self, request_id: str, now: str,
@@ -586,7 +714,7 @@ class SQLiteStore:
         """Call only after the exact outbox payload has received a Supabase ACK."""
         with self.transaction() as db:
             row = db.execute(
-                "SELECT user_id,payload_json FROM outbox WHERE request_id=?", (request_id,)
+                "SELECT user_id,event_type,payload_json FROM outbox WHERE request_id=?", (request_id,)
             ).fetchone()
             if row is None:
                 return
@@ -611,6 +739,22 @@ class SQLiteStore:
                        WHERE user_id=? AND account_version < ?""",
                     (confirmed_version_int,now,row["user_id"],confirmed_version_int),
                 )
+            if row["event_type"] == "sync_liquidation":
+                liquidation_id = payload.get("liquidation_id")
+                if result.get("account_status") != "liquidated" or not liquidation_id:
+                    raise ValueError("invalid_liquidation_ack")
+                terminal_rows = db.execute(
+                    """SELECT order_id,order_json FROM orders
+                       WHERE user_id=? AND account_id=? AND status IN ('closed','cancelled')""",
+                    (row["user_id"], str(payload.get("account_id"))),
+                ).fetchall()
+                for terminal in terminal_rows:
+                    order_data = _load_json_object(terminal["order_json"])
+                    if order_data.get("liquidation_id") == liquidation_id:
+                        db.execute(
+                            "DELETE FROM orders WHERE order_id=? AND user_id=?",
+                            (terminal["order_id"], row["user_id"]),
+                        )
             if terminal_status in {"closed","cancelled","rejected"} and order_id:
                 db.execute(
                     "DELETE FROM orders WHERE order_id=? AND user_id=?",
