@@ -81,8 +81,8 @@ Supabase engine_apply_financial_event_v1 -> SQLite authoritative snapshot
 - PostgREST HTTP integration run `47566423225`: bootstrap, order, pending fill,
   pending modification, liquidation, financial lifecycle, retry, idempotency,
   and cleanup passed.
-- Supabase live project `trustmoney_tm`: 26 registered migrations.
-- Repository contains 10 applied migration source files; 16 original sources
+- Supabase live project `trustmoney_tm`: 27 registered migrations.
+- Repository contains 11 applied migration source files; 16 original sources
   remain missing. See `docs/SUPABASE_APPLIED_STATE.md`.
 - Post-test disposable row counts are zero; instruments remains at seven.
 
