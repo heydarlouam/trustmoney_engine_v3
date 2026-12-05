@@ -75,9 +75,9 @@ Migrations 26–28 add/harden only the service_role-only `engine_apply_financial
 - Supabase project `trustmoney_tm` is `ACTIVE_HEALTHY`.
 - `list_migrations`: 25 registered migrations.
 - Latest Engine CI run `47566423222`: 138 tests passed, Ruff passed, Mypy passed.
-- Latest PostgREST HTTP integration run `47566423225`: bootstrap, order/pending-fill,
-  pending entry/size modification, liquidation, financial lifecycle, retries,
-  idempotency, and cleanup all passed.
+- Latest PostgREST HTTP integration run `47570217331`: bootstrap, order/pending-fill,
+  pending modification, protection modification, manual close, cancel, liquidation,
+  financial lifecycle, retries, idempotency, payload guards, history query, and cleanup passed.
 - Financial HTTP coverage includes authenticated deposit request, deposit approval
   and rejection, withdrawal debit/approval/rejection, exact-once refund, admin
   balance adjustment, exhausted-event retry, and completion replay.
@@ -88,11 +88,9 @@ Migrations 26–28 add/harden only the service_role-only `engine_apply_financial
 - The private schema exposure probe previously returned HTTP 406 / PGRST106 for
   `Accept-Profile: private`, confirming that `private` is not exposed through
   the PostgREST Data API.
-- A fresh warning-threshold Supabase issue scan after migrations 22–27 returned
-  one warning: Auth leaked-password protection is disabled
-  (`auth_leaked_password_protection`). Security, performance, and health check
-  coverage all reported complete. Do not enable this Auth setting without
-  reviewing its password-policy impact and obtaining the user's approval.
+- The latest warning-threshold Supabase issue scan after migrations 26–28 returned
+  no Warning-level issues. Security, performance, and health check coverage
+  reported complete. No Auth configuration was changed.
 
 ## Migration source reproducibility gap
 
