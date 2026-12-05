@@ -108,6 +108,10 @@ class OrderIntakeWorker:
         return {"claimed": len(claimed), "completed": completed, "retried": retried}
 
     async def _process_item(self, item: dict[str, Any]) -> None:
+        async with self.runtimes.account_lock(item["user_id"]):
+            await self._process_item_locked(item)
+
+    async def _process_item_locked(self, item: dict[str, Any]) -> None:
         payload = item["payload"]
         operation = item["operation"]
         user_id = item["user_id"]
