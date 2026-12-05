@@ -1,73 +1,140 @@
 # TrustMoney Engine V3
 
-> **Project documentation status:** This is an initial project overview. The repository currently exposes no application source files for inspection, so implementation-specific behavior must be verified against the code before being documented as fact.
+TrustMoney Engine V3 is an **in-progress Python demo-trading engine foundation**. The intended boundary is that the Engine owns trading decisions and financial calculations, while the backend provides account/bootstrap data and receives durable result synchronization.
 
-## Overview
+> **Status: foundation only — not ready for live or demo-user trading.** The repository contains persistence, intake, bootstrap, API, market-state, calculation, and Supabase adapter foundations. The full order processor, price-feed connection, synchronization dispatcher, financial-event processor, and recovery/fencing work are not complete.
 
-TrustMoney Engine V3 is the repository for the third version of the TrustMoney trading engine.
+## Implemented foundation
 
-The intended role of the engine is to own trading execution and financial calculations. Persistent application data and authoritative account/order records are handled through the platform's backend services. Market-price delivery is a separate concern and should not be confused with authentication or database persistence.
+The following is present in the current source tree:
 
-## Architecture at a glance
+- **Domain model:** instrument, quote, account snapshot, order, and lifecycle status types in `src/trustmoney_engine/domain.py`.
+- **Financial calculations:** Decimal-based commission, margin, realized/unrealized PnL, bid/ask execution-side helpers, account metrics, size checks, and quote freshness checks in `trading/calculations.py`.
+- **SQLite durability:** WAL journal mode, FULL synchronous setting, immediate write transactions, account snapshots, local orders, request receipts, intake queue, outbox, financial-event receipts, and engine metadata in `storage/sqlite_store.py`.
+- **Request intake API:** FastAPI health endpoint and worker-token-protected order-intent intake endpoint in `api/app.py`. Accepted requests are durably recorded in SQLite; this endpoint does not itself execute trades.
+- **Runtime cache:** lazy account runtime loading and guarded idle eviction in `runtime/manager.py`.
+- **Conditional account bootstrap:** local active-order check, unresolved-work checks, Supabase bootstrap call, and basic trading-eligibility checks in `runtime/bootstrap.py`.
+- **Supabase RPC adapter:** server-side HTTP RPC methods for bootstrap, order/pending-fill/liquidation sync, and financial-event operations in `integrations/supabase.py`.
+- **Market state:** in-memory quote storage, receive-time ordering, freshness checks, and required-symbol readiness evaluation in `marketdata/state.py`.
 
-The following is an architectural outline, not a claim that every component is already implemented in this repository:
+The implementation status checklist is maintained in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). That file is the source of truth for completed versus outstanding engine work.
 
-- **Engine core** — trading rules, order lifecycle, account calculations, and execution decisions.
-- **Persistence integration** — communicates with the configured backend to load and persist authoritative application state.
-- **Market-data integration** — consumes market quotes from the configured price-feed service.
-- **Runtime and health** — starts and supervises application components and reports readiness.
-- **Configuration** — loads environment-specific settings without embedding secrets in source code.
+## Current architecture boundary
 
-## Authentication and authorization
+The intended flow is:
 
-### Current verified status
+```text
+BiQuote
+  -> Cloudflare Price Worker / Durable Object
+  -> Python Engine
 
-Authentication behavior has **not yet been verified from this repository's source code**. The repository currently contains no inspectable application modules or authentication documentation beyond this README.
+Flutter
+  -> Cloudflare Order Worker
+  -> Python Engine intake API
+  -> SQLite durable state
+  -> Supabase synchronization
 
-Accordingly, this document does not assume:
-- which identity provider performs end-user sign-in;
-- whether the engine validates user JWTs itself or receives already-authorized commands;
-- whether service credentials, API keys, or bearer tokens are used between services;
-- how tokens are stored, refreshed, rotated, or revoked;
-- which component enforces user roles and permissions.
+Supabase financial events
+  -> Python Engine financial-event processing
+```
 
-### Required documentation when implementation is available
+This diagram describes the target architecture, **not a claim that every arrow is implemented**. In particular, the Price Worker WebSocket client, Cloudflare Order Worker, full trading processor, outbox dispatcher, and financial-event application processor remain outstanding.
 
-The authentication design should document these boundaries explicitly:
+SQLite is designed to preserve local account snapshots and operational work across runtime-cache eviction. Supabase integration is represented by an RPC adapter and bootstrap contract; end-to-end synchronization and recovery still require implementation and integration testing.
 
-1. **Identity** — which service authenticates end users and issues their sessions or tokens.
-2. **Request authentication** — which component validates each incoming credential, including signature, issuer, audience, expiry, and permitted algorithms where applicable.
-3. **Authorization** — where user ownership, role checks, and service-level permissions are enforced.
-4. **Service-to-service access** — how the engine authenticates to backend services and how those credentials are scoped.
-5. **Credential storage** — secret source, access controls, rotation procedure, and confirmation that secrets are not committed to Git.
-6. **Token lifecycle** — issuance, expiration, refresh, revocation, and behavior when a token is missing, invalid, or expired.
-7. **Failure behavior** — fail-closed behavior and safe handling of authentication errors without logging passwords, tokens, or secret values.
+## Authentication and secrets
 
-## Configuration and secrets
+### Implemented request gate
 
-- Keep credentials out of source files, README examples, logs, and committed configuration.
-- Load secrets from the deployment environment or an approved secret manager.
-- Commit only a sanitized environment template (for example, .env.example) containing variable names and non-secret placeholders.
-- Document the purpose and required/optional status of each setting once the actual configuration model is available.
-- Rotate any credential that may have been exposed.
+The current FastAPI order-intent endpoint checks the `X-Worker-Token` header using constant-time comparison against the configured `TM_ENGINE_WORKER_TOKEN` value. The token must be at least 32 characters long.
 
-No credential names or token formats are specified here because they have not been confirmed from the repository source.
+This is a **shared worker-to-engine credential check**, not end-user authentication. The current API code does not validate user JWTs, identity-provider claims, or user roles. Do not expose this internal endpoint directly to untrusted clients.
+
+### Supabase credentials
+
+The configuration model includes:
+
+- `TM_SUPABASE_URL`
+- `TM_SUPABASE_SERVICE_ROLE_KEY`
+
+The Supabase adapter uses the configured service-role key for server-side RPC requests. Keep it exclusively in a trusted server environment. Never place it in Flutter, a browser, a Cloudflare Worker bundle, source control, or logs.
+
+### Configuration
+
+Settings are loaded through Pydantic Settings with the `TM_` prefix and optional local `.env` loading. The sanitized variable template is [.env.example](.env.example). Never commit real credentials.
+
+Other current settings include:
+
+- `TM_ENV`
+- `TM_DATABASE_PATH`
+- `TM_PRICE_FEED_WS_URL`
+- `TM_PRICE_STALENESS_SECONDS`
+- `TM_PRICE_STARTUP_TIMEOUT_SECONDS`
+- `TM_HTTP_HOST`
+- `TM_HTTP_PORT`
+
+A configured price-feed URL does not mean the WebSocket client is implemented; see the outstanding-work list.
 
 ## Development
 
-The repository's current source tree and dependency manifest were not available for inspection when this README was written. Installation, startup, lint, and test commands are therefore intentionally omitted rather than guessed.
+### Requirements
 
-Once the project files are present, add the verified commands here, including:
-- supported runtime and version;
-- dependency installation;
-- local configuration setup;
-- application startup;
-- test and quality-check commands.
+- Python `>=3.11,<3.14`
+
+### Install
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+```
+
+### Configure
+
+```bash
+cp .env.example .env
+```
+
+Set a strong `TM_ENGINE_WORKER_TOKEN` and the required deployment-specific values in the local environment. Do not commit `.env`.
+
+### Run tests and quality checks
+
+```bash
+pytest
+ruff check .
+mypy src
+```
+
+### Start the API
+
+After configuring the required environment variables:
+
+```bash
+uvicorn trustmoney_engine.main:app --host 127.0.0.1 --port 8080
+```
+
+The API currently exposes:
+
+- `GET /health` — basic process health response; it is not a full dependency/readiness check.
+- `POST /internal/v1/order-intents` — worker-token-protected durable order-intent intake; responds with HTTP 202 when accepted.
+
+## Not implemented — do not treat as production-ready
+
+As tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), outstanding work includes:
+
+1. Full trading processor and account valuation loop.
+2. Market, limit, and stop order execution lifecycle, pending triggers, and SL/TP processing.
+3. Atomic local liquidation decisions and liquidation event creation.
+4. Price Worker WebSocket client, handshake, reconnect, and seven-symbol readiness integration.
+5. Outbox dispatcher and safe recovery from ambiguous Supabase acknowledgements.
+6. Financial-event application and local completion state transitions.
+7. Startup recovery and reconciliation orchestration.
+8. Multi-thread/process fencing and complete crash/concurrency integration tests.
+9. Cloudflare Order Worker and end-to-end authentication/authorization contract.
+
+Do not connect this foundation to real-money trading or present it as a complete trading engine.
 
 ## Documentation maintenance
 
-Keep this README aligned with the implementation. When authentication or runtime behavior changes, update the relevant sections in the same change and include links to the source modules and tests that prove the behavior.
-
----
-
-**Verification note:** This README records the known project intent and clearly marks unverified implementation details. It must not be treated as a security audit or as proof that an authentication control exists.
+Update this README and the implementation status document whenever implementation changes. Security and architecture claims must be supported by the actual source code and tests; planned components must remain clearly labeled as planned until implemented and verified.
