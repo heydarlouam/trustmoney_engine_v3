@@ -124,11 +124,11 @@ Supabase-owned financial apply RPC. Their SQL sources are committed under `supab
 No new tables or columns were added.
 
 Latest verification:
-- Engine CI: 141 tests passed, Ruff passed, Mypy passed (run 47568599801).
+- Engine CI: 138 tests passed, Ruff passed, Mypy passed (run 47569172005).
 - PostgREST HTTP smoke using `engine_apply_financial_event_v1`: financial
-  lifecycle, retry, idempotency, and cleanup passed (run 47568594793).
-  Expanded insufficient-balance and local-first rejection cases are in the
-  current workflow run.
+  lifecycle, retry, idempotency, and cleanup passed (run 47569102742).
+  Expanded insufficient-balance, local-first rejection, and orphan-transaction
+guards passed in run 47569102742.
 - The latest completed smoke run cleaned its disposable records. Multiple older
   smoke runs were still executing during the most recent count; final zero-row
   verification will be repeated after the serialized workflow drains.
