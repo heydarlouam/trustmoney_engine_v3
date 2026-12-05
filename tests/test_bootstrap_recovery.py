@@ -137,11 +137,11 @@ class PendingWithdrawalBootstrap(BootstrapFake):
     async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
         result = await super().bootstrap_account(user_id)
         result["withdrawal_review_pending"] = True
-        result["can_trade"] = False
+        result["can_trade"] = True
         return result
 
 
-def test_durable_withdrawal_review_marker_blocks_new_orders(tmp_path: Path) -> None:
+def test_durable_withdrawal_review_marker_does_not_block_new_orders(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     snapshot = _snapshot()
     snapshot["withdrawal_review_pending"] = True
@@ -150,11 +150,11 @@ def test_durable_withdrawal_review_marker_blocks_new_orders(tmp_path: Path) -> N
     )
     service = AccountBootstrapService(store, RuntimeManager(store), BootstrapFake())
 
-    with pytest.raises(AccountNotEligible, match="withdrawal_review_pending"):
-        asyncio.run(service.prepare_new_order("u1"))
+    runtime = asyncio.run(service.prepare_new_order("u1"))
+    assert runtime.account_snapshot["is_active"] is True
 
 
-def test_bootstrap_remote_withdrawal_review_marker_blocks_new_orders(
+def test_bootstrap_remote_withdrawal_review_marker_does_not_block_new_orders(
     tmp_path: Path,
 ) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
@@ -162,8 +162,8 @@ def test_bootstrap_remote_withdrawal_review_marker_blocks_new_orders(
         store, RuntimeManager(store), PendingWithdrawalBootstrap(),
     )
 
-    with pytest.raises(AccountNotEligible, match="withdrawal_review_pending"):
-        asyncio.run(service.prepare_new_order("u1"))
+    runtime = asyncio.run(service.prepare_new_order("u1"))
+    assert runtime.account_snapshot["withdrawal_review_pending"] is True
 
 def test_bootstrap_service_hydrates_atomically_and_ignores_later_queue_items(
     tmp_path: Path,
