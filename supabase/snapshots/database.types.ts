@@ -749,6 +749,15 @@ export type Database = {
         }
         Returns: Json
       }
+      engine_apply_financial_event_v1: {
+        Args: {
+          p_expected_account_version: number
+          p_reject_reason?: string
+          p_request_id: string
+          p_worker_id: string
+        }
+        Returns: Json
+      }
       engine_bootstrap_account_v1: {
         Args: { p_user_id: string }
         Returns: Json
