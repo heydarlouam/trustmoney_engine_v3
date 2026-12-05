@@ -10,11 +10,9 @@ from uuid import uuid4
 from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
-from trustmoney_engine.trading.calculations import account_metrics, money
 from trustmoney_engine.trading.processor import OrderProcessor
 
 logger = logging.getLogger(__name__)
-ZERO = Decimal(0)
 SNAPSHOT_FIELDS = (
     "balance", "equity", "floating_pnl", "used_margin",
     "free_margin", "pending_margin", "margin_level",
@@ -32,7 +30,7 @@ class FinancialClient(Protocol):
     async def fail_financial_event(
         self, request_id: str, worker_id: str, error: str, retry_delay_seconds: int = 5,
     ) -> dict[str, Any]: ...
-    async def complete_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+    async def apply_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
     async def bootstrap_account(self, user_id: str) -> dict[str, Any]: ...
 
 
@@ -154,23 +152,26 @@ class FinancialEventWorker:
         completion = receipt["completion"]
         try:
             async with self.runtimes.account_lock(receipt["user_id"]):
-                result = await self.supabase.complete_financial_event(completion)
+                result = await self.supabase.apply_financial_event(completion)
                 self._validate_ack(
                     result,
                     request_id=receipt["request_id"],
                     event_type=receipt["event_type"],
-                    outcome=str(completion["p_outcome"]),
                     expected_version=int(completion["p_expected_account_version"]),
-                    expected_snapshot=completion["p_account_snapshot"],
+                )
+                account_snapshot = self._numeric_snapshot(
+                    result["account_snapshot"], include_local_flags=True,
+                )
+                version_increment = (
+                    int(result["account_version"])
+                    - int(completion["p_expected_account_version"])
                 )
                 self.store.acknowledge_financial_event(
                     receipt["request_id"], receipt["user_id"],
                     int(completion["p_expected_account_version"]),
-                    completion["p_account_snapshot"], result,
+                    account_snapshot, result,
                     datetime.now(UTC).isoformat(),
-                    version_increment=(
-                        0 if receipt["event_type"] == "withdrawal_approval" else 1
-                    ),
+                    version_increment=version_increment,
                 )
                 self.runtimes.invalidate(receipt["user_id"])
             return 1
@@ -231,39 +232,26 @@ class FinancialEventWorker:
                 if self.store.has_unresolved_outbox(user_id):
                     continue
                 runtime = self.runtimes.get_or_load(user_id)
-                outcome: str
-                reason: str | None
-                snapshot: dict[str, Any]
+                reject_reason: str | None = None
                 preexisting_order_intent = (
                     self.store.has_preexisting_order_intent(user_id, event_created_at)
                     if event_created_at is not None
                     else bool(runtime.active_orders)
                 )
                 if event_type == WITHDRAWAL_REQUEST_EVENT and preexisting_order_intent:
-                    # Reject only orders accepted before the withdrawal request.
-                    # Orders accepted later are not retroactively disqualifying.
-                    outcome, reason, snapshot = (
-                        "rejected", "withdrawal_active_orders",
-                        dict(runtime.account_snapshot),
-                    )
+                    # Supabase owns the debit/rejection decision. The Engine supplies
+                    # only its local-first ordering fact; later orders remain valid.
+                    reject_reason = "withdrawal_active_orders"
                 elif event_type == "withdrawal_rejection" and preexisting_order_intent:
-                    # The admin RPC checked remote orders under the account lock.
-                    # This catches a local-first order that had not synced yet.
+                    # Admin rejection must remain retryable until all pre-decision
+                    # local order intents have synchronized and the account is flat.
                     raise ValueError("withdrawal_rejection_order_precedes_review")
-                else:
-                    outcome, reason, snapshot = self._apply_event(
-                        event_type, payload, runtime.account_snapshot,
-                    )
                 account_version, _ = self.store.account_versions(user_id)
                 completion = {
                     "p_request_id": request_id,
                     "p_worker_id": self.worker_id,
-                    "p_outcome": outcome,
-                    "p_reason": reason,
                     "p_expected_account_version": account_version,
-                    "p_account_snapshot": self._numeric_snapshot(
-                        snapshot, include_local_flags=True,
-                    ),
+                    "p_reject_reason": reject_reason,
                 }
                 self.store.prepare_financial_event_completion(
                     request_id, user_id, event_type, payload, completion,
@@ -331,21 +319,26 @@ class FinancialEventWorker:
         self, request_id: str, user_id: str, event_type: str,
         completion: dict[str, Any],
     ) -> None:
-        result = await self.supabase.complete_financial_event(completion)
+        result = await self.supabase.apply_financial_event(completion)
         self._validate_ack(
             result,
             request_id=request_id,
             event_type=event_type,
-            outcome=str(completion["p_outcome"]),
             expected_version=int(completion["p_expected_account_version"]),
-            expected_snapshot=completion["p_account_snapshot"],
+        )
+        account_snapshot = self._numeric_snapshot(
+            result["account_snapshot"], include_local_flags=True,
+        )
+        version_increment = (
+            int(result["account_version"])
+            - int(completion["p_expected_account_version"])
         )
         self.store.acknowledge_financial_event(
             request_id, user_id,
             int(completion["p_expected_account_version"]),
-            completion["p_account_snapshot"], result,
+            account_snapshot, result,
             datetime.now(UTC).isoformat(),
-            version_increment=(0 if event_type == "withdrawal_approval" else 1),
+            version_increment=version_increment,
         )
         try:
             self.runtimes.refresh(user_id)
@@ -355,90 +348,6 @@ class FinancialEventWorker:
                 "financial_event_runtime_refresh_failed_after_ack",
                 extra={"request_id": request_id},
             )
-
-    @staticmethod
-    def _apply_event(
-        event_type: str, payload: dict[str, Any], original: dict[str, Any],
-    ) -> tuple[str, str | None, dict[str, Any]]:
-        snapshot = dict(original)
-        balance = FinancialEventWorker._decimal(snapshot, "balance")
-        floating = FinancialEventWorker._decimal(snapshot, "floating_pnl")
-        used_margin = FinancialEventWorker._decimal(snapshot, "used_margin")
-        pending_margin = FinancialEventWorker._decimal(snapshot, "pending_margin")
-        amount = FinancialEventWorker._payload_decimal(payload, "amount", default=ZERO)
-        delta = FinancialEventWorker._payload_decimal(payload, "delta", default=ZERO)
-        outcome = "applied"
-        reason: str | None = None
-
-        if event_type == "deposit_approval":
-            if amount <= ZERO:
-                raise ValueError("financial_event_amount_invalid")
-            balance += amount
-        elif event_type == "deposit_rejection":
-            pass
-        elif event_type == "withdrawal_request":
-            if amount <= ZERO:
-                raise ValueError("financial_event_amount_invalid")
-            if amount > balance:
-                outcome = "rejected"
-                reason = "insufficient_balance"
-            else:
-                balance -= amount
-        elif event_type == "withdrawal_approval":
-            if amount <= ZERO:
-                raise ValueError("financial_event_amount_invalid")
-        elif event_type == "withdrawal_rejection":
-            if amount <= ZERO:
-                raise ValueError("financial_event_amount_invalid")
-            balance += amount
-        elif event_type == "balance_adjustment":
-            if delta == ZERO:
-                raise ValueError("financial_event_delta_invalid")
-            balance += delta
-        else:
-            raise ValueError("unsupported_financial_event_type")
-
-        if balance < ZERO:
-            raise ValueError("financial_event_would_make_balance_negative")
-        # Withdrawal review does not freeze trading. Approval is status-only;
-        # rejection refunds the already-debited amount without touching any
-        # positions that may have been opened after the admin's decision.
-        snapshot["withdrawal_review_pending"] = False
-        equity, free_margin, margin_level = account_metrics(
-            money(balance), money(floating), money(used_margin), money(pending_margin),
-        )
-        snapshot.update({
-            "balance": money(balance),
-            "equity": equity,
-            "floating_pnl": money(floating),
-            "used_margin": money(used_margin),
-            "free_margin": free_margin,
-            "pending_margin": money(pending_margin),
-            "margin_level": margin_level,
-        })
-        return outcome, reason, snapshot
-
-    @staticmethod
-    def _decimal(snapshot: dict[str, Any], field: str) -> Decimal:
-        value = snapshot.get(field)
-        if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-            raise TypeError(f"financial_account_{field}_invalid")
-        result = Decimal(str(value))
-        if not result.is_finite():
-            raise ValueError(f"financial_account_{field}_invalid")
-        return result
-
-    @staticmethod
-    def _payload_decimal(
-        payload: dict[str, Any], field: str, *, default: Decimal,
-    ) -> Decimal:
-        value = payload.get(field, default)
-        if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-            raise TypeError(f"financial_event_{field}_invalid")
-        result = Decimal(str(value))
-        if not result.is_finite():
-            raise ValueError(f"financial_event_{field}_invalid")
-        return result
 
     @staticmethod
     def _numeric_snapshot(
@@ -466,17 +375,20 @@ class FinancialEventWorker:
     @staticmethod
     def _validate_ack(
         result: dict[str, Any], *, request_id: str, event_type: str,
-        outcome: str, expected_version: int, expected_snapshot: dict[str, Any],
+        expected_version: int,
     ) -> None:
+        version = result.get("account_version")
+        snapshot = result.get("account_snapshot")
         if (
             result.get("request_id") != request_id
             or result.get("event_type") != event_type
-            or result.get("outcome") != outcome
-            or result.get("account_version") != (
-                expected_version if event_type == "withdrawal_approval"
-                else expected_version + 1
-            )
-            or result.get("account_snapshot") != expected_snapshot
+            or result.get("outcome") not in {"applied", "rejected"}
+            or isinstance(version, bool)
+            or not isinstance(version, int)
+            or version not in {expected_version, expected_version + 1}
+            or not isinstance(snapshot, dict)
+            or any(field not in snapshot for field in SNAPSHOT_FIELDS)
+            or not isinstance(snapshot.get("withdrawal_review_pending"), bool)
         ):
             raise ValueError("financial_event_ack_mismatch")
 
