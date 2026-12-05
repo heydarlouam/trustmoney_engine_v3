@@ -82,7 +82,7 @@ def create_app(
         else None
     )
     outbox_dispatcher = (
-        OutboxDispatcher(store, supabase_client)
+        OutboxDispatcher(store, supabase_client, runtimes)
         if supabase_client is not None
         else None
     )

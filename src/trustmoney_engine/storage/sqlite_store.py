@@ -338,7 +338,7 @@ class SQLiteStore:
                     "request_id": row["request_id"],
                     "user_id": row["user_id"],
                     "operation": row["operation"],
-                    "payload": json.loads(row["payload_json"]),
+                    "payload": json.loads(row["payload_json"], parse_float=Decimal),
                 })
         return claimed
 

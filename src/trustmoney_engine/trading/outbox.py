@@ -5,6 +5,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 
 logger = logging.getLogger(__name__)
@@ -21,9 +22,13 @@ class OutboxSyncClient(Protocol):
 class OutboxDispatcher:
     """Delivers durable SQLite events and retries ambiguous RPC outcomes idempotently."""
 
-    def __init__(self, store: SQLiteStore, supabase: OutboxSyncClient) -> None:
+    def __init__(
+        self, store: SQLiteStore, supabase: OutboxSyncClient,
+        runtimes: RuntimeManager | None = None,
+    ) -> None:
         self.store = store
         self.supabase = supabase
+        self.runtimes = runtimes
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
         self._last_error: str | None = None
@@ -81,6 +86,9 @@ class OutboxDispatcher:
                 self.store.acknowledge_outbox(
                     request_id, datetime.now(UTC).isoformat(), result
                 )
+                if self.runtimes is not None:
+                    self.runtimes.refresh(str(item["user_id"]))
+                    self.runtimes.evict_if_idle(str(item["user_id"]))
                 self._last_error = None
                 delivered += 1
             except asyncio.CancelledError:
