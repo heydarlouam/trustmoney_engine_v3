@@ -701,6 +701,8 @@ def main() -> int:
         print("PASS: deposit approval and rejection over PostgREST HTTP.")
         print("PASS: withdrawal request/debit, approval, rejection, and exact-once refund.")
         print("PASS: admin balance adjustment, exhausted-event retry, and completion replay.")
+        print("PASS: local-first and insufficient-balance withdrawals rejected atomically.")
+        print("PASS: mismatched transaction payload and orphan transaction links rejected.")
         print("PASS: account balance and transaction states match expected financial deltas.")
     except (SmokeError, KeyError, TypeError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
