@@ -163,6 +163,16 @@ class SQLiteStore:
                 (user_id, account_id, encoded, version, local_version, now),
             )
 
+    def account_versions(self, user_id: str) -> tuple[int, int]:
+        with self.reader() as db:
+            row = db.execute(
+                "SELECT account_version,local_version FROM account_snapshots WHERE user_id=?",
+                (user_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("account_snapshot_not_found")
+            return int(row["account_version"]), int(row["local_version"])
+
     def load_account(self, user_id: str) -> dict[str, Any] | None:
         with self.reader() as db:
             row = db.execute("SELECT snapshot_json FROM account_snapshots WHERE user_id=?", (user_id,)).fetchone()
