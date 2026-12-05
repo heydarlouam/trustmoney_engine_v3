@@ -46,18 +46,28 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
         supabase_url="https://example.supabase.co",
         supabase_service_role_key="test-service-role-key",
     )
-    configured_client = TestClient(configured_app)
-    response = configured_client.post(
-        "/internal/v1/order-intents", json=body,
-        headers={"X-Worker-Token": token},
-    )
-    assert response.status_code == 202
-    assert response.json()["state"] == "accepted_for_processing"
-    configured_store = SQLiteStore(configured_db)
-    with configured_store.reader() as db:
-        assert db.execute("select count(*) from request_receipts").fetchone()[0] == 1
-        assert db.execute("select count(*) from intake_queue").fetchone()[0] == 1
-        assert db.execute("select count(*) from outbox").fetchone()[0] == 0
+    class IdleSupabase:
+        async def claim_financial_events(self, *_args: object, **_kwargs: object) -> list[dict[str, object]]:
+            return []
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: IdleSupabase())
+    try:
+        with TestClient(configured_app) as configured_client:
+            assert configured_app.state.order_intake_worker.is_running
+            response = configured_client.post(
+                "/internal/v1/order-intents", json=body,
+                headers={"X-Worker-Token": token},
+            )
+            assert response.status_code == 202
+            assert response.json()["state"] == "accepted_for_processing"
+            configured_store = SQLiteStore(configured_db)
+            with configured_store.reader() as db:
+                assert db.execute("select count(*) from request_receipts").fetchone()[0] == 1
+                assert db.execute("select count(*) from intake_queue").fetchone()[0] == 1
+                assert db.execute("select count(*) from outbox").fetchone()[0] == 0
+    finally:
+        monkeypatch.undo()
 
 def test_market_readiness_is_unavailable_without_configured_feed(tmp_path: Path) -> None:
     app = create_app(tmp_path / "engine.sqlite3", "x" * 40)
