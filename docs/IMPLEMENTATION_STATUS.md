@@ -26,8 +26,8 @@ Working branch: `work/supabase-schema-sync` (PR #4 open; not yet merged).
 
 ### Verified evidence
 
-- Engine CI run `47568599801`: 141 tests passed; Ruff and Mypy passed.
-- PostgREST HTTP integration run `47568594793`: Supabase-owned financial apply,
+- Engine CI run `47569172005`: 138 tests passed; Ruff and Mypy passed.
+- PostgREST HTTP integration run `47569102742`: Supabase-owned financial apply,
   retry, idempotency, and cleanup passed.
 - Live Supabase: 27 registered migrations; 11 migration source files in this repo;
   16 original source files still missing.
