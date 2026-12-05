@@ -113,11 +113,13 @@ class OrderIntakeWorker:
         user_id = item["user_id"]
         request_id = item["request_id"]
         now = datetime.now(UTC)
+        if self.store.has_unresolved_outbox(user_id, request_id):
+            raise RuntimeError("previous_supabase_sync_pending")
         if str(payload.get("user_id")) != user_id:
             raise ValueError("request_user_identity_mismatch")
 
         if operation == "place_order":
-            runtime = await self.bootstrap.prepare_new_order(user_id)
+            runtime = await self.bootstrap.prepare_new_order(user_id, request_id)
             account_id = str(payload.get("account_id"))
             if account_id != str(runtime.account_snapshot.get("id")):
                 raise ValueError("request_account_identity_mismatch")
