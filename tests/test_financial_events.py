@@ -8,13 +8,11 @@ from typing import Any, ClassVar
 
 import pytest
 
-from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.financial import FinancialEventWorker
 from trustmoney_engine.trading.instruments import INSTRUMENTS
-from trustmoney_engine.trading.outbox import OutboxDispatcher
 from trustmoney_engine.trading.processor import OrderProcessor
 
 
@@ -238,8 +236,8 @@ def test_prepared_completion_recovers_after_remote_commit_response_loss(
 @pytest.mark.parametrize(
     ("status", "used_margin", "pending_margin", "floating_pnl"),
     [
-        ("open", Decimal("20"), Decimal("0"), Decimal("10")),
-        ("pending", Decimal("0"), Decimal("20"), Decimal("0")),
+        ("open", Decimal(20), Decimal(0), Decimal(10)),
+        ("pending", Decimal(0), Decimal(20), Decimal(0)),
     ],
 )
 def test_withdrawal_request_rejects_active_orders_without_closing_them(
@@ -256,11 +254,11 @@ def test_withdrawal_request_rejects_active_orders_without_closing_them(
         "floating_pnl": floating_pnl,
         "used_margin": used_margin,
         "pending_margin": pending_margin,
-        "equity": Decimal("1000") + floating_pnl,
-        "free_margin": Decimal("1000") + floating_pnl - used_margin - pending_margin,
+        "equity": Decimal(1000) + floating_pnl,
+        "free_margin": Decimal(1000) + floating_pnl - used_margin - pending_margin,
         "margin_level": (
             None if used_margin == 0 else
-            (Decimal("1000") + floating_pnl) / used_margin * 100
+            (Decimal(1000) + floating_pnl) / used_margin * 100
         ),
     })
     store.save_account("u1", "a1", snapshot, 1, now.isoformat())
