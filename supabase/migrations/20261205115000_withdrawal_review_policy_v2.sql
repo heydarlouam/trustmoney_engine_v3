@@ -90,7 +90,7 @@ BEGIN
         'status','pending','engine_processing_required',true,'idempotent',false
     );
 END;
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION private.admin_review_transaction_v1(p_transaction_id uuid, p_decision text, p_request_id uuid, p_admin_note text DEFAULT NULL::text)
@@ -177,7 +177,7 @@ BEGIN
         'event_type',v_event_type,'status','queued_for_engine'
     );
 END;
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.engine_complete_financial_event_v1(p_request_id uuid, p_worker_id text, p_outcome text, p_reason text, p_expected_account_version bigint, p_account_snapshot jsonb)
