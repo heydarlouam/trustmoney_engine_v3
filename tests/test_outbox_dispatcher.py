@@ -246,7 +246,6 @@ def test_outbox_fifo_is_per_user_and_expired_lease_is_reclaimed(
     tmp_path: Path,
 ) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
-    now = datetime.now(UTC).isoformat()
     first = {
         "request_id": "fifo-1", "event_type": "place_order",
         "expected_account_version": 1,
