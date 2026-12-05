@@ -164,10 +164,13 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - This was database-side function execution and ACL validation, not a successful PostgREST HTTP round trip with the service-role key. That final valid HTTP success-path test remains a release gate.
 
 
-### PostgREST HTTP smoke workflow — 2026-12-05
+### PostgREST HTTP integration smoke workflow — 2026-12-05
 
-- Added a manually dispatched GitHub Actions workflow at `.github/workflows/supabase-postgrest-smoke.yml`.
-- The workflow reads only the repository secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; the key is never written to logs or repository files.
-- The smoke script calls `engine_bootstrap_account_v1` through the real PostgREST HTTP endpoint using a fixed UUID reserved for a nonexistent account. It checks HTTP 200 and a JSON-object response, and does not create or mutate account, order, or financial-event data.
-- Run it from GitHub Actions → Supabase PostgREST HTTP Smoke Test → Run workflow. The connector cannot dispatch a workflow run, so an operator must start this manual workflow in GitHub.
-- A passing run proves service-role HTTP routing/authentication and bootstrap RPC reachability only. It does not prove successful HTTP execution of the mutating order, pending-fill, or liquidation RPCs; those success paths remain verified only by the rollback-only database tests above. A disposable fixture plus explicit cleanup is required before attempting those mutating HTTP paths.
+- The manually dispatched workflow `.github/workflows/supabase-postgrest-smoke.yml` now exercises the actual mutating RPC success paths over PostgREST HTTP, not only bootstrap reachability.
+- It uses only the existing repository secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Credentials and response bodies are never printed.
+- The integration script creates a uniquely named disposable Auth user through the Auth Admin HTTP API. The existing Auth trigger creates its profile and trading account; the script seeds only that disposable account's starting balance through the service-role Data API.
+- It calls `engine_bootstrap_account_v1`, `sync_engine_order_result_v1` for market and pending order creation, `sync_engine_pending_fill_v1`, and `sync_engine_liquidation_result_v1` for a multi-order account liquidation (two open orders closed and one pending order cancelled).
+- Exact-payload idempotency replays are checked for order placement, pending fill, and liquidation. ACK request identity, event type, account/order identity, status, and account-version progression are validated.
+- A `finally` cleanup deletes the disposable Auth user and verifies that its profile, account, orders, order receipts, liquidation receipts, and balance-history rows are absent. The workflow fails if cleanup cannot be confirmed.
+- No schema/migration changes or permanent user fixtures are required. The test intentionally mutates only its isolated disposable account and deletes it at completion.
+- Run it from GitHub Actions → Supabase PostgREST HTTP Integration Smoke Test → Run workflow. A green run proves these selected RPC success paths and replay semantics through the real HTTP gateway. It does not replace the broader Engine tests, production crash/fencing tests, or financial-event processing work.
