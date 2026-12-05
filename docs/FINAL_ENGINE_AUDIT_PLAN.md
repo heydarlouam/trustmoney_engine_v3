@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-05  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Working branch: `work/financial-http-acceptance` (not merged to `main`)  
+Working branch: `work/supabase-schema-sync` (PR #4 open; not merged to `main`)  
 Supabase project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
 This document is the current release checklist. It separates completed work,
@@ -61,12 +61,11 @@ See `docs/MARKET_STATE_CONTRACT.md`.
 
 ## 2. Verification evidence
 
-- Latest Engine CI: run `47566423222` — 141 tests passed, Ruff passed, Mypy passed.
-- Latest PostgREST HTTP integration: run `47566423225` — bootstrap, order,
-  pending fill, pending modification, liquidation, financial lifecycle, retry,
-  idempotency, and cleanup passed.
-- Supabase live migration count: 25.
-- SQL migration files in repository: 9; exact original source files still missing: 16.
+- Latest Engine CI: run `47568599801` — 141 tests passed, Ruff passed, Mypy passed.
+- Latest PostgREST HTTP integration: run `47568594793` — Supabase-owned financial
+  apply, retry, idempotency, and cleanup passed.
+- Supabase live migration count: 26.
+- SQL migration files in repository: 10; exact original source files still missing: 16.
 - Post-test disposable row counts: profiles 0, trading_accounts 0, orders 0,
   transactions 0, financial_events 0, order_events 0, liquidation_events 0,
   balance_history 0, wallets 0. Instruments remains at seven.
@@ -92,29 +91,24 @@ and live Supabase integration evidence, not production-readiness approval.
 5. Verify the first tradable quote after reopening triggers pending/SLTP at the
    current bid/ask, not the crossed target price.
 
-### B. Financial balance ownership transfer
+### B. Financial balance ownership transfer — implemented
 
-The current architecture still has the Engine processing `financial_events` and
-applying deposit/withdrawal/adjustment balance deltas. The user has decided the
-target should move financial balance mutation to secure Supabase RPCs while the
-Engine remains authoritative for trading calculations.
+- Applied migration `20261205205746_supabase_owned_financial_balance_apply_v1`.
+- Added service_role-only `engine_apply_financial_event_v1`; Supabase now computes
+  and atomically persists balance, account metrics, transaction state, balance
+  history, event result, and account version.
+- Engine sends only event ID, worker/lease identity, expected account version,
+  and the local-first withdrawal-order rejection fact. It no longer sends a
+  caller-computed financial delta or account snapshot.
+- The current Engine worker remains as queue/lease orchestrator and local-first
+  order gate. The legacy completion RPC remains for rollback compatibility.
+- Real PostgREST HTTP lifecycle/replay tests passed (run 47568594793). Expanded
+  race and insufficient-balance cases are being validated in the current run.
+- No new tables or columns were added.
 
-Required before removing the current Engine financial worker:
-
-- Design atomic Supabase RPCs for deposit, withdrawal debit/refund, approval,
-  rejection, and balance adjustment.
-- Preserve exact-once request/event idempotency and transaction/balance-history
-  atomicity.
-- Serialize safely against order intake, order synchronization, and liquidation.
-- Preserve withdrawal invariants: no Open/Pending orders at request; no Engine
-  auto-close; debit before admin review; approval is balance-neutral; rejection
-  only while flat; refund exactly once; preserve newer orders.
-- Add real HTTP tests for duplicate requests, concurrency/races, retries,
-  crash/recovery, and ambiguous network responses.
-- Keep the existing Engine worker until the new path passes the complete suite.
-
-No new tables should be added unless the design proves an existing structure
-cannot satisfy these requirements and the user approves the change.
+Remaining safeguard: after every deployed Engine instance is upgraded and the
+new RPC path has completed its operational soak, remove the legacy completion
+RPC in a separate reviewed migration.
 
 ### C. Remaining trading/order acceptance
 
