@@ -117,10 +117,10 @@ current Engine branch until the Worker sends the handshake `marketStates` map,
 
 ## Applied migrations and live tests
 
-Live Supabase has 26 registered migrations. Migrations 22–23 fix financial
+Live Supabase has 27 registered migrations. Migrations 22–23 fix financial
 completion request-id references; migrations 24–25 enable pending-order
-size/entry-price modification; migration 26 adds the Supabase-owned financial
-apply RPC. Their SQL sources are committed under `supabase/migrations`.
+size/entry-price modification; migrations 26–27 add and harden the
+Supabase-owned financial apply RPC. Their SQL sources are committed under `supabase/migrations`.
 No new tables or columns were added.
 
 Latest verification:
