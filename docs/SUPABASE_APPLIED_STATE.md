@@ -7,7 +7,7 @@ Last verified: 2026-12-06
 
 ## Applied migrations
 
-Live `list_migrations` verification returned **27 registered migrations**.
+Live `list_migrations` verification returned **28 registered migrations**.
 
 ### Core (7)
 
@@ -41,6 +41,7 @@ Live `list_migrations` verification returned **27 registered migrations**.
 25. `20261205202251_allow_pending_order_size_transition_v1`
 26. `20261205205746_supabase_owned_financial_balance_apply_v1`
 27. `20261205210421_supabase_financial_apply_transaction_guard_v1`
+28. `20261205211011_supabase_financial_apply_payload_validation_v1`
 
 Migrations 22–23 correct two undeclared `v_request_id` references in
 `public.engine_complete_financial_event_v1`. The real financial PostgREST test
@@ -51,7 +52,7 @@ the sync RPC persists the changed size and recalculates its margin reservation;
 the local-first transition trigger still prevents size changes on open orders,
 fills, cancels, rejects, and closes.
 
-Migrations 26–27 add/harden only the service_role-only `engine_apply_financial_event_v1` RPC. It atomically calculates and applies financial balance changes in Supabase and rejects events with missing transaction links; no tables or columns were added.
+Migrations 26–28 add/harden only the service_role-only `engine_apply_financial_event_v1` RPC. It atomically calculates and applies financial balance changes, rejects missing transaction links, and validates payload amounts against the authoritative transaction row; no tables or columns were added.
 
 ## Current contract
 
@@ -95,8 +96,8 @@ Migrations 26–27 add/harden only the service_role-only `engine_apply_financial
 
 ## Migration source reproducibility gap
 
-The repository contains **11 applied SQL migration files**; the live database has
-27 registered migrations. Therefore **16 original migration SQL sources remain
+The repository contains **12 applied SQL migration files**; the live database has
+28 registered migrations. Therefore **16 original migration SQL sources remain
 missing**. The live schema is present, but a fresh project cannot be rebuilt from
 the repository migration directory alone.
 
@@ -113,6 +114,7 @@ Available source files:
 9. `20261205202251_allow_pending_order_size_transition_v1.sql`
 10. `20261205205746_supabase_owned_financial_balance_apply_v1.sql`
 11. `20261205210421_supabase_financial_apply_transaction_guard_v1.sql`
+12. `20261205211011_supabase_financial_apply_payload_validation_v1.sql`
 
 The 16 missing original sources are:
 
