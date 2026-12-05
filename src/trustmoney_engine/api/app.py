@@ -17,6 +17,7 @@ from trustmoney_engine.marketdata.readiness import market_readiness
 from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
 from trustmoney_engine.runtime.manager import RuntimeManager
+from trustmoney_engine.storage.process_lock import SQLiteProcessLock
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.intake import OrderIntakeWorker
@@ -108,8 +109,11 @@ def create_app(
         app.state.market_tick_processor = market_processor
         app.state.order_intake_worker = intake_worker
         app.state.outbox_dispatcher = outbox_dispatcher
-        runtimes.restore_required_runtimes()
+        process_lock = SQLiteProcessLock(database_path)
+        process_lock.acquire()
+        app.state.process_lock = process_lock
         try:
+            runtimes.restore_required_runtimes()
             if outbox_dispatcher is not None:
                 await outbox_dispatcher.start()
             if price_client is not None:
@@ -132,6 +136,7 @@ def create_app(
             if price_client is not None:
                 await price_client.stop()
                 await market_processor.stop()
+            process_lock.release()
 
     app = FastAPI(title="TrustMoney Engine V3", version="0.1.0", lifespan=lifespan)
 
