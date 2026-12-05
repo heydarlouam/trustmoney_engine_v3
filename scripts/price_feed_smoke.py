@@ -44,7 +44,7 @@ async def main() -> None:
             now = loop.time()
             connected_seen = connected_seen or price_client.is_connected
             handshake_seen = handshake_seen or price_client.is_handshaken
-            ready, missing_or_stale = state.readiness(set(SUPPORTED_SYMBOLS))
+            ready, _ = state.readiness(set(SUPPORTED_SYMBOLS))
             if ready:
                 if readiness_started is None:
                     readiness_started = now
@@ -59,6 +59,8 @@ async def main() -> None:
         handshake_seen = handshake_seen or price_client.is_handshaken
         await price_client.stop()
 
+    connected_at_end = price_client.is_connected
+    handshake_at_end = price_client.is_handshaken
     ready_at_end, missing_at_end = state.readiness(set(SUPPORTED_SYMBOLS))
     if readiness_started is not None:
         longest_ready_window = max(
@@ -68,6 +70,7 @@ async def main() -> None:
     print(
         "ENGINE_PRICE_CLIENT_SMOKE_RESULT "
         f"connected={connected_seen} handshake={handshake_seen} "
+        f"connected_at_end={connected_at_end} handshake_at_end={handshake_at_end} "
         f"observed_seconds={loop.time() - started:.1f} "
         f"longest_all_symbol_fresh_window={longest_ready_window:.1f} "
         f"ready_at_end={ready_at_end} missing_or_stale_at_end={missing_at_end} "
@@ -80,6 +83,8 @@ async def main() -> None:
         raise RuntimeError("engine_price_client_never_opened_websocket")
     if not handshake_seen:
         raise RuntimeError("engine_price_client_never_completed_worker_handshake")
+    if not connected_at_end or not handshake_at_end:
+        raise RuntimeError("engine_price_client_not_connected_and_handshaken_at_end")
     if missing_ticks:
         raise RuntimeError(
             "engine_price_client_missing_symbols:" + ",".join(missing_ticks)
