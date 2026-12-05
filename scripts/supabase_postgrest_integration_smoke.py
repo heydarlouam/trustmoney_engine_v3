@@ -5,7 +5,7 @@ import os
 import sys
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
