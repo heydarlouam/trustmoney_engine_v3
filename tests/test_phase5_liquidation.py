@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from trustmoney_engine.domain import Instrument, MarketQuote, Order
+from trustmoney_engine.domain import Instrument, MarketQuote, Order, Side
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.processor import OrderProcessor
 
@@ -27,7 +27,7 @@ def _processor() -> OrderProcessor:
     ],
 )
 def test_exact_zero_equity_liquidates_with_correct_close_side(
-    side: str,
+    side: Side,
     balance: str,
     bid: str,
     ask: str,
