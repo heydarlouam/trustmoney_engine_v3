@@ -200,6 +200,13 @@ class SQLiteStore:
                 (order_id,user_id,account_id,status,version,encoded_order,now),
             )
 
+    def list_users_with_active_orders(self) -> list[str]:
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT DISTINCT user_id FROM orders WHERE status IN ('open','pending') ORDER BY user_id"
+            ).fetchall()
+            return [str(row["user_id"]) for row in rows]
+
     def list_active_orders(self, user_id: str) -> list[dict[str, Any]]:
         with self.reader() as db:
             rows = db.execute(
