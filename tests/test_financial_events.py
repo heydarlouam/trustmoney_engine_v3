@@ -145,7 +145,7 @@ def test_deposit_approval_is_applied_once_and_persisted(tmp_path: Path) -> None:
     receipt = store.get_financial_event_receipt("f1")
     assert receipt is not None and receipt["state"] == "completed"
     assert len(supabase.completed) == 1
-    assert supabase.claim_batch_sizes == [1]
+    assert supabase.claim_batch_sizes == [8]
 
 
 def test_withdrawal_request_is_rejected_without_negative_balance(tmp_path: Path) -> None:
