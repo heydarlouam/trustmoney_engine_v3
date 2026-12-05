@@ -12,7 +12,6 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 ZERO = Decimal("0")
-CENT = Decimal("0.01")
 EIGHT = Decimal("0.00000001")
 INITIAL_BALANCE = Decimal("10000")
 
@@ -352,7 +351,7 @@ def main() -> int:
         liquidation_orders: list[dict[str, Any]] = []
         for original, pnl in (
             (market_order, Decimal("-1.00000000")),
-            (filled_order, Decimal("9.90000000")),
+            (filled_order, Decimal("99.00000000")),
         ):
             closed = dict(original)
             closed.update({
@@ -373,7 +372,7 @@ def main() -> int:
             "liquidation_id": liquidation_id,
         })
         liquidation_orders.append(cancelled)
-        final_balance = INITIAL_BALANCE - market_commission * 2 + Decimal("8.9")
+        final_balance = INITIAL_BALANCE - market_commission * 2 + Decimal("98.0")
         liquidation_snapshot = {
             "balance": final_balance,
             "equity": final_balance,
