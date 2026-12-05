@@ -104,7 +104,7 @@ class FinancialEventWorker:
     async def run_once(self) -> int:
         recovered = await self._recover_prepared()
         events = await self.supabase.claim_financial_events(
-            self.worker_id, batch_size=10, lease_seconds=self.lease_seconds,
+            self.worker_id, batch_size=1, lease_seconds=self.lease_seconds,
         )
         processed = 0
         for event in events:
@@ -147,6 +147,7 @@ class FinancialEventWorker:
                         event_type=receipt["event_type"],
                         outcome=str(completion["p_outcome"]),
                         expected_version=int(completion["p_expected_account_version"]),
+                        expected_snapshot=completion["p_account_snapshot"],
                     )
                     self.store.acknowledge_financial_event(
                         receipt["request_id"], receipt["user_id"],
@@ -373,9 +374,15 @@ class FinancialEventWorker:
         return str(receipt["user_id"])
 
     async def _renew_and_wait(self, request_id: str) -> None:
-        await self.supabase.renew_financial_event(
+        renewal = await self.supabase.renew_financial_event(
             request_id, self.worker_id, lease_seconds=self.lease_seconds,
         )
+        if (
+            renewal.get("request_id") != request_id
+            or renewal.get("worker_id") != self.worker_id
+            or not isinstance(renewal.get("lease_expires_at"), str)
+        ):
+            raise ValueError("financial_event_lease_renewal_ack_mismatch")
         await asyncio.sleep(min(1.0, self.poll_interval_seconds))
 
     async def _complete_and_ack(
@@ -389,6 +396,7 @@ class FinancialEventWorker:
             event_type=event_type,
             outcome=str(completion["p_outcome"]),
             expected_version=int(completion["p_expected_account_version"]),
+            expected_snapshot=completion["p_account_snapshot"],
         )
         self.store.acknowledge_financial_event(
             request_id, user_id,
@@ -507,14 +515,14 @@ class FinancialEventWorker:
     @staticmethod
     def _validate_ack(
         result: dict[str, Any], *, request_id: str, event_type: str,
-        outcome: str, expected_version: int,
+        outcome: str, expected_version: int, expected_snapshot: dict[str, Any],
     ) -> None:
         if (
             result.get("request_id") != request_id
             or result.get("event_type") != event_type
             or result.get("outcome") != outcome
             or result.get("account_version") != expected_version + 1
-            or not isinstance(result.get("account_snapshot"), dict)
+            or result.get("account_snapshot") != expected_snapshot
         ):
             raise ValueError("financial_event_ack_mismatch")
 
