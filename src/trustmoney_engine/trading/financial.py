@@ -274,6 +274,9 @@ class FinancialEventWorker:
         snapshot["profile_active"] = bool(profile.get("is_active", False))
         snapshot["profile_role"] = profile.get("role")
         snapshot["can_trade"] = bool(bootstrap.get("can_trade", False))
+        snapshot["withdrawal_review_pending"] = bool(
+            bootstrap.get("withdrawal_review_pending", False)
+        )
         self.store.save_bootstrap_state(
             user_id=user_id,
             account_id=str(account["id"]),
