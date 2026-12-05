@@ -73,7 +73,7 @@ Migrations 26–27 add/harden only the service_role-only `engine_apply_financial
 
 - Supabase project `trustmoney_tm` is `ACTIVE_HEALTHY`.
 - `list_migrations`: 25 registered migrations.
-- Latest Engine CI run `47566423222`: 141 tests passed, Ruff passed, Mypy passed.
+- Latest Engine CI run `47566423222`: 138 tests passed, Ruff passed, Mypy passed.
 - Latest PostgREST HTTP integration run `47566423225`: bootstrap, order/pending-fill,
   pending entry/size modification, liquidation, financial lifecycle, retries,
   idempotency, and cleanup all passed.
