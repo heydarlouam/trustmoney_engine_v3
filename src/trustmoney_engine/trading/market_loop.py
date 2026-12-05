@@ -173,6 +173,7 @@ class AccountMarketProcessor:
                     continue
 
                 account_version, local_version = self.store.account_versions(user_id)
+                pending_sync_count = self.store.pending_outbox_count(user_id)
                 sync_events: list[dict[str, Any]] = []
                 for index, transition in enumerate(decision.transitions):
                     request_id = str(uuid4())
@@ -185,7 +186,7 @@ class AccountMarketProcessor:
                         "operation": operation,
                         "user_id": user_id,
                         "account_id": transition.order.account_id,
-                        "expected_account_version": account_version + index,
+                        "expected_account_version": account_version + pending_sync_count + index,
                         "local_version": local_version + index + 1,
                         "account_snapshot": decision.account_snapshot,
                         "order": order_payload,
