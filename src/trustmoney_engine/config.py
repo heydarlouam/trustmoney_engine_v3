@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     price_feed_ws_url: str = ""
     price_staleness_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
     price_startup_timeout_seconds: float = Field(default=15.0, gt=0, allow_inf_nan=False)
-    max_concurrent_accounts: int = Field(default=16, ge=1, le=256)
+    max_concurrent_accounts: int = Field(default=16, ge=1, le=32)
     http_host: str = "127.0.0.1"
     http_port: int = 8080
 
