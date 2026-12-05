@@ -6,6 +6,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
+from typing import Any
 
 from trustmoney_engine.domain import Instrument, MarketQuote
 from trustmoney_engine.marketdata.state import MarketState
@@ -439,7 +440,7 @@ def test_pending_fill_insufficient_margin_syncs_rejection_without_rewriting_orde
 
 def test_market_tick_processes_independent_accounts_in_parallel_threads(
     tmp_path: Path,
-    monkeypatch: object,
+    monkeypatch: Any,
 ) -> None:
     store, _, _, processor = _setup(tmp_path)
     processor.max_concurrency = 2
