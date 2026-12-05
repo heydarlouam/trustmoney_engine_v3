@@ -240,3 +240,191 @@ def test_dispatcher_rejects_liquidation_ack_with_wrong_event_type(tmp_path: Path
         assert db.execute(
             "SELECT status FROM outbox WHERE request_id='liq-1'"
         ).fetchone()["status"] == "pending"
+
+
+def test_outbox_fifo_is_per_user_and_expired_lease_is_reclaimed(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    first = {
+        "request_id": "fifo-1", "event_type": "place_order",
+        "expected_account_version": 1,
+        "order": {"id": "o1", "status": "open"},
+    }
+    second = {
+        "request_id": "fifo-2", "event_type": "close_order",
+        "expected_account_version": 2,
+        "order": {"id": "o1", "status": "closed"},
+    }
+    other_user = {
+        "request_id": "other-user", "event_type": "place_order",
+        "expected_account_version": 1,
+        "order": {"id": "o2", "status": "open"},
+    }
+    _insert_outbox(store, "fifo-1", "u1", "sync_order", first)
+    _insert_outbox(store, "fifo-2", "u1", "sync_order", second)
+    _insert_outbox(store, "other-user", "u2", "sync_order", other_user)
+
+    claimed = store.claim_outbox(batch_size=10)
+
+    assert {item["request_id"] for item in claimed} == {"fifo-1", "other-user"}
+    assert next(item for item in claimed if item["request_id"] == "fifo-1")["payload"] == first
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE outbox SET lease_expires_at=? WHERE request_id='fifo-1'",
+            ("2000-01-01T00:00:00+00:00",),
+        )
+
+    # A fresh dispatcher/store instance sees the durable expired lease and reclaims
+    # the same immutable request rather than generating a new operation.
+    recovered = store.claim_outbox(batch_size=10)
+    assert [item["request_id"] for item in recovered] == ["fifo-1"]
+    assert recovered[0]["payload"] == first
+    with store.reader() as db:
+        row = db.execute(
+            "SELECT attempts,status FROM outbox WHERE request_id='fifo-1'"
+        ).fetchone()
+    assert row["attempts"] == 2
+    assert row["status"] == "processing"
+
+
+def test_dead_letter_is_fifo_barrier_until_explicit_retry(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    fake = FakeSupabase()
+    fake.fail_once = True
+    first = {
+        "request_id": "dead-1", "event_type": "place_order",
+        "expected_account_version": 1,
+        "order": {"id": "o1", "status": "open"},
+    }
+    second = {
+        "request_id": "dead-2", "event_type": "place_order",
+        "expected_account_version": 2,
+        "order": {"id": "o2", "status": "open"},
+    }
+    _insert_outbox(store, "dead-1", "u1", "sync_order", first)
+    _insert_outbox(store, "dead-2", "u1", "sync_order", second)
+    with store.transaction() as db:
+        db.execute("UPDATE outbox SET max_attempts=1 WHERE request_id='dead-1'")
+
+    failed = asyncio.run(OutboxDispatcher(store, fake).process_batch())
+    assert failed == {"claimed": 1, "delivered": 0, "failed": 1}
+    with store.reader() as db:
+        assert db.execute(
+            "SELECT status FROM outbox WHERE request_id='dead-1'"
+        ).fetchone()["status"] == "failed"
+    assert store.claim_outbox(batch_size=10) == []
+
+    store.retry_failed_outbox("dead-1")
+    recovered = asyncio.run(OutboxDispatcher(store, fake).process_batch())
+    assert recovered == {"claimed": 1, "delivered": 1, "failed": 0}
+    following = asyncio.run(OutboxDispatcher(store, fake).process_batch())
+    assert following == {"claimed": 1, "delivered": 1, "failed": 0}
+    assert [call[1]["request_id"] for call in fake.calls] == [
+        "dead-1", "dead-1", "dead-2"
+    ]
+
+
+def test_ambiguous_remote_commit_replays_exact_request_and_deletes_terminal_only_after_ack(
+    tmp_path: Path,
+) -> None:
+    class CommitThenTimeout(FakeSupabase):
+        def __init__(self) -> None:
+            super().__init__()
+            self.committed_request_ids: set[str] = set()
+            self.fail_after_commit = True
+
+        async def sync_order(self, payload: dict[str, Any]) -> dict[str, Any]:
+            self.calls.append(("sync_order", payload))
+            self.committed_request_ids.add(str(payload["request_id"]))
+            if self.fail_after_commit:
+                self.fail_after_commit = False
+                raise TimeoutError("response_lost_after_remote_commit")
+            result = await self._reply("sync_order", payload)
+            result["idempotent"] = payload["request_id"] in self.committed_request_ids
+            return result
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    store.save_order(
+        "o-terminal", "u1", "a1", "closed", 2,
+        {"id": "o-terminal", "status": "closed"}, now,
+    )
+    payload = {
+        "request_id": "ambiguous-1", "event_type": "close_order",
+        "expected_account_version": 1,
+        "order": {"id": "o-terminal", "status": "closed"},
+    }
+    _insert_outbox(store, "ambiguous-1", "u1", "sync_order", payload)
+    fake = CommitThenTimeout()
+    dispatcher = OutboxDispatcher(store, fake)
+
+    first = asyncio.run(dispatcher.process_batch())
+    assert first == {"claimed": 1, "delivered": 0, "failed": 1}
+    with store.reader() as db:
+        assert db.execute(
+            "SELECT status FROM orders WHERE order_id='o-terminal'"
+        ).fetchone() is not None
+        assert db.execute(
+            "SELECT status FROM outbox WHERE request_id='ambiguous-1'"
+        ).fetchone()["status"] == "pending"
+
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE outbox SET next_attempt_at=? WHERE request_id='ambiguous-1'",
+            (now,),
+        )
+    second = asyncio.run(dispatcher.process_batch())
+    assert second == {"claimed": 1, "delivered": 1, "failed": 0}
+    assert fake.calls[0][1] == fake.calls[1][1]
+    assert len(fake.committed_request_ids) == 1
+    with store.reader() as db:
+        assert db.execute(
+            "SELECT status FROM outbox WHERE request_id='ambiguous-1'"
+        ).fetchone()["status"] == "delivered"
+        assert db.execute(
+            "SELECT count(*) FROM orders WHERE order_id='o-terminal'"
+        ).fetchone()[0] == 0
+
+
+def test_runtime_refresh_failure_after_durable_ack_invalidates_cache_without_retry(
+    tmp_path: Path,
+) -> None:
+    from trustmoney_engine.runtime.manager import RuntimeManager
+
+    class BrokenRefreshRuntime(RuntimeManager):
+        def refresh(self, user_id: str) -> Any:
+            raise RuntimeError("simulated_cache_refresh_failure")
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    store.save_account("u1", "a1", {"balance": "10"}, 1, now)
+    store.save_order(
+        "o1", "u1", "a1", "closed", 2,
+        {"id": "o1", "status": "closed"}, now,
+    )
+    _insert_outbox(store, "r1", "u1", "sync_order", {
+        "request_id": "r1", "event_type": "close_order",
+        "expected_account_version": 1,
+        "order": {"id": "o1", "status": "closed"},
+    })
+    runtimes = BrokenRefreshRuntime(store)
+    runtimes.get_or_load("u1")
+
+    result = asyncio.run(
+        OutboxDispatcher(store, FakeSupabase(), runtimes).process_batch()
+    )
+
+    assert result == {"claimed": 1, "delivered": 1, "failed": 0}
+    assert runtimes.cached_user_ids() == set()
+    with store.reader() as db:
+        assert db.execute(
+            "SELECT status FROM outbox WHERE request_id='r1'"
+        ).fetchone()["status"] == "delivered"
+        assert db.execute(
+            "SELECT count(*) FROM orders WHERE order_id='o1'"
+        ).fetchone()[0] == 0
+        assert db.execute(
+            "SELECT account_version FROM account_snapshots WHERE user_id='u1'"
+        ).fetchone()["account_version"] == 2
