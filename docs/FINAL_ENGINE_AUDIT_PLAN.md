@@ -102,8 +102,8 @@ Verified:
 - Supabase issue scan returned no warning-or-higher issues after the withdrawal migration.
 
 Remaining:
-- Independently verify the Supabase Data API exposed-schema allowlist does not expose `private`. SQL role grants alone do not prove the API schema allowlist.
-- Full review of authentication boundaries, service credentials, request validation, and all SECURITY DEFINER functions.
+- The private-schema exposure check is complete: the real PostgREST smoke sent `Accept-Profile: private` and received HTTP 406 / PGRST106 (run 47519219909).
+- Full code-level review of authentication boundaries, service credentials, request validation, and all SECURITY DEFINER functions remains open.
 - Complete financial PostgREST test suite and live-price proof.
 - Final runbook, deployment rollback, backup/restore, monitoring, and alerting review.
 
@@ -141,7 +141,7 @@ Recovery plan:
 2. Build and run the real PostgREST financial lifecycle suite for deposits, withdrawals, adjustments, retry, and idempotency.
 3. Complete the order lifecycle live HTTP/race matrix and terminal-history verification.
 4. Recover the 16 original migration files; if unavailable, prepare a clearly labelled canonical schema-baseline strategy.
-5. Verify Data API schema exposure and complete the security review.
+5. Complete the remaining code-level security review; the Data API private-schema exposure check is already verified.
 6. Run outage/latency/crash recovery drills and mixed-load stress tests.
 7. Run the full acceptance suite and issue a final Engine readiness report.
 
