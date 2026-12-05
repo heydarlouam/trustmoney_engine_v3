@@ -151,7 +151,8 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - The Outbox ACK validator now requires the liquidation RPC's documented event_type=liquidation in addition to request, account, liquidation identity, status, and next account version.
 - Added regression coverage for exact PostgREST numeric decoding, atomic bootstrap rollback, later-request FIFO behavior, expired intake lease recovery, and malformed liquidation ACK rejection.
 - This hardening does not provide process fencing. Only one Engine process may run against a given SQLite database.
-- PostgREST HTTP success-path verification using the deployment service-role credential remains a release gate; SQL function execution and rollback-only database checks are not equivalent to that HTTP test.
+- A rollback-only Supabase database smoke executed the real engine_bootstrap_account_v1, engine_claim_financial_events_v1, sync_engine_order_result_v1 (market open and pending acceptance), sync_engine_pending_fill_v1, and sync_engine_liquidation_result_v1 functions. It verified successful results, account-version progression, all three sync idempotency replays, terminal order/account state, and then confirmed all temporary auth/profile/account/order/receipt rows were absent after ROLLBACK.
+- This is direct database-function execution, not an HTTP PostgREST request. PostgREST HTTP success-path verification using the deployment service-role credential remains a separate release gate.
 
 ### Supabase contract update and database verification
 
