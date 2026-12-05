@@ -278,8 +278,8 @@ def test_withdrawal_closes_open_and_cancels_pending_before_completion(
 @pytest.mark.parametrize(
     ("event_type", "amount", "expected_balance", "expected_equity", "expected_free_margin", "expected_margin_level"),
     [
-        ("withdrawal_approval", Decimal("100"), Decimal("900"), Decimal("910"), Decimal("890"), Decimal("4550")),
-        ("withdrawal_rejection", Decimal("100"), Decimal("1000"), Decimal("1010"), Decimal("990"), Decimal("5050")),
+        ("withdrawal_approval", Decimal(100), Decimal(900), Decimal(910), Decimal(890), Decimal(4550)),
+        ("withdrawal_rejection", Decimal(100), Decimal(1000), Decimal(1010), Decimal(990), Decimal(5050)),
     ],
 )
 def test_withdrawal_review_does_not_close_new_positions(
