@@ -145,11 +145,14 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
     token = "x" * 40
     database = tmp_path / "engine.sqlite3"
     store = SQLiteStore(database)
+    user_id = str(uuid4())
+    account_id = str(uuid4())
+    order_id = str(uuid4())
     now = datetime.now(UTC).isoformat()
     store.save_account(
-        "u1", "a1",
+        user_id, account_id,
         {
-            "id": "a1", "balance": "1000", "equity": "1000",
+            "id": account_id, "balance": "1000", "equity": "1000",
             "floating_pnl": "0", "used_margin": "66.66666667",
             "free_margin": "933.33333333", "pending_margin": "0",
             "margin_level": "1500", "leverage": 300,
@@ -159,14 +162,14 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
         1, now,
     )
     order = {
-        "id": "o1", "user_id": "u1", "account_id": "a1",
+        "id": order_id, "user_id": user_id, "account_id": account_id,
         "symbol": "XAUUSD", "side": "buy", "order_type": "market",
         "size": "0.10", "status": "open", "leverage": 300,
         "margin": "66.66666667", "commission": "4", "pnl": "0",
         "pending_price": None, "entry_price": "2000", "exit_price": None,
         "stop_loss": None, "take_profit": None, "version": 1,
     }
-    store.save_order("o1", "u1", "a1", "open", 1, order, now)
+    store.save_order(order_id, user_id, account_id, "open", 1, order, now)
 
     class IdleSupabase:
         async def claim_financial_events(
@@ -212,15 +215,15 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
         close_response = client.post(
             "/internal/v1/order-intents",
             json={
-                "request_id": str(uuid4()), "user_id": "u1", "account_id": "a1",
-                "operation": "close_order", "order_id": "o1",
+                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
+                "operation": "close_order", "order_id": order_id,
             },
             headers={"X-Worker-Token": token},
         )
         market_response = client.post(
             "/internal/v1/order-intents",
             json={
-                "request_id": str(uuid4()), "user_id": "u1", "account_id": "a1",
+                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
                 "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
                 "order_type": "market", "size": "0.01",
             },
