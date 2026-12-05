@@ -103,7 +103,7 @@ class OutboxDispatcher:
                     try:
                         self.runtimes.refresh(user_id)
                         self.runtimes.evict_if_idle(user_id)
-                    except Exception:  # noqa: BLE001 - reload from SQLite on next access
+                    except Exception:
                         self.runtimes.invalidate(user_id)
                         logger.exception(
                             "supabase_outbox_runtime_refresh_failed_after_ack",
