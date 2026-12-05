@@ -85,8 +85,11 @@ No new Supabase tables or columns were added by migrations 22–25.
 - The private schema exposure probe previously returned HTTP 406 / PGRST106 for
   `Accept-Profile: private`, confirming that `private` is not exposed through
   the PostgREST Data API.
-- The latest warning-threshold Supabase advisory scan has not yet been rerun
-  after migrations 22–25; this remains an audit task.
+- A fresh warning-threshold Supabase issue scan after migrations 22–25 returned
+  one warning: Auth leaked-password protection is disabled
+  (`auth_leaked_password_protection`). Security, performance, and health check
+  coverage all reported complete. Do not enable this Auth setting without
+  reviewing its password-policy impact and obtaining the user's approval.
 
 ## Migration source reproducibility gap
 
