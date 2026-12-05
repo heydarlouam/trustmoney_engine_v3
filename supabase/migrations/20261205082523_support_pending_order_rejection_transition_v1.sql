@@ -216,5 +216,4 @@ BEGIN
 
   RAISE EXCEPTION 'Unsupported order state transition: % -> %',OLD.status,NEW.status;
 END;
-$function$
-
+$function$;
