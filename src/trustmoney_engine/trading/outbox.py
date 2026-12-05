@@ -25,7 +25,12 @@ class OutboxDispatcher:
     def __init__(
         self, store: SQLiteStore, supabase: OutboxSyncClient,
         runtimes: RuntimeManager | None = None,
+        *,
+        max_concurrency: int = 16,
     ) -> None:
+        if max_concurrency < 1 or max_concurrency > 256:
+            raise ValueError("outbox_max_concurrency_invalid")
+        self.max_concurrency = max_concurrency
         self.store = store
         self.supabase = supabase
         self.runtimes = runtimes
@@ -75,7 +80,11 @@ class OutboxDispatcher:
                 await asyncio.sleep(poll_interval_seconds)
 
     async def process_batch(self, batch_size: int = 10) -> dict[str, int]:
-        claimed = self.store.claim_outbox(batch_size=batch_size)
+        if batch_size < 1 or batch_size > 50:
+            raise ValueError("outbox_batch_size_invalid")
+        claimed = self.store.claim_outbox(
+            batch_size=min(batch_size, self.max_concurrency),
+        )
         results = await asyncio.gather(*(self._process_item(item) for item in claimed))
         return {
             "claimed": len(claimed),
