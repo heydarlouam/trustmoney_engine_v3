@@ -970,10 +970,11 @@ class SQLiteStore:
                        SELECT 1 FROM orders AS o
                        JOIN intake_queue AS q
                          ON q.request_id=o.order_id AND q.user_id=o.user_id
-                       WHERE o.user_id=? AND o.status IN ('open','pending')
-                         AND q.operation='place_order' AND q.created_at<=?
+                       WHERE o.user_id=? AND q.operation='place_order'
+                         AND q.created_at<=?
+                         AND (o.status IN ('open','pending') OR o.updated_at>?)
                    ) AS exists_before""",
-                (user_id, before, user_id, before),
+                (user_id, before, user_id, before, before),
             ).fetchone()
             return bool(row["exists_before"])
 
