@@ -10,7 +10,7 @@ REQUIRED_SYMBOLS: Final[frozenset[str]] = SUPPORTED_SYMBOLS
 
 def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict[str, object]:
     """Report transport, handshake, quote freshness, and market-session readiness."""
-    empty = {
+    empty: dict[str, list[str]] = {
         "missing_symbols": [],
         "stale_symbols": [],
         "closed_symbols": [],
