@@ -344,6 +344,43 @@ def main() -> int:
             version=5, idempotent=False, order_id=pending2_id, order_status="pending",
         )
 
+        # A pending order may change both its entry price and size. Margin
+        # reservation must be recalculated and persisted with the new terms.
+        modified_request = str(uuid.uuid4())
+        modified_margin = decimal_round(Decimal("0.02") * 100 * Decimal(1700) / 300)
+        modified_pending_order = dict(pending2_order)
+        modified_pending_order.update({
+            "size": Decimal("0.02"),
+            "pending_price": Decimal(1700),
+            "margin": modified_margin,
+            "version": 2,
+        })
+        modified_snapshot = account_snapshot(
+            INITIAL_BALANCE - market_commission * 2,
+            market_margin + pending_margin,
+            modified_margin,
+        )
+        modified_payload = {
+            "request_id": modified_request, "user_id": user_id,
+            "account_id": account_id, "expected_account_version": 5,
+            "event_type": "modify_order", "order": modified_pending_order,
+            "account_snapshot": modified_snapshot, "local_version": 6,
+        }
+        modified_ack = api.rpc(
+            "sync_engine_order_result_v1", {"p_sync_payload": modified_payload}
+        )
+        assert_ack(
+            modified_ack, request_id=modified_request, event_type="modify_order",
+            version=6, idempotent=False, order_id=pending2_id, order_status="pending",
+        )
+        modified_replay = api.rpc(
+            "sync_engine_order_result_v1", {"p_sync_payload": modified_payload}
+        )
+        assert_ack(
+            modified_replay, request_id=modified_request, event_type="modify_order",
+            version=6, idempotent=True, order_id=pending2_id, order_status="pending",
+        )
+
         liquidation_id = str(uuid.uuid4())
         liquidation_request = str(uuid.uuid4())
         close_time = datetime.now(UTC).isoformat()
@@ -364,11 +401,11 @@ def main() -> int:
                 "closed_at": close_time,
             })
             liquidation_orders.append(closed)
-        cancelled = dict(pending2_order)
+        cancelled = dict(modified_pending_order)
         cancelled.update({
             "status": "cancelled",
             "cancel_reason": "liquidation",
-            "version": 2,
+            "version": 3,
             "liquidation_id": liquidation_id,
         })
         liquidation_orders.append(cancelled)
@@ -386,7 +423,7 @@ def main() -> int:
             "request_id": liquidation_request,
             "user_id": user_id,
             "account_id": account_id,
-            "expected_account_version": 5,
+            "expected_account_version": 6,
             "liquidation_id": liquidation_id,
             "orders": liquidation_orders,
             "account_snapshot": liquidation_snapshot,
@@ -400,22 +437,23 @@ def main() -> int:
         require(liquidation_ack.get("liquidation_id") == liquidation_id, "Liquidation ACK id mismatch")
         require(liquidation_ack.get("event_type") == "liquidation", "Liquidation ACK event mismatch")
         require(liquidation_ack.get("account_status") == "liquidated", "Liquidation status mismatch")
-        require(liquidation_ack.get("account_version") == 6, "Liquidation account version mismatch")
+        require(liquidation_ack.get("account_version") == 7, "Liquidation account version mismatch")
         require(liquidation_ack.get("idempotent") is False, "Unexpected first liquidation replay flag")
         liquidation_replay = api.rpc(
             "sync_engine_liquidation_result_v1",
             {"p_sync_payload": liquidation_payload},
         )
         require(liquidation_replay.get("idempotent") is True, "Liquidation replay was not idempotent")
-        require(liquidation_replay.get("account_version") == 6, "Liquidation replay changed version")
+        require(liquidation_replay.get("account_version") == 7, "Liquidation replay changed version")
 
         test_passed = True
         print("PASS: disposable Auth user and account created through real Supabase HTTP APIs.")
         print("PASS: engine_bootstrap_account_v1 returned a valid tradable account.")
         print("PASS: sync_engine_order_result_v1 accepted market and pending orders; exact replay was idempotent.")
         print("PASS: sync_engine_pending_fill_v1 accepted pending fill; exact replay was idempotent.")
+        print("PASS: pending order size/price modification recalculated margin and exact replay was idempotent.")
         print("PASS: sync_engine_liquidation_result_v1 atomically closed two open orders and cancelled one pending order.")
-        print("PASS: liquidation exact replay was idempotent; account version remained 6.")
+        print("PASS: liquidation exact replay was idempotent; account version remained 7.")
     except (SmokeError, KeyError, TypeError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
     finally:
