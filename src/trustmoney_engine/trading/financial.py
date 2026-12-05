@@ -53,9 +53,13 @@ class FinancialEventWorker:
         worker_id: str | None = None,
         poll_interval_seconds: float = 1.0,
         lease_seconds: int = 60,
+        max_concurrency: int = 8,
     ) -> None:
         if poll_interval_seconds <= 0 or lease_seconds < 10 or lease_seconds > 300:
             raise ValueError("financial_worker_timing_invalid")
+        if max_concurrency < 1 or max_concurrency > 256:
+            raise ValueError("financial_worker_max_concurrency_invalid")
+        self.max_concurrency = max_concurrency
         self.store = store
         self.runtimes = runtimes
         self.supabase = supabase
@@ -103,72 +107,85 @@ class FinancialEventWorker:
 
     async def run_once(self) -> int:
         recovered = await self._recover_prepared()
+        # The Supabase claim RPC enforces one FIFO head per user. A batch therefore
+        # represents independent accounts, not multiple events for one account.
         events = await self.supabase.claim_financial_events(
-            self.worker_id, batch_size=1, lease_seconds=self.lease_seconds,
+            self.worker_id,
+            batch_size=self.max_concurrency,
+            lease_seconds=self.lease_seconds,
         )
-        processed = 0
-        for event in events:
-            if self._stopping:
-                break
-            try:
-                await self._process_claimed(event)
-                processed += 1
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                request_id = str(event.get("request_id", ""))
-                logger.exception(
-                    "financial_event_processing_failed",
-                    extra={"request_id": request_id, "error_type": type(exc).__name__},
-                )
-                if request_id:
-                    try:
-                        await self.supabase.fail_financial_event(
-                            request_id, self.worker_id,
-                            f"{type(exc).__name__}:{exc}", retry_delay_seconds=5,
-                        )
-                    except Exception:
-                        logger.exception(
-                            "financial_event_failure_ack_failed",
-                            extra={"request_id": request_id},
-                        )
-        return recovered + processed
+        outcomes = await asyncio.gather(
+            *(self._process_claimed_safely(event) for event in events)
+        )
+        return recovered + outcomes.count(True)
+
+    async def _process_claimed_safely(self, event: dict[str, Any]) -> bool:
+        if self._stopping:
+            return False
+        request_id = str(event.get("request_id", ""))
+        try:
+            await self._process_claimed(event)
+            return True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception(
+                "financial_event_processing_failed",
+                extra={"request_id": request_id, "error_type": type(exc).__name__},
+            )
+            if request_id:
+                try:
+                    await self.supabase.fail_financial_event(
+                        request_id, self.worker_id,
+                        f"{type(exc).__name__}:{exc}", retry_delay_seconds=5,
+                    )
+                except Exception:
+                    logger.exception(
+                        "financial_event_failure_ack_failed",
+                        extra={"request_id": request_id},
+                    )
+            return False
 
     async def _recover_prepared(self) -> int:
-        recovered = 0
-        for receipt in self.store.list_prepared_financial_events():
-            completion = receipt["completion"]
-            try:
-                async with self.runtimes.account_lock(receipt["user_id"]):
-                    result = await self.supabase.complete_financial_event(completion)
-                    self._validate_ack(
-                        result,
-                        request_id=receipt["request_id"],
-                        event_type=receipt["event_type"],
-                        outcome=str(completion["p_outcome"]),
-                        expected_version=int(completion["p_expected_account_version"]),
-                        expected_snapshot=completion["p_account_snapshot"],
-                    )
-                    self.store.acknowledge_financial_event(
-                        receipt["request_id"], receipt["user_id"],
-                        int(completion["p_expected_account_version"]),
-                        completion["p_account_snapshot"], result,
-                        datetime.now(UTC).isoformat(),
-                    )
-                    self.runtimes.invalidate(receipt["user_id"])
-                recovered += 1
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # The event may still be leased to the previous worker. The claim RPC
-                # will make it available again after expiry; an already-completed RPC
-                # is safely replayed here because its result is idempotent.
-                logger.info(
-                    "prepared_financial_event_recovery_deferred",
-                    extra={"request_id": receipt["request_id"]},
-                    exc_info=True,
+        receipts = self.store.list_prepared_financial_events(limit=self.max_concurrency)
+        outcomes = await asyncio.gather(
+            *(self._recover_prepared_item(receipt) for receipt in receipts)
+        )
+        return sum(outcomes)
+
+    async def _recover_prepared_item(self, receipt: dict[str, Any]) -> int:
+        completion = receipt["completion"]
+        try:
+            async with self.runtimes.account_lock(receipt["user_id"]):
+                result = await self.supabase.complete_financial_event(completion)
+                self._validate_ack(
+                    result,
+                    request_id=receipt["request_id"],
+                    event_type=receipt["event_type"],
+                    outcome=str(completion["p_outcome"]),
+                    expected_version=int(completion["p_expected_account_version"]),
+                    expected_snapshot=completion["p_account_snapshot"],
                 )
-        return recovered
+                self.store.acknowledge_financial_event(
+                    receipt["request_id"], receipt["user_id"],
+                    int(completion["p_expected_account_version"]),
+                    completion["p_account_snapshot"], result,
+                    datetime.now(UTC).isoformat(),
+                )
+                self.runtimes.invalidate(receipt["user_id"])
+            return 1
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # The event may still be leased to the previous worker. The claim RPC
+            # will make it available again after expiry; an already-completed RPC
+            # is safely replayed here because its result is idempotent.
+            logger.info(
+                "prepared_financial_event_recovery_deferred",
+                extra={"request_id": receipt["request_id"]},
+                exc_info=True,
+            )
+            return 0
 
     async def _process_claimed(self, event: dict[str, Any]) -> None:
         request_id = self._required_text(event, "request_id")
