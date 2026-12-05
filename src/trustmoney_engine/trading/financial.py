@@ -23,6 +23,7 @@ SNAPSHOT_FIELDS = (
 WITHDRAWAL_EVENTS = {
     "withdrawal_request", "withdrawal_approval", "withdrawal_rejection",
 }
+WITHDRAWAL_REQUEST_EVENT = "withdrawal_request"
 
 
 class FinancialClient(Protocol):
@@ -216,7 +217,7 @@ class FinancialEventWorker:
                     request_id, user_id, event_type, completion,
                 )
                 return
-            if event_type in WITHDRAWAL_EVENTS:
+            if event_type == WITHDRAWAL_REQUEST_EVENT:
                 await self._close_orders_for_withdrawal(
                     request_id, user_id, event_type,
                 )
@@ -229,7 +230,7 @@ class FinancialEventWorker:
                 if self.store.has_unresolved_outbox(user_id):
                     continue
                 runtime = self.runtimes.get_or_load(user_id)
-                if event_type in WITHDRAWAL_EVENTS:
+                if event_type == WITHDRAWAL_REQUEST_EVENT:
                     if runtime.active_orders:
                         raise ValueError("withdrawal_active_orders_remain")
                     if any(
@@ -459,7 +460,8 @@ class FinancialEventWorker:
             else:
                 balance -= amount
         elif event_type == "withdrawal_approval":
-            pass
+            if amount <= ZERO:
+                raise ValueError("financial_event_amount_invalid")
         elif event_type == "withdrawal_rejection":
             if amount <= ZERO:
                 raise ValueError("financial_event_amount_invalid")
@@ -473,7 +475,7 @@ class FinancialEventWorker:
 
         if balance < ZERO:
             raise ValueError("financial_event_would_make_balance_negative")
-        if event_type in WITHDRAWAL_EVENTS:
+        if event_type == WITHDRAWAL_REQUEST_EVENT:
             floating = ZERO
             used_margin = ZERO
             pending_margin = ZERO
