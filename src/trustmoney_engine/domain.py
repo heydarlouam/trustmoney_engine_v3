@@ -30,6 +30,7 @@ class MarketQuote:
     timestamp: datetime
     received_at: datetime
     source: str = "BiQuote"
+    mid: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
