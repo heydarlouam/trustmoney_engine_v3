@@ -38,6 +38,19 @@ class RuntimeManager:
             self._runtimes[user_id] = runtime
             return runtime
 
+    def refresh(self, user_id: str) -> AccountRuntime:
+        with self._lock:
+            account = self.store.load_account(user_id)
+            if account is None:
+                raise KeyError("account_snapshot_not_found")
+            runtime = AccountRuntime(
+                user_id=user_id,
+                account_snapshot=account,
+                active_orders=self.store.list_active_orders(user_id),
+            )
+            self._runtimes[user_id] = runtime
+            return runtime
+
     def evict_if_idle(self, user_id: str) -> bool:
         with self._lock:
             runtime = self._runtimes.get(user_id)
