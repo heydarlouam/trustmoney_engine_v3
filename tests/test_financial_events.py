@@ -379,8 +379,7 @@ def test_withdrawal_request_rejects_order_intent_accepted_before_request(
     processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
     assert processed == 1
-    assert supabase.completed[0]["p_outcome"] == "rejected"
-    assert supabase.completed[0]["p_reason"] == "withdrawal_active_orders"
+    assert supabase.completed[0]["p_reject_reason"] == "withdrawal_active_orders"
     assert store.load_account("u1")["balance"] == Decimal("1000.00000000")  # type: ignore[index]
 
 
