@@ -486,6 +486,7 @@ def test_market_shutdown_waits_for_inflight_account_thread(
     def process_account(
         user_id: str,
         quotes: dict[str, MarketQuote],
+        market_states: dict[str, str],
         current_time: datetime,
     ) -> dict[str, int]:
         started.set()
