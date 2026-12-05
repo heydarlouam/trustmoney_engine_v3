@@ -143,4 +143,4 @@ Do not connect this foundation to real-money trading or present it as a complete
 Update this README and the implementation status document whenever implementation changes. Security and architecture claims must be supported by the actual source code and tests; planned components must remain clearly labeled as planned until implemented and verified.
 
 
-Latest verification (2026-12-05): live Engine PriceFeedClient smoke passed; Engine CI passed with 57 tests, Ruff, and strict Mypy. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for the observed per-symbol live feed state and remaining integration gates.
+Latest verification (2026-12-05): Engine CI run 47500111229 passed with 69 tests, Ruff, and strict Mypy (24 source files). The earlier live Engine PriceFeedClient smoke also passed. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for the observed per-symbol live feed state and remaining integration gates.

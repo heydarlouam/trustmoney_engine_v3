@@ -103,7 +103,10 @@ The worker is currently an explicitly callable processing service; it is not yet
 
 - Live Engine-client smoke workflow: [run 47496154406](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47496154406) — passed.
 - Engine CI on latest code: [run 47496154409](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47496154409) — passed.
-- pytest: 57 passed, 2 third-party deprecation warnings.
+- pytest: 69 passed, 2 third-party deprecation warnings.
+- Ruff: passed.
+- Mypy: no issues in 24 source files.
+- CI run: https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47500111229 (branch feature/atomic-liquidation-outbox-recovery, commit 6838b53efeb27c8d3826b27e0104da5f5eaa91b9).
 - Ruff: passed.
 - Mypy: no issues in 23 source files.
 - No Supabase schema, Supabase data, or Cloudflare Worker was changed.
@@ -124,8 +127,9 @@ The worker is currently an explicitly callable processing service; it is not yet
 
 - trading/outbox.py claims SQLite Outbox work in per-user FIFO order and dispatches sync_order, sync_pending_fill, and sync_liquidation through the existing server-side Supabase RPC adapter.
 - ACK validation checks request ID, exact next account version, RPC event type, order/account identity, and expected terminal state before calling SQLite acknowledgement.
+- The dispatcher shares the per-account Runtime lock for local ACK application, refreshes the runtime after commit, and evicts it when no active orders or unresolved work remain.
 - Network timeout or ambiguous response retries the exact stored request ID and payload. The Supabase receipt functions provide idempotency for an RPC that committed but whose response was lost.
-- Decimal account snapshot fields are encoded as exact JSON numeric tokens; they are not quoted strings and are not routed through binary float conversion.
+- Decimal account snapshot fields are encoded as exact JSON numeric tokens, parsed back as Decimal from SQLite, and sent as exact JSON numeric bytes to PostgREST; they are not quoted strings and are not routed through binary float conversion.
 - Dead-letter events remain FIFO barriers until explicit retry; they are not silently skipped.
 
 ### Automatic intake and restart recovery
