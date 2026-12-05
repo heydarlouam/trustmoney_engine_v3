@@ -273,23 +273,12 @@ def test_withdrawal_closes_open_and_cancels_pending_before_completion(
     assert supabase.sync_versions == [2, 3]
     assert supabase.completed[0]["p_expected_account_version"] == 3
     assert store.account_versions("u1") == (4, 4)
+    assert final["withdrawal_review_pending"] is True
 
     
-@pytest.mark.parametrize(
-    ("event_type", "amount", "expected_balance", "expected_equity", "expected_free_margin", "expected_margin_level"),
-    [
-        ("withdrawal_approval", Decimal(100), Decimal(900), Decimal(910), Decimal(890), Decimal(4550)),
-        ("withdrawal_rejection", Decimal(100), Decimal(1000), Decimal(1010), Decimal(990), Decimal(5050)),
-    ],
-)
-def test_withdrawal_review_does_not_close_new_positions(
-    tmp_path: Path,
-    event_type: str,
-    amount: Decimal,
-    expected_balance: Decimal,
-    expected_equity: Decimal,
-    expected_free_margin: Decimal,
-    expected_margin_level: Decimal,
+@pytest.mark.parametrize("event_type", ["withdrawal_approval", "withdrawal_rejection"])
+def test_withdrawal_review_refuses_non_flat_account_without_closing_positions(
+    tmp_path: Path, event_type: str,
 ) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     now = datetime.now(UTC)
@@ -302,6 +291,7 @@ def test_withdrawal_review_does_not_close_new_positions(
         "free_margin": Decimal("890.00000000"),
         "pending_margin": Decimal("0.00000000"),
         "margin_level": Decimal("4550.00000000"),
+        "withdrawal_review_pending": True,
     })
     store.save_account("u1", "a1", snapshot, 1, now.isoformat())
     store.save_order(
@@ -318,21 +308,20 @@ def test_withdrawal_review_does_not_close_new_positions(
     runtimes = RuntimeManager(store)
     runtimes.refresh("u1")
     supabase = FakeFinancialSupabase([
-        _event("review-1", event_type, {"amount": amount}),
+        _event("review-1", event_type, {"amount": Decimal(100)}),
     ])
 
-    asyncio.run(_worker(store, runtimes, supabase).run_once())
+    processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
+    assert processed == 0
+    assert supabase.completed == []
+    assert len(supabase.failed) == 1
+    assert supabase.failed[0]["request_id"] == "review-1"
+    assert [order["id"] for order in store.list_active_orders("u1")] == ["new-position"]
     final = store.load_account("u1")
     assert final is not None
-    assert final["balance"] == expected_balance.quantize(Decimal("0.00000001"))
-    assert final["equity"] == expected_equity.quantize(Decimal("0.00000001"))
-    assert final["floating_pnl"] == Decimal("10.00000000")
-    assert final["used_margin"] == Decimal("20.00000000")
-    assert final["free_margin"] == expected_free_margin.quantize(Decimal("0.00000001"))
-    assert final["margin_level"] == expected_margin_level.quantize(Decimal("0.00000001"))
-    assert [order["id"] for order in store.list_active_orders("u1")] == ["new-position"]
-    assert store.account_versions("u1") == (2, 2)
+    assert final["balance"] == Decimal("900.00000000")
+    assert final["withdrawal_review_pending"] is True
 
 @pytest.mark.parametrize(
     ("event_type", "payload", "expected_balance"),
