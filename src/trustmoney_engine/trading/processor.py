@@ -80,7 +80,7 @@ class OrderProcessor:
         side: Side,
         order_type: OrderType,
         size: Decimal,
-        quote: MarketQuote,
+        quote: MarketQuote | None,
         now: datetime | None = None,
         pending_price: Decimal | None = None,
         stop_loss: Decimal | None = None,
@@ -88,7 +88,6 @@ class OrderProcessor:
     ) -> ProcessingResult:
         instrument = self._instrument(symbol)
         validate_size(size, instrument)
-        self._validate_quote(quote, symbol, now)
         self._validate_protection(side, stop_loss, take_profit)
         leverage = self._leverage(snapshot)
         balance = _snapshot_decimal(snapshot, "balance")
@@ -101,6 +100,9 @@ class OrderProcessor:
         if order_type == "market":
             if pending_price is not None:
                 raise ValueError("market_order_cannot_have_pending_price")
+            if quote is None:
+                raise ValueError("market_quote_required")
+            self._validate_quote(quote, symbol, now)
             entry = market_execution_price(side, quote)
             required_margin = margin(size, entry, instrument, leverage)
             fee = commission(size, instrument)
