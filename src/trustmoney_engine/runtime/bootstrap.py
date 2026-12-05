@@ -100,3 +100,5 @@ class AccountBootstrapService:
             raise AccountNotEligible("trading_account_inactive")
         if snapshot.get("liquidation_status") != "active":
             raise AccountNotEligible("account_liquidated_or_liquidating")
+        if snapshot.get("can_trade") is False:
+            raise AccountNotEligible("account_not_tradable")
