@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, Field, model_validator
 
+from trustmoney_engine.marketdata.price_feed import PriceFeedClient
+from trustmoney_engine.marketdata.readiness import market_readiness
+from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 
 
@@ -35,13 +40,48 @@ class OrderIntent(BaseModel):
         return self
 
 
-def create_app(database_path: Path, worker_token: str) -> FastAPI:
-    app = FastAPI(title="TrustMoney Engine V3", version="0.1.0")
+def create_app(
+    database_path: Path,
+    worker_token: str,
+    *,
+    price_feed_url: str = "",
+    price_staleness_seconds: float = 5.0,
+    price_startup_timeout_seconds: float = 15.0,
+) -> FastAPI:
     store = SQLiteStore(database_path)
+    market_state = MarketState(price_staleness_seconds)
+    price_client = PriceFeedClient(price_feed_url, market_state) if price_feed_url.strip() else None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.market_state = market_state
+        app.state.price_feed_client = price_client
+        if price_client is not None:
+            await price_client.start()
+            deadline = asyncio.get_running_loop().time() + price_startup_timeout_seconds
+            while asyncio.get_running_loop().time() < deadline:
+                report = market_readiness(market_state, price_client)
+                if report["ready"] is True:
+                    break
+                await asyncio.sleep(0.1)
+        try:
+            yield
+        finally:
+            if price_client is not None:
+                await price_client.stop()
+
+    app = FastAPI(title="TrustMoney Engine V3", version="0.1.0", lifespan=lifespan)
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "trustmoney-engine-v3"}
+
+    @app.get("/ready")
+    def readiness(response: Response) -> dict[str, object]:
+        report = market_readiness(market_state, price_client)
+        if report["ready"] is not True:
+            response.status_code = 503
+        return report
 
     @app.post("/internal/v1/order-intents", status_code=202)
     def accept_order_intent(
