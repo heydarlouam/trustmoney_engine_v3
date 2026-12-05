@@ -103,12 +103,13 @@ class FakeFinancialSupabase:
 
 def _event(
     request_id: str, event_type: str, payload: dict[str, Any],
+    user_id: str = "u1",
 ) -> dict[str, Any]:
     FakeFinancialSupabase.event_types[request_id] = event_type
     return {
         "id": f"event-{request_id}",
         "request_id": request_id,
-        "user_id": "u1",
+        "user_id": user_id,
         "transaction_id": None,
         "event_type": event_type,
         "payload": payload,
@@ -301,3 +302,33 @@ def test_financial_completion_ack_rejects_snapshot_mismatch() -> None:
             expected_version=1,
             expected_snapshot=expected_snapshot,
         )
+
+
+def test_financial_events_for_different_users_are_processed_concurrently(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    supabase = FakeFinancialSupabase([
+        _event("f-u1", "deposit_approval", {"amount": Decimal("1")}, "u1"),
+        _event("f-u2", "deposit_approval", {"amount": Decimal("1")}, "u2"),
+    ])
+    worker = _worker(store, RuntimeManager(store), supabase)
+    worker.max_concurrency = 2
+    active = 0
+    maximum = 0
+
+    async def process_account(event: dict[str, Any]) -> None:
+        nonlocal active, maximum
+        active += 1
+        maximum = max(maximum, active)
+        await asyncio.sleep(0.02)
+        active -= 1
+
+    monkeypatch.setattr(worker, "_process_claimed", process_account)
+
+    processed = asyncio.run(worker.run_once())
+
+    assert processed == 2
+    assert supabase.claim_batch_sizes == [2]
+    assert maximum == 2
