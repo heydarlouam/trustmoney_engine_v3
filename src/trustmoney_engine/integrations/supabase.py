@@ -28,6 +28,11 @@ def _json_dumps(value: Any) -> str:
     return encoded
 
 
+def _json_loads(value: bytes | str) -> Any:
+    """Decode PostgREST numeric JSON values as Decimal, never binary float."""
+    return json.loads(value, parse_float=Decimal)
+
+
 def _require_object(value: Any, error_code: str) -> dict[str, Any]:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise ValueError(error_code)
@@ -57,7 +62,7 @@ class SupabaseEngineClient:
                 content=_json_dumps(payload).encode("utf-8"),
             )
             response.raise_for_status()
-            return response.json()
+            return _json_loads(response.content)
 
     async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
         result = await self.rpc("engine_bootstrap_account_v1", {"p_user_id": user_id})

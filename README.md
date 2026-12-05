@@ -45,9 +45,9 @@ Supabase financial events
   -> Python Engine financial-event processing
 ```
 
-This diagram describes the target architecture, **not a claim that every arrow is implemented**. In particular, quote-driven multi-order tick commits, the Cloudflare Order Worker, durable order-intake worker lifecycle, outbox dispatcher, and financial-event application processor remain outstanding.
+This diagram describes the target architecture, **not a claim that every arrow is implemented**. Quote-driven multi-order tick commits, account-level atomic liquidation, the SQLite Outbox Dispatcher, and FastAPI-managed Order Intake/restart recovery are implemented in this repository. The Cloudflare Order Worker, financial-event application processor, multi-process fencing, and production deployment controls remain outstanding.
 
-SQLite preserves account snapshots and operational work across Runtime eviction. The Outbox Dispatcher and restart lifecycle are implemented, but a valid HTTP success-path test against PostgREST using the deployment's service-role key is still a release gate.
+SQLite preserves account snapshots and operational work across Runtime eviction. Bootstrap hydration is committed atomically with its active orders and unresolved financial-event receipts. The Supabase adapter preserves PostgreSQL numeric values as Decimal on both request and response paths. A valid HTTP success-path test against PostgREST using the deployment's service-role key remains a release gate.
 
 ## Authentication and secrets
 

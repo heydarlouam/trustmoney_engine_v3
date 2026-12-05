@@ -105,7 +105,7 @@ def _json_dumps(value: Any) -> str:
 
 
 def _load_json_object(value: str) -> dict[str, Any]:
-    decoded: object = json.loads(value)
+    decoded: object = json.loads(value, parse_float=Decimal)
     if not isinstance(decoded, dict) or not all(isinstance(key, str) for key in decoded):
         raise ValueError("stored_json_object_invalid")
     return {key: item for key, item in decoded.items()}
@@ -158,7 +158,7 @@ class SQLiteStore:
 
     def save_account(self, user_id: str, account_id: str, snapshot: dict[str, Any],
                      version: int, now: str, local_version: int | None = None) -> None:
-        encoded = json.dumps(snapshot, separators=(",", ":"))
+        encoded = _json_dumps(snapshot)
         with self.transaction() as db:
             existing = db.execute(
                 "SELECT account_id,account_version,local_version FROM account_snapshots WHERE user_id=?",
@@ -185,6 +185,123 @@ class SQLiteStore:
                 (user_id, account_id, encoded, version, local_version, now),
             )
 
+    def save_bootstrap_state(
+        self,
+        *,
+        user_id: str,
+        account_id: str,
+        snapshot: dict[str, Any],
+        account_version: int,
+        active_orders: list[dict[str, Any]],
+        financial_events: list[dict[str, Any]],
+        now: str,
+    ) -> None:
+        """Atomically hydrate one Supabase bootstrap response into durable local state."""
+        if account_version < 1:
+            raise ValueError("bootstrap_account_version_invalid")
+        encoded_snapshot = _json_dumps(snapshot)
+        seen_order_ids: set[str] = set()
+        seen_event_ids: set[str] = set()
+        with self.transaction() as db:
+            account = db.execute(
+                "SELECT account_id,account_version,local_version FROM account_snapshots WHERE user_id=?",
+                (user_id,),
+            ).fetchone()
+            if account is not None:
+                if account["account_id"] != account_id:
+                    raise ValueError("account_identity_is_immutable")
+                if account_version < int(account["account_version"]):
+                    raise ValueError("supabase_account_version_regression")
+                local_version = int(account["local_version"])
+            else:
+                local_version = 1
+
+            active_local = db.execute(
+                "SELECT 1 FROM orders WHERE user_id=? AND status IN ('open','pending') LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            unresolved_outbox = db.execute(
+                "SELECT 1 FROM outbox WHERE user_id=? AND status<>'delivered' LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            if active_local is not None or unresolved_outbox is not None:
+                raise ValueError("bootstrap_conflicts_with_local_operational_state")
+
+            db.execute(
+                """INSERT INTO account_snapshots(
+                       user_id,account_id,snapshot_json,account_version,local_version,updated_at
+                   ) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+                   snapshot_json=excluded.snapshot_json,account_version=excluded.account_version,
+                   local_version=excluded.local_version,updated_at=excluded.updated_at""",
+                (user_id,account_id,encoded_snapshot,account_version,local_version,now),
+            )
+
+            for order in active_orders:
+                order_id = str(order.get("id", ""))
+                order_user_id = str(order.get("user_id", ""))
+                order_account_id = str(order.get("account_id", ""))
+                status = str(order.get("status", ""))
+                version = order.get("version")
+                if (
+                    not order_id or order_id in seen_order_ids
+                    or order_user_id != user_id or order_account_id != account_id
+                    or status not in {"open", "pending"}
+                    or isinstance(version, bool) or not isinstance(version, int) or version < 1
+                ):
+                    raise ValueError("bootstrap_active_order_identity_or_state_invalid")
+                seen_order_ids.add(order_id)
+                previous = db.execute(
+                    "SELECT user_id,account_id,version,order_json FROM orders WHERE order_id=?",
+                    (order_id,),
+                ).fetchone()
+                encoded_order = _json_dumps(order)
+                if previous is not None:
+                    if previous["user_id"] != user_id or previous["account_id"] != account_id:
+                        raise ValueError("order_identity_is_immutable")
+                    if version < int(previous["version"]):
+                        raise ValueError("order_version_regression")
+                    if version == int(previous["version"]) and encoded_order != previous["order_json"]:
+                        raise ValueError("order_version_payload_conflict")
+                db.execute(
+                    """INSERT INTO orders(order_id,user_id,account_id,status,version,order_json,updated_at)
+                       VALUES(?,?,?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET
+                       status=excluded.status,version=excluded.version,
+                       order_json=excluded.order_json,updated_at=excluded.updated_at""",
+                    (order_id,user_id,account_id,status,version,encoded_order,now),
+                )
+
+            for event in financial_events:
+                request_id = str(event.get("request_id", ""))
+                event_user_id = str(event.get("user_id", user_id))
+                event_type = str(event.get("event_type", ""))
+                payload = event.get("payload") or {}
+                if (
+                    not request_id or request_id in seen_event_ids
+                    or event_user_id != user_id or not event_type
+                    or not isinstance(payload, dict)
+                ):
+                    raise ValueError("bootstrap_financial_event_invalid")
+                seen_event_ids.add(request_id)
+                existing = db.execute(
+                    "SELECT user_id,event_type,payload_json FROM financial_event_receipts WHERE request_id=?",
+                    (request_id,),
+                ).fetchone()
+                encoded_event = _json_dumps(payload)
+                if existing is not None:
+                    if (
+                        existing["user_id"] != user_id
+                        or existing["event_type"] != event_type
+                        or existing["payload_json"] != encoded_event
+                    ):
+                        raise ValueError("financial_event_request_id_payload_conflict")
+                    continue
+                db.execute(
+                    """INSERT INTO financial_event_receipts(
+                           request_id,user_id,event_type,state,payload_json,updated_at
+                       ) VALUES(?,?,?,'received',?,?)""",
+                    (request_id,user_id,event_type,encoded_event,now),
+                )
+
     def account_versions(self, user_id: str) -> tuple[int, int]:
         with self.reader() as db:
             row = db.execute(
@@ -198,12 +315,12 @@ class SQLiteStore:
     def load_account(self, user_id: str) -> dict[str, Any] | None:
         with self.reader() as db:
             row = db.execute("SELECT snapshot_json FROM account_snapshots WHERE user_id=?", (user_id,)).fetchone()
-            return None if row is None else json.loads(row["snapshot_json"])
+            return None if row is None else json.loads(row["snapshot_json"], parse_float=Decimal)
 
     def save_order(self, order_id: str, user_id: str, account_id: str, status: str,
                    version: int, order: dict[str, Any], now: str) -> None:
         with self.transaction() as db:
-            encoded_order = json.dumps(order,separators=(",",":"))
+            encoded_order = _json_dumps(order)
             previous = db.execute(
                 "SELECT user_id,account_id,version,order_json FROM orders WHERE order_id=?", (order_id,)
             ).fetchone()
@@ -260,7 +377,7 @@ class SQLiteStore:
                 "SELECT order_json FROM orders WHERE user_id=? AND status IN ('open','pending') ORDER BY updated_at,order_id",
                 (user_id,),
             ).fetchall()
-            return [json.loads(row["order_json"]) for row in rows]
+            return [json.loads(row["order_json"], parse_float=Decimal) for row in rows]
 
     def accept_request(self, request_id: str, user_id: str, operation: str,
                        payload: dict[str, Any], now: str) -> dict[str, Any]:
@@ -795,20 +912,34 @@ class SQLiteStore:
         self, user_id: str, excluding_intake_request_id: str | None = None
     ) -> bool:
         with self.reader() as db:
-            row = db.execute(
-                """SELECT EXISTS(
-                       SELECT 1 FROM intake_queue
-                       WHERE user_id=? AND status<>'completed'
-                         AND (? IS NULL OR request_id<>?)
-                   )
-                   OR EXISTS(SELECT 1 FROM outbox WHERE user_id=? AND status<>'delivered')
-                   OR EXISTS(SELECT 1 FROM financial_event_receipts
-                             WHERE user_id=? AND state NOT IN ('completed')) AS busy""",
-                (
-                    user_id, excluding_intake_request_id, excluding_intake_request_id,
-                    user_id, user_id,
-                ),
-            ).fetchone()
+            if excluding_intake_request_id is None:
+                row = db.execute(
+                    """SELECT EXISTS(
+                           SELECT 1 FROM intake_queue
+                           WHERE user_id=? AND status<>'completed'
+                       )
+                       OR EXISTS(SELECT 1 FROM outbox WHERE user_id=? AND status<>'delivered')
+                       OR EXISTS(SELECT 1 FROM financial_event_receipts
+                                 WHERE user_id=? AND state NOT IN ('completed')) AS busy""",
+                    (user_id, user_id, user_id),
+                ).fetchone()
+            else:
+                # The caller owns the FIFO head. Later accepted requests must not block it.
+                row = db.execute(
+                    """SELECT EXISTS(
+                           SELECT 1 FROM intake_queue AS q
+                           WHERE q.user_id=? AND q.status<>'completed'
+                             AND (q.created_at,q.request_id) < (
+                                 SELECT current.created_at,current.request_id
+                                 FROM intake_queue AS current
+                                 WHERE current.user_id=? AND current.request_id=?
+                             )
+                       )
+                       OR EXISTS(SELECT 1 FROM outbox WHERE user_id=? AND status<>'delivered')
+                       OR EXISTS(SELECT 1 FROM financial_event_receipts
+                                 WHERE user_id=? AND state NOT IN ('completed')) AS busy""",
+                    (user_id, user_id, excluding_intake_request_id, user_id, user_id),
+                ).fetchone()
             return bool(row["busy"])
 
     def record_financial_event(self, request_id: str, user_id: str, event_type: str,
@@ -818,6 +949,6 @@ class SQLiteStore:
                 """INSERT OR IGNORE INTO financial_event_receipts
                    (request_id,user_id,event_type,state,payload_json,updated_at)
                    VALUES(?,?,?,'received',?,?)""",
-                (request_id,user_id,event_type,json.dumps(payload,separators=(",",":")),now),
+                (request_id,user_id,event_type,_json_dumps(payload),now),
             )
             return cursor.rowcount == 1

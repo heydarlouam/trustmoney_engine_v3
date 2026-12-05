@@ -64,27 +64,15 @@ class AccountBootstrapService:
         account_id = str(account["id"])
         version = int(account["account_version"])
         now = datetime.now(UTC).isoformat()
-        self.store.save_account(user_id, account_id, snapshot, version, now)
-
-        for order in bootstrap.get("active_orders", []):
-            self.store.save_order(
-                order_id=str(order["id"]),
-                user_id=user_id,
-                account_id=account_id,
-                status=str(order["status"]),
-                version=int(order["version"]),
-                order=order,
-                now=now,
-            )
-
-        for event in bootstrap.get("unresolved_financial_events", []):
-            self.store.record_financial_event(
-                request_id=str(event["request_id"]),
-                user_id=user_id,
-                event_type=str(event["event_type"]),
-                payload=event.get("payload") or {},
-                now=str(event.get("created_at") or now),
-            )
+        self.store.save_bootstrap_state(
+            user_id=user_id,
+            account_id=account_id,
+            snapshot=snapshot,
+            account_version=version,
+            active_orders=list(bootstrap.get("active_orders", [])),
+            financial_events=list(bootstrap.get("unresolved_financial_events", [])),
+            now=now,
+        )
 
         if bootstrap.get("unresolved_financial_events"):
             raise AccountReconciliationPending("financial_event_must_be_applied_first")

@@ -55,7 +55,7 @@ Implemented as a deterministic decision layer in `trading/processor.py`:
 - Runtime cache refresh occurs only after the SQLite commit. The worker retries transient failures without losing the accepted request.
 - Bootstrap ignores only the currently claimed request when checking unresolved work; prior unresolved Outbox syncs continue to block later user requests.
 
-The worker is currently an explicitly callable processing service; it is not yet started by the FastAPI application lifecycle. The Supabase Outbox dispatcher and its exact live RPC payload/ACK integration are not implemented or verified here. Quote-driven multi-order tick commits, liquidation, financial-event processing, startup recovery and process fencing remain outstanding. Do not enable trading based on this partial phase.
+At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet started by FastAPI. This was superseded by Phase 5 below: the FastAPI lifespan now manages Intake and Outbox startup/shutdown, and quote-driven processing and atomic liquidation are implemented. Financial-event application and process fencing remain outstanding. Do not enable trading based on this partial phase.
 
 ### Intake integration quality gate — 2026-12-05
 
@@ -97,7 +97,7 @@ The worker is currently an explicitly callable processing service; it is not yet
 - Each account tick uses the existing OrderProcessor for floating PnL, pending fills, SL/TP and account metrics. SQLite commits the account snapshot, changed orders, and transition outbox events in one BEGIN IMMEDIATE transaction. Terminal orders remain local until a future Supabase ACK deletes them.
 - Floating-PnL-only ticks update SQLite only; they do not create Supabase writes. Outbox version expectations are chained behind existing unresolved events.
 - Local tests cover multi-symbol quote gating, Engine-local staleness, account metrics, pending fills, SL/TP transitions, multi-order atomic commits, outbox version chaining, queue overflow, and transaction rollback.
-- This phase does not implement liquidation. The Outbox dispatcher and live Supabase RPC payload/ACK contract are still not implemented or verified; transition events are durably queued but not synchronized yet. The durable order-intake worker is still not started by the app lifecycle.
+- At the Phase 4 checkpoint, liquidation, Outbox delivery, and automatic Intake startup were still outstanding. Those items are implemented in Phase 5 below; valid PostgREST HTTP success-path verification remains outstanding.
 
 ### Live Worker smoke and Phase 4 quality gate — 2026-12-05
 
@@ -112,7 +112,7 @@ The worker is currently an explicitly callable processing service; it is not yet
 - No Supabase schema, Supabase data, or Cloudflare Worker was changed.
 
 
-## Account liquidation, synchronization dispatch, and startup recovery — Phase 5 (implementation in progress)
+## Account liquidation, synchronization dispatch, and startup recovery — Phase 5 (implemented; external HTTP verification pending)
 
 ### Atomic account liquidation
 
@@ -139,6 +139,18 @@ The worker is currently an explicitly callable processing service; it is not yet
 - Startup starts Outbox dispatch before order intake, so unresolved sync work is drained before later requests can mutate that account.
 - The durable intake worker is now started and stopped by the FastAPI lifespan. Expired intake and Outbox leases are reclaimed by their existing claim transactions after restart.
 - A request whose prior Outbox event is unresolved remains blocked; the Engine does not bootstrap over locally active positions or discard an ambiguous sync.
+
+
+### Phase 5 hardening review — 2026-12-05
+
+- The Supabase RPC adapter now decodes JSON numeric values directly as Python Decimal. Previously, PostgREST response numbers were decoded as binary floats, while the trading domain deliberately rejects floats; this could prevent a freshly bootstrapped account from being used for order placement.
+- SQLite account snapshots and hydrated active orders preserve Decimal JSON numbers when stored and reloaded.
+- Supabase bootstrap hydration now writes the account snapshot, every active order, and unresolved financial-event receipts in one SQLite transaction. A malformed later order or receipt rolls the entire hydration back.
+- A claimed FIFO intake request is no longer blocked by later queued requests belonging to the same user. Earlier work, unresolved Outbox events, and unresolved financial receipts remain barriers.
+- The Outbox ACK validator now requires the liquidation RPC's documented event_type=liquidation in addition to request, account, liquidation identity, status, and next account version.
+- Added regression coverage for exact PostgREST numeric decoding, atomic bootstrap rollback, later-request FIFO behavior, expired intake lease recovery, and malformed liquidation ACK rejection.
+- This hardening does not provide process fencing. Only one Engine process may run against a given SQLite database.
+- PostgREST HTTP success-path verification using the deployment service-role credential remains a release gate; SQL function execution and rollback-only database checks are not equivalent to that HTTP test.
 
 ### Supabase contract update and database verification
 

@@ -166,6 +166,7 @@ class OutboxDispatcher:
         elif event_type == "sync_liquidation" and (
             result.get("account_id") != payload.get("account_id")
             or result.get("liquidation_id") != payload.get("liquidation_id")
+            or result.get("event_type") != "liquidation"
             or result.get("account_status") != "liquidated"
         ):
             raise ValueError("supabase_liquidation_ack_mismatch")

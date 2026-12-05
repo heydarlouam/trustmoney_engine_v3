@@ -43,6 +43,7 @@ class FakeSupabase:
                 "account_id": payload["account_id"],
                 "liquidation_id": payload["liquidation_id"],
                 "account_status": "liquidated",
+                "event_type": "liquidation",
             })
         return result
 
@@ -217,3 +218,25 @@ def test_outbox_claim_preserves_decimal_json_numbers_exactly(tmp_path: Path) -> 
 
     assert claimed[0]["payload"]["amount"] == Decimal("123456789.12345678")
     assert isinstance(claimed[0]["payload"]["amount"], Decimal)
+
+
+def test_dispatcher_rejects_liquidation_ack_with_wrong_event_type(tmp_path: Path) -> None:
+    class WrongLiquidationAck(FakeSupabase):
+        async def sync_liquidation(self, payload: dict[str, Any]) -> dict[str, Any]:
+            result = await self._reply("sync_liquidation", payload)
+            result["event_type"] = "sync_liquidation"
+            return result
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    _insert_outbox(store, "liq-1", "u1", "sync_liquidation", {
+        "request_id": "liq-1", "expected_account_version": 1,
+        "account_id": "a1", "liquidation_id": "l1",
+    })
+    result = asyncio.run(
+        OutboxDispatcher(store, WrongLiquidationAck()).process_batch()
+    )
+    assert result == {"claimed": 1, "delivered": 0, "failed": 1}
+    with store.reader() as db:
+        assert db.execute(
+            "SELECT status FROM outbox WHERE request_id='liq-1'"
+        ).fetchone()["status"] == "pending"
