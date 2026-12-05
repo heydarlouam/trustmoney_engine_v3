@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import IO
+from typing import IO, Self
 
 
 class ProcessLockError(RuntimeError):
@@ -73,7 +73,7 @@ class SQLiteProcessLock:
         finally:
             handle.close()
 
-    def __enter__(self) -> SQLiteProcessLock:
+    def __enter__(self) -> Self:
         self.acquire()
         return self
 
