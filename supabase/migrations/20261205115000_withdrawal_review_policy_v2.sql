@@ -382,12 +382,14 @@ BEGIN
         END IF;
     END IF;
 
-    UPDATE public.trading_accounts SET
-        balance=v_balance,equity=v_equity,floating_pnl=v_floating_pnl,
-        used_margin=v_used_margin,free_margin=v_free_margin,
-        pending_margin=v_pending_margin,margin_level=v_margin_level,
-        account_version=account_version+1
-    WHERE id=v_account.id;
+    IF v_event.event_type <> 'withdrawal_approval' THEN
+        UPDATE public.trading_accounts SET
+            balance=v_balance,equity=v_equity,floating_pnl=v_floating_pnl,
+            used_margin=v_used_margin,free_margin=v_free_margin,
+            pending_margin=v_pending_margin,margin_level=v_margin_level,
+            account_version=account_version+1
+        WHERE id=v_account.id;
+    END IF;
 
     IF v_account.balance IS DISTINCT FROM v_balance THEN
         INSERT INTO public.balance_history(
@@ -436,7 +438,11 @@ BEGIN
         'request_id',v_request_id,
         'event_type',v_event.event_type,
         'transaction_id',v_event.transaction_id,
-        'account_version',v_account.account_version+1,
+        'account_version',CASE
+            WHEN v_event.event_type='withdrawal_approval'
+            THEN v_account.account_version
+            ELSE v_account.account_version+1
+        END,
         'account_snapshot',p_account_snapshot,
         'outcome',p_outcome,
         'idempotent',false
