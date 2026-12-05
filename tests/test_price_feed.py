@@ -214,7 +214,7 @@ def test_market_readiness_reports_closed_symbols_without_calling_them_stale() ->
             quote = parse_tick_payload(
                 json.loads(json.dumps(payload), parse_float=Decimal, parse_int=Decimal)
             )
-            state.update(quote, local_received_at=now + timedelta(seconds=1))
+            state.update(quote, local_received_at=now)
     report = market_readiness(state, client)
     assert report["ready"] is False
     assert report["status"] == "closed_markets"
