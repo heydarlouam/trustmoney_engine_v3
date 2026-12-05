@@ -4,10 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/supabase-postgrest-smoke.yml'
-      - 'scripts/supabase_postgrest_smoke.py'
-      - 'scripts/supabase_postgrest_integration_smoke.py'
 
 permissions:
   contents: read
