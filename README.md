@@ -86,6 +86,16 @@ Supabase engine_apply_financial_event_v1 -> SQLite authoritative snapshot
   remain missing. See `docs/SUPABASE_APPLIED_STATE.md`.
 - Post-test disposable row counts are zero; instruments remains at seven.
 
+## Supabase ↔ GitHub synchronization
+
+The live project migration inventory, installed extensions, and generated public
+database types are committed under `supabase/snapshots/`. The scheduled
+schema-only export workflow is documented in
+[`docs/SUPABASE_GITHUB_SYNC.md`](docs/SUPABASE_GITHUB_SYNC.md). Add the GitHub
+repository secret `SUPABASE_DB_URL` to enable the first full schema dump and
+daily drift pull request. The workflow never exports application table rows or
+secrets and never writes to the live database.
+
 ## Release gates still open
 
 1. Update and deploy the Price Worker market-state contract described in
