@@ -129,14 +129,20 @@ def create_app(
                 await intake_worker.start()
             yield
         finally:
-            if intake_worker is not None:
-                await intake_worker.stop()
-            if outbox_dispatcher is not None:
-                await outbox_dispatcher.stop()
-            if price_client is not None:
-                await price_client.stop()
-                await market_processor.stop()
-            process_lock.release()
+            try:
+                if intake_worker is not None:
+                    await intake_worker.stop()
+            finally:
+                try:
+                    if outbox_dispatcher is not None:
+                        await outbox_dispatcher.stop()
+                finally:
+                    try:
+                        if price_client is not None:
+                            await price_client.stop()
+                            await market_processor.stop()
+                    finally:
+                        process_lock.release()
 
     app = FastAPI(title="TrustMoney Engine V3", version="0.1.0", lifespan=lifespan)
 
