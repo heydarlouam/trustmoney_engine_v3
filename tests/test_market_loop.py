@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
@@ -232,3 +233,54 @@ def test_queue_overflow_marks_market_processor_degraded(tmp_path: Path) -> None:
 
     assert processor.queue_depth == 1
     assert processor.fatal_error == "market_tick_queue_overflow"
+
+
+def test_multiple_order_transitions_share_one_atomic_tick_and_chain_sync_versions(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account["used_margin"] = "133.33333334"
+    account["free_margin"] = "866.66666666"
+    first = _open_order(stop_loss="1990", take_profit="2010")
+    second = _open_order(id="o2", stop_loss="1990", take_profit="2010")
+    store, runtimes, state, market_processor = _setup(tmp_path, order=first, snapshot=account)
+    store.save_order("o2", "u1", "a1", "open", 1, second, datetime.now(UTC).isoformat())
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    state.update(_quote(now, "1989", "1989.5"), local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_transitions"] == 2
+    assert store.account_versions("u1") == (1, 3)
+    with store.reader() as db:
+        events = db.execute(
+            "SELECT payload_json FROM outbox ORDER BY outbox_id"
+        ).fetchall()
+    payloads = [json.loads(row["payload_json"]) for row in events]
+    assert [item["expected_account_version"] for item in payloads] == [1, 2]
+    assert [item["local_version"] for item in payloads] == [2, 3]
+
+
+def test_tick_sync_version_follows_existing_unresolved_outbox(tmp_path: Path) -> None:
+    order = _open_order(stop_loss="1990", take_profit="2010")
+    store, _, state, market_processor = _setup(tmp_path, order=order)
+    now = datetime.now(UTC).isoformat()
+    with store.transaction() as db:
+        db.execute(
+            """INSERT INTO outbox(
+                   request_id,user_id,event_type,payload_json,status,next_attempt_at,created_at
+               ) VALUES('prior-sync','u1','sync_order','{}','pending',?,?)""",
+            (now, now),
+        )
+    current = datetime.now(UTC)
+    state.update(_quote(current, "1989", "1989.5"), local_received_at=current)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=current))
+
+    assert result["committed_transitions"] == 1
+    with store.reader() as db:
+        event = db.execute(
+            "SELECT payload_json FROM outbox WHERE request_id<>'prior-sync'"
+        ).fetchone()
+    assert json.loads(event["payload_json"])["expected_account_version"] == 2
