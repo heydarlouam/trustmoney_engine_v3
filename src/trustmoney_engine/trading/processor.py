@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
+from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any, Mapping
+from typing import Any
 
-from trustmoney_engine.domain import Instrument, MarketQuote, Order, OrderStatus, OrderType, Side
+from trustmoney_engine.domain import Instrument, MarketQuote, Order, OrderType, Side
 from trustmoney_engine.trading.calculations import (
     account_metrics,
     close_execution_price,
@@ -18,12 +19,12 @@ from trustmoney_engine.trading.calculations import (
     validate_size,
 )
 
-ZERO = Decimal("0")
+ZERO = Decimal(0)
 
 
 def _decimal(value: Any, field: str) -> Decimal:
     if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-        raise ValueError(f"{field}_invalid")
+        raise TypeError(f"{field}_invalid")
     try:
         result = Decimal(str(value))
     except Exception as exc:
@@ -234,6 +235,72 @@ class OrderProcessor:
         )
         updated = self._snapshot(snapshot, balance, floating_total, used_margin, pending_margin)
         return ProcessingResult(updated, tuple(updated_orders), tuple(transitions))
+
+    def cancel_order(
+        self, *, snapshot: Mapping[str, Any], order: Order
+    ) -> ProcessingResult:
+        if order.status != "pending":
+            raise ValueError("only_pending_orders_can_be_cancelled")
+        pending_margin = _snapshot_decimal(snapshot, "pending_margin") - order.margin
+        if pending_margin < ZERO:
+            raise ValueError("pending_margin_invariant_violation")
+        cancelled = self._replace_order(
+            order, status="cancelled", version=order.version + 1, margin=ZERO,
+            pending_price=None,
+        )
+        updated = self._snapshot(
+            snapshot, _snapshot_decimal(snapshot, "balance"),
+            _snapshot_decimal(snapshot, "floating_pnl"),
+            _snapshot_decimal(snapshot, "used_margin"), pending_margin,
+        )
+        return ProcessingResult(updated, (cancelled,), (OrderTransition(cancelled, "manual_cancel"),))
+
+    def modify_protection(
+        self, *, order: Order, stop_loss: Decimal | None, take_profit: Decimal | None
+    ) -> ProcessingResult:
+        if order.status not in {"open", "pending"}:
+            raise ValueError("terminal_order_cannot_be_modified")
+        self._validate_protection(order.side, stop_loss, take_profit)
+        instrument = self._instrument(order.symbol)
+        precision = Decimal(1).scaleb(-instrument.price_precision)
+        for value in (stop_loss, take_profit):
+            if value is not None and (
+                value <= ZERO or value != value.quantize(precision)
+            ):
+                raise ValueError("protection_price_invalid")
+        modified = self._replace_order(
+            order, stop_loss=stop_loss, take_profit=take_profit, version=order.version + 1
+        )
+        return ProcessingResult(
+            {}, (modified,), (OrderTransition(modified, "protection_modified"),)
+        )
+
+    def close_order(
+        self, *, snapshot: Mapping[str, Any], order: Order, quote: MarketQuote,
+        now: datetime | None = None,
+    ) -> ProcessingResult:
+        if order.status != "open":
+            raise ValueError("only_open_orders_can_be_closed")
+        self._validate_quote(quote, order.symbol, now)
+        instrument = self._instrument(order.symbol)
+        entry = self._required(order.entry_price, "entry_price")
+        exit_price = close_execution_price(order.side, quote)
+        realized = realized_pnl(order.side, order.size, entry, exit_price, instrument)
+        current_floating = unrealized_pnl(order.side, order.size, entry, quote, instrument)
+        used_margin = _snapshot_decimal(snapshot, "used_margin") - order.margin
+        if used_margin < ZERO:
+            raise ValueError("used_margin_invariant_violation")
+        closed = self._replace_order(
+            order, status="closed", version=order.version + 1,
+            exit_price=exit_price, pnl=realized, margin=ZERO,
+        )
+        balance = _snapshot_decimal(snapshot, "balance") + realized
+        floating = _snapshot_decimal(snapshot, "floating_pnl") - current_floating
+        updated = self._snapshot(
+            snapshot, balance, floating, used_margin,
+            _snapshot_decimal(snapshot, "pending_margin"),
+        )
+        return ProcessingResult(updated, (closed,), (OrderTransition(closed, "manual_close"),))
 
     @staticmethod
     def _replace_order(order: Order, **changes: Any) -> Order:
