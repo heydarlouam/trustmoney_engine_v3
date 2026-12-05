@@ -20,6 +20,7 @@ from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.process_lock import SQLiteProcessLock
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.instruments import INSTRUMENTS
+from trustmoney_engine.trading.financial import FinancialEventWorker
 from trustmoney_engine.trading.intake import OrderIntakeWorker
 from trustmoney_engine.trading.market_loop import AccountMarketProcessor
 from trustmoney_engine.trading.outbox import OutboxDispatcher
@@ -101,6 +102,13 @@ def create_app(
         if supabase_client is not None
         else None
     )
+    financial_worker = (
+        FinancialEventWorker(
+            store, runtimes, supabase_client, market_state, order_processor,
+        )
+        if supabase_client is not None
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -109,6 +117,7 @@ def create_app(
         app.state.market_tick_processor = market_processor
         app.state.order_intake_worker = intake_worker
         app.state.outbox_dispatcher = outbox_dispatcher
+        app.state.financial_event_worker = financial_worker
         process_lock = SQLiteProcessLock(database_path)
         process_lock.acquire()
         app.state.process_lock = process_lock
