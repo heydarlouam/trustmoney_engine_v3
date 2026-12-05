@@ -3,8 +3,7 @@
 Status: implemented and applied to live Supabase on 2026-12-05/06. The
 existing financial queue and withdrawal invariants are preserved; no tables or
 columns were added. The new RPC and Engine adapter passed the real PostgREST
-financial smoke test (run 47569102742); expanded local-first rejection, insufficient-balance, and orphan-transaction
-cases passed in PostgREST run 47569102742.
+financial smoke test (run 47569885728); expanded local-first rejection, insufficient-balance, orphan-transaction, and tampered-amount cases passed in PostgREST run 47569885728.
 
 ## Ownership boundary
 
@@ -119,22 +118,31 @@ may send a version precondition, but Supabase calculates and returns the result.
 
 ## Verification and remaining safeguards
 
-1. Real PostgREST HTTP for all six event types.
-2. Duplicate request IDs and duplicate apply delivery; assert exactly one balance
-   mutation and one history row.
-3. Insufficient withdrawal balance and malformed/unauthorized admin payloads.
-4. Withdrawal request racing local order intake and Supabase order sync.
-5. Admin rejection racing a new order; verify no auto-close and exact refund.
-6. Approval with newer active orders; verify no extra balance delta.
-7. Engine offline while events queue, then restart/apply/reconcile.
-8. Lost apply response after commit; replay returns stored result.
-9. Supabase outage/latency and account-version conflict recovery.
-10. Cleanup of all disposable Auth users and rows after every HTTP run.
+### Completed with real PostgREST HTTP
 
-The real HTTP suite now uses the new Supabase-owned apply RPC and verifies
-deposit/withdrawal decisions, exact-once refund, adjustment, failure/retry,
-idempotent replay, account-version behavior, and cleanup. The current Engine
-worker still claims/leases the queue and enforces local-first order-intent
-ordering; Supabase alone calculates and mutates the financial balance. The old
-completion RPC remains available until every deployed Engine instance has moved
-to the new adapter.
+- All six financial event types: deposit approval/rejection, withdrawal request,
+  withdrawal approval/rejection, and balance adjustment.
+- Exact-once balance mutation and balance-history row; duplicate apply returns
+  the stored result without a second mutation.
+- Insufficient withdrawal balance after a prior queued debit.
+- Local-first withdrawal rejection without auto-closing orders.
+- Orphan transaction link and mismatched transaction amount fail closed without
+  changing account balance or transaction status.
+- Retry of exhausted events, account-version behavior, and cleanup of disposable
+  Auth users and rows.
+
+### Still required
+
+- Safe isolated-environment tests for global claim, lease renewal, and lease
+  expiry; live smoke does not claim the unfiltered production queue.
+- True concurrent race tests for withdrawal request vs local-first order intake
+  and admin rejection vs a newly accepted order.
+- Engine offline queue/restart recovery and a real lost-response fault injection.
+- Supabase outage/latency and account-version conflict recovery.
+- Operational soak before removing the legacy
+  `engine_complete_financial_event_v1` RPC.
+
+The current Engine worker still claims/leases the queue and enforces local-first
+order-intent ordering; Supabase alone calculates and mutates the financial
+balance. Keep the legacy completion RPC until every deployed Engine instance
+uses the new adapter and the new path completes an operational soak.
