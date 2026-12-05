@@ -68,7 +68,7 @@ are rebuilt and verified on a clean disposable database.
 
 ## Migration-history gap
 
-The live project reports 26 migrations. Ten SQL migration files are currently
+The live project reports 27 migrations. Ten SQL migration files are currently
 available in the repository; 16 historical SQL sources are missing. The
 snapshot and migration inventory preserve the current state, but they do not
 magically recover the exact historical SQL.
