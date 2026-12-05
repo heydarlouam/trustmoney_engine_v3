@@ -131,7 +131,7 @@ def _worker(
     )
 
 
-def test_financial_cold_bootstrap_preserves_pending_withdrawal_hold(
+def test_financial_cold_bootstrap_does_not_restore_withdrawal_trading_hold(
     tmp_path: Path,
 ) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
@@ -155,8 +155,8 @@ def test_financial_cold_bootstrap_preserves_pending_withdrawal_hold(
     final = store.load_account("u1")
     assert final is not None
     assert final["balance"] == Decimal("1005.00000000")
-    assert final["withdrawal_review_pending"] is True
-    assert supabase.completed[0]["p_account_snapshot"]["withdrawal_review_pending"] is True
+    assert final["withdrawal_review_pending"] is False
+    assert supabase.completed[0]["p_account_snapshot"]["withdrawal_review_pending"] is False
 
 def test_deposit_approval_is_applied_once_and_persisted(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
