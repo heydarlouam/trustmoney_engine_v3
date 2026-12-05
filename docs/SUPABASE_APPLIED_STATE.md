@@ -54,7 +54,7 @@ Live `list_migrations` verification returned 21 registered migrations:
 - Public user/admin financial wrappers: `authenticated` can execute; `anon` cannot.
 - Private implementation functions are SECURITY DEFINER and authenticated-executable because the SECURITY INVOKER public wrappers call them; authorization checks inside those functions are required. The actual Data API exposed-schema configuration for `private` has not yet been independently verified and remains an Engine release gate.
 - No data was modified by this audit.
-- The latest PostgREST HTTP smoke run 47517915496 completed successfully. A transient in-run count observed test account/order rows while the smoke was executing; after completion, a fresh read-only count confirmed profiles 0, trading_accounts 0, orders 0, transactions 0, and financial_events 0. Cleanup is verified.
+- The latest PostgREST HTTP smoke run 47519077738 completed successfully after migration 21 was applied. A transient in-run count observed test account/order rows while the smoke was executing; after completion, a fresh read-only count confirmed profiles 0, trading_accounts 0, orders 0, transactions 0, and financial_events 0. Cleanup is verified.
 
 ## Applied withdrawal policy migration — 2026-12-05
 
