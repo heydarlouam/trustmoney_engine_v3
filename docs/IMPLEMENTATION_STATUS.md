@@ -22,13 +22,13 @@
 
 ## Not implemented yet — do not connect to live trading
 
-1. Quote-driven account valuation loop and atomic multi-order SQLite tick commit (the feed is connected, but ticks are not yet applied to account/order valuation).
-2. Atomic local liquidation decision and liquidation event creation.
-4. Outbox dispatcher and ambiguous Supabase ACK recovery loop.
-5. Financial-event application processor and local financial-event completion state transitions.
-6. Startup recovery/reconciliation orchestration across SQLite and Supabase.
-7. Multi-thread/process fencing and complete crash/concurrency integration suite.
-8. Cloudflare Order Worker implementation and end-to-end authentication contract.
+1. Atomic local liquidation decision and liquidation event creation.
+2. Outbox dispatcher and ambiguous Supabase ACK recovery loop.
+3. Financial-event application processor and local financial-event completion state transitions.
+4. Startup recovery/reconciliation orchestration across SQLite and Supabase.
+5. Multi-thread/process fencing and complete crash/concurrency integration suite.
+6. Cloudflare Order Worker implementation and end-to-end authentication contract.
+7. Automatic startup/lifecycle integration for the durable order-intake worker and Supabase bootstrap service.
 
 This package is the clean starting codebase for iterative development, not a production trading engine.
 
@@ -85,4 +85,27 @@ The worker is currently an explicitly callable processing service; it is not yet
 - Ruff: passed.
 - Mypy: passed with no issues in 21 source files.
 - Automated tests cover the supplied tick shape, Decimal parsing, invalid-message rejection, exact handshake identity, worker receive-time ordering, Engine-local freshness, all-seven-symbol readiness, and degraded HTTP readiness.
-- A live connection smoke test against the deployed Cloudflare Worker has not been performed. Quote-driven account valuation and order execution are still not wired to incoming ticks.
+- Live Worker smoke test run 47495499761 passed: `/health` reported `feed=live`, the WebSocket handshake identity matched, and live BTCUSD/ETHUSD ticks were received. The 30-second observation contained 64 BTCUSD ticks and 25 ETHUSD ticks; XAUUSD, XAGUSD, UKOIL, USOIL, and US30 did not emit fresh ticks during that window. The Worker had seven persisted snapshots, which are not treated as live quotes.
+- The live stream is confirmed, but global seven-symbol market readiness was not achieved during the observation. `GET /ready` must remain unavailable until all seven symbols have fresh live ticks.
+
+
+## Quote-driven account processing — Phase 4 (local processing implemented; integration in progress)
+
+- Every accepted Worker tick is published to the account market processor only after validation and MarketState acceptance.
+- MarketQuote retains the Engine-local receive timestamp separately from Worker receivedAt. Freshness checks use the Engine-local clock; Worker receivedAt is only the out-of-order key.
+- A bounded FIFO tick queue preserves tick order and captures immutable quote snapshots. Queue overflow or an unexpected processing exception marks the processor degraded and makes /ready return HTTP 503 rather than silently dropping execution-relevant ticks.
+- AccountMarketProcessor evaluates each account's complete active-order symbol set. If any required quote is missing or stale, the entire account is skipped for that tick; no partial account valuation is committed.
+- Intake mutations and market-tick mutations share a per-user async lock.
+- Each account tick uses the existing OrderProcessor for floating PnL, pending fills, SL/TP and account metrics. SQLite commits the account snapshot, changed orders, and transition outbox events in one BEGIN IMMEDIATE transaction. Terminal orders remain local until a future Supabase ACK deletes them.
+- Floating-PnL-only ticks update SQLite only; they do not create Supabase writes. Outbox version expectations are chained behind existing unresolved events.
+- Local tests cover multi-symbol quote gating, Engine-local staleness, account metrics, pending fills, SL/TP transitions, multi-order atomic commits, outbox version chaining, queue overflow, and transaction rollback.
+- This phase does not implement liquidation. The Outbox dispatcher and live Supabase RPC payload/ACK contract are still not implemented or verified; transition events are durably queued but not synchronized yet. The durable order-intake worker is still not started by the app lifecycle.
+
+### Live Worker smoke and Phase 4 quality gate — 2026-12-05
+
+- Live Worker smoke workflow: [run 47495499761](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47495499761) — passed.
+- Engine CI: [run 47495967082](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47495967082) — passed.
+- pytest: 57 passed, 2 third-party deprecation warnings.
+- Ruff: passed.
+- Mypy: no issues in 23 source files.
+- No Supabase schema, Supabase data, or Cloudflare Worker was changed.
