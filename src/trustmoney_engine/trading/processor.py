@@ -134,33 +134,40 @@ class OrderProcessor:
         )
         return ProcessingResult(updated, (order,), (OrderTransition(order, reason),))
 
-    def evaluate_quote(
+    def evaluate_quotes(
         self,
         *,
         snapshot: Mapping[str, Any],
         orders: tuple[Order, ...] | list[Order],
-        quote: MarketQuote,
+        quotes: Mapping[str, MarketQuote],
         now: datetime | None = None,
     ) -> ProcessingResult:
-        self._validate_quote(quote, quote.symbol, now)
+        active_symbols = {order.symbol for order in orders if order.status in {"open", "pending"}}
+        for symbol in active_symbols:
+            quote = quotes.get(symbol)
+            if quote is None:
+                raise ValueError("required_quote_missing")
+            self._validate_quote(quote, symbol, now)
+
         balance = _snapshot_decimal(snapshot, "balance")
         used_margin = _snapshot_decimal(snapshot, "used_margin")
         pending_margin = _snapshot_decimal(snapshot, "pending_margin")
         floating_total = ZERO
+        for order in orders:
+            if order.status == "open":
+                quote = quotes[order.symbol]
+                floating_total += unrealized_pnl(
+                    order.side, order.size, self._required(order.entry_price, "entry_price"),
+                    quote, self._instrument(order.symbol),
+                )
+
         updated_orders: list[Order] = []
         transitions: list[OrderTransition] = []
-
         for order in orders:
-            if order.symbol != quote.symbol or order.status not in {"open", "pending"}:
+            if order.status not in {"open", "pending"}:
                 updated_orders.append(order)
-                if order.status == "open":
-                    instrument = self._instrument(order.symbol)
-                    floating_total += unrealized_pnl(
-                        order.side, order.size, self._required(order.entry_price, "entry_price"),
-                        quote, instrument,
-                    )
                 continue
-
+            quote = quotes[order.symbol]
             instrument = self._instrument(order.symbol)
             if order.status == "pending":
                 if not self._pending_triggered(order, quote):
@@ -169,7 +176,6 @@ class OrderProcessor:
                 entry = market_execution_price(order.side, quote)
                 required_margin = margin(order.size, entry, instrument, order.leverage)
                 fee = commission(order.size, instrument)
-                # The pending reservation is released before checking the actual fill margin.
                 pending_margin -= order.margin
                 available = balance + floating_total - used_margin - pending_margin
                 if available < required_margin + fee:
@@ -187,15 +193,15 @@ class OrderProcessor:
                 )
                 balance -= fee
                 used_margin += required_margin
+                floating_total += unrealized_pnl(order.side, order.size, entry, quote, instrument)
                 updated_orders.append(opened)
                 transitions.append(OrderTransition(opened, "pending_filled"))
                 continue
 
-            pnl = unrealized_pnl(
+            current_pnl = unrealized_pnl(
                 order.side, order.size, self._required(order.entry_price, "entry_price"),
                 quote, instrument,
             )
-            floating_total += pnl
             exit_reason = self._exit_reason(order, quote)
             if exit_reason is None:
                 updated_orders.append(order)
@@ -211,7 +217,7 @@ class OrderProcessor:
             )
             balance += realized
             used_margin -= order.margin
-            floating_total -= pnl
+            floating_total -= current_pnl
             updated_orders.append(closed)
             transitions.append(OrderTransition(closed, exit_reason))
 
@@ -219,10 +225,10 @@ class OrderProcessor:
             (
                 unrealized_pnl(
                     item.side, item.size, self._required(item.entry_price, "entry_price"),
-                    quote, self._instrument(item.symbol),
+                    quotes[item.symbol], self._instrument(item.symbol),
                 )
                 for item in updated_orders
-                if item.status == "open" and item.symbol == quote.symbol
+                if item.status == "open"
             ),
             ZERO,
         )
