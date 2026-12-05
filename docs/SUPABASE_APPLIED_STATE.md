@@ -87,7 +87,7 @@ Migrations 26–27 add/harden only the service_role-only `engine_apply_financial
 - The private schema exposure probe previously returned HTTP 406 / PGRST106 for
   `Accept-Profile: private`, confirming that `private` is not exposed through
   the PostgREST Data API.
-- A fresh warning-threshold Supabase issue scan after migrations 22–25 returned
+- A fresh warning-threshold Supabase issue scan after migrations 22–27 returned
   one warning: Auth leaked-password protection is disabled
   (`auth_leaked_password_protection`). Security, performance, and health check
   coverage all reported complete. Do not enable this Auth setting without
