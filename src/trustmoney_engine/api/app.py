@@ -188,7 +188,7 @@ def create_app(
         return report
 
     @app.post("/internal/v1/order-intents", status_code=202)
-    def accept_order_intent(
+    async def accept_order_intent(
         intent: OrderIntent,
         x_worker_token: str | None = Header(default=None),
     ) -> dict[str, str]:
@@ -197,13 +197,16 @@ def create_app(
         now = datetime.now(UTC).isoformat()
         payload = intent.model_dump(mode="json")
         try:
-            return store.accept_request(
+            result = store.accept_request(
                 request_id=str(intent.request_id),
                 user_id=str(intent.user_id),
                 operation=intent.operation,
                 payload=payload,
                 now=now,
             )
+            if intake_worker is not None:
+                intake_worker.notify_new_work()
+            return result
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
