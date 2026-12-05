@@ -36,6 +36,8 @@ async def main() -> None:
     handshake_seen = False
     readiness_started: float | None = None
     longest_ready_window = 0.0
+    connected_at_end = False
+    handshake_at_end = False
     loop = asyncio.get_running_loop()
     started = loop.time()
     deadline = started + OBSERVATION_SECONDS
@@ -57,10 +59,9 @@ async def main() -> None:
     finally:
         connected_seen = connected_seen or price_client.is_connected
         handshake_seen = handshake_seen or price_client.is_handshaken
+        connected_at_end = price_client.is_connected
+        handshake_at_end = price_client.is_handshaken
         await price_client.stop()
-
-    connected_at_end = price_client.is_connected
-    handshake_at_end = price_client.is_handshaken
     ready_at_end, missing_at_end = state.readiness(set(SUPPORTED_SYMBOLS))
     if readiness_started is not None:
         longest_ready_window = max(
