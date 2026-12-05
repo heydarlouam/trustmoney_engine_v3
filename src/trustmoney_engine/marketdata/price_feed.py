@@ -91,6 +91,7 @@ class PriceFeedClient:
         connect_timeout: float = 10.0,
         backoff_initial: float = 0.5,
         backoff_max: float = 30.0,
+        on_quote: Callable[[MarketQuote], None] | None = None,
     ) -> None:
         if not url.strip():
             raise ValueError("price_feed_url_must_not_be_empty")
@@ -102,6 +103,7 @@ class PriceFeedClient:
         self._connect_timeout = connect_timeout
         self._backoff_initial = backoff_initial
         self._backoff_max = backoff_max
+        self._on_quote = on_quote
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
         self._connected = False
@@ -177,6 +179,16 @@ class PriceFeedClient:
             accepted = self.state.update(quote, local_received_at=local_time)
             if not accepted:
                 logger.warning("price_feed_drop_out_of_order_tick", extra={"symbol": quote.symbol})
+            elif self._on_quote is not None:
+                stored_quote = self.state.snapshot().get(quote.symbol)
+                if stored_quote is not None:
+                    try:
+                        self._on_quote(stored_quote)
+                    except Exception as exc:  # noqa: BLE001 - callback failures must be observable
+                        logger.exception(
+                            "price_feed_quote_callback_failed",
+                            extra={"error_type": type(exc).__name__},
+                        )
         except (PriceFeedPayloadError, ValueError) as exc:
             logger.warning("price_feed_drop_invalid_tick", extra={"reason": str(exc)})
         return False
