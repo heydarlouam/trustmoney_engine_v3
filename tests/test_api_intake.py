@@ -31,3 +31,16 @@ def test_worker_only_intake_is_durable_before_202(tmp_path: Path) -> None:
         assert db.execute("select count(*) from request_receipts").fetchone()[0] == 1
         assert db.execute("select count(*) from intake_queue").fetchone()[0] == 1
         assert db.execute("select count(*) from outbox").fetchone()[0] == 0
+
+
+def test_market_readiness_is_unavailable_without_configured_feed(tmp_path: Path) -> None:
+    app = create_app(tmp_path / "engine.sqlite3", "x" * 40)
+    with TestClient(app) as client:
+        response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json() == {
+        "ready": False,
+        "status": "disconnected",
+        "missing_symbols": [],
+        "stale_symbols": [],
+    }
