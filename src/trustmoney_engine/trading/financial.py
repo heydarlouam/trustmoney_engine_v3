@@ -215,11 +215,10 @@ class FinancialEventWorker:
                     request_id, user_id, event_type, completion,
                 )
                 return
-            if event_type == WITHDRAWAL_REQUEST_EVENT:
-                await self._close_orders_for_withdrawal(
-                    request_id, user_id, event_type,
-                )
-
+            # Withdrawal requests never close or cancel user orders. The decision
+            # is made from the durable local account state while holding the same
+            # per-account lock used by order intake.
+        
         # The Outbox dispatcher needs the same per-account lock to persist ACKs.
         # Never hold that lock while waiting for remote order synchronization.
         while True:
@@ -228,18 +227,26 @@ class FinancialEventWorker:
                 if self.store.has_unresolved_outbox(user_id):
                     continue
                 runtime = self.runtimes.get_or_load(user_id)
-                if event_type in WITHDRAWAL_EVENTS:
-                    if runtime.active_orders:
-                        raise ValueError("withdrawal_active_orders_remain")
-                    if any(
-                        self._decimal(runtime.account_snapshot, field) != ZERO
-                        for field in ("floating_pnl", "used_margin", "pending_margin")
-                    ):
-                        raise ValueError("withdrawal_account_margins_not_cleared")
+                if event_type == WITHDRAWAL_REQUEST_EVENT and runtime.active_orders:
+                    # An open OR pending order makes the request ineligible. Keep
+                    # the exact current account/order state; never auto-close it.
+                    outcome, reason, snapshot = (
+                        "rejected", "withdrawal_active_orders",
+                        dict(runtime.account_snapshot),
+                    )
+                elif event_type == WITHDRAWAL_REQUEST_EVENT and any(
+                    self._decimal(runtime.account_snapshot, field) != ZERO
+                    for field in ("floating_pnl", "used_margin", "pending_margin")
+                ):
+                    outcome, reason, snapshot = (
+                        "rejected", "withdrawal_account_not_flat",
+                        dict(runtime.account_snapshot),
+                    )
+                else:
+                    outcome, reason, snapshot = self._apply_event(
+                        event_type, payload, runtime.account_snapshot,
+                    )
                 account_version, _ = self.store.account_versions(user_id)
-                outcome, reason, snapshot = self._apply_event(
-                    event_type, payload, runtime.account_snapshot,
-                )
                 completion = {
                     "p_request_id": request_id,
                     "p_worker_id": self.worker_id,
@@ -478,15 +485,10 @@ class FinancialEventWorker:
 
         if balance < ZERO:
             raise ValueError("financial_event_would_make_balance_negative")
-        if event_type == WITHDRAWAL_REQUEST_EVENT:
-            floating = ZERO
-            used_margin = ZERO
-            pending_margin = ZERO
-        snapshot["withdrawal_review_pending"] = (
-            outcome == "applied" if event_type == WITHDRAWAL_REQUEST_EVENT
-            else False if event_type in WITHDRAWAL_EVENTS
-            else bool(snapshot.get("withdrawal_review_pending", False))
-        )
+        # Withdrawal review does not freeze trading. Approval is status-only;
+        # rejection refunds the already-debited amount without touching any
+        # positions that may have been opened after the admin's decision.
+        snapshot["withdrawal_review_pending"] = False
         equity, free_margin, margin_level = account_metrics(
             money(balance), money(floating), money(used_margin), money(pending_margin),
         )
