@@ -372,6 +372,74 @@ class OrderProcessor:
             dict(snapshot), (modified,), (OrderTransition(modified, "protection_modified"),)
         )
 
+    def modify_pending_order(
+        self,
+        *,
+        snapshot: Mapping[str, Any],
+        order: Order,
+        size: Decimal | None,
+        pending_price: Decimal | None,
+        stop_loss: Decimal | None,
+        take_profit: Decimal | None,
+    ) -> ProcessingResult:
+        if order.status != "pending":
+            raise ValueError("only_pending_orders_can_be_modified")
+        instrument = self._instrument(order.symbol)
+        new_size = order.size if size is None else size
+        new_pending_price = order.pending_price if pending_price is None else pending_price
+        if new_pending_price is None or new_pending_price <= ZERO:
+            raise ValueError("pending_price_invalid")
+        precision = Decimal(1).scaleb(-instrument.price_precision)
+        if new_pending_price != new_pending_price.quantize(precision):
+            raise ValueError("pending_price_precision_invalid")
+        validate_size(new_size, instrument)
+        self._validate_protection(order.side, stop_loss, take_profit)
+        for value in (stop_loss, take_profit):
+            if value is not None and (
+                value <= ZERO or value != value.quantize(precision)
+            ):
+                raise ValueError("protection_price_invalid")
+        if (
+            new_size == order.size
+            and new_pending_price == order.pending_price
+            and stop_loss == order.stop_loss
+            and take_profit == order.take_profit
+        ):
+            raise ValueError("pending_order_modification_noop")
+
+        new_margin = margin(new_size, new_pending_price, instrument, order.leverage)
+        current_pending_margin = _snapshot_decimal(snapshot, "pending_margin")
+        available_margin = (
+            _snapshot_decimal(snapshot, "free_margin") + order.margin
+        )
+        if new_margin > available_margin:
+            raise ValueError("insufficient_free_margin")
+        pending_margin = current_pending_margin - order.margin + new_margin
+        if pending_margin < ZERO:
+            raise ValueError("pending_margin_invariant_violation")
+
+        modified = self._replace_order(
+            order,
+            size=new_size,
+            pending_price=new_pending_price,
+            margin=new_margin,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            version=order.version + 1,
+        )
+        updated = self._snapshot(
+            snapshot,
+            _snapshot_decimal(snapshot, "balance"),
+            _snapshot_decimal(snapshot, "floating_pnl"),
+            _snapshot_decimal(snapshot, "used_margin"),
+            pending_margin,
+        )
+        return ProcessingResult(
+            updated,
+            (modified,),
+            (OrderTransition(modified, "pending_order_modified"),),
+        )
+
     def close_order(
         self, *, snapshot: Mapping[str, Any], order: Order, quote: MarketQuote,
         now: datetime | None = None,
