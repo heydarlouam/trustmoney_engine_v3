@@ -141,21 +141,22 @@ class FinancialEventWorker:
         for receipt in self.store.list_prepared_financial_events():
             completion = receipt["completion"]
             try:
-                result = await self.supabase.complete_financial_event(completion)
-                self._validate_ack(
-                    result,
-                    request_id=receipt["request_id"],
-                    event_type=receipt["event_type"],
-                    outcome=str(completion["p_outcome"]),
-                    expected_version=int(completion["p_expected_account_version"]),
-                )
-                self.store.acknowledge_financial_event(
-                    receipt["request_id"], receipt["user_id"],
-                    int(completion["p_expected_account_version"]),
-                    completion["p_account_snapshot"], result,
-                    datetime.now(UTC).isoformat(),
-                )
-                self.runtimes.invalidate(receipt["user_id"])
+                async with self.runtimes.account_lock(receipt["user_id"]):
+                    result = await self.supabase.complete_financial_event(completion)
+                    self._validate_ack(
+                        result,
+                        request_id=receipt["request_id"],
+                        event_type=receipt["event_type"],
+                        outcome=str(completion["p_outcome"]),
+                        expected_version=int(completion["p_expected_account_version"]),
+                    )
+                    self.store.acknowledge_financial_event(
+                        receipt["request_id"], receipt["user_id"],
+                        int(completion["p_expected_account_version"]),
+                        completion["p_account_snapshot"], result,
+                        datetime.now(UTC).isoformat(),
+                    )
+                    self.runtimes.invalidate(receipt["user_id"])
                 recovered += 1
             except asyncio.CancelledError:
                 raise
@@ -177,8 +178,9 @@ class FinancialEventWorker:
         payload = event.get("payload")
         if not isinstance(payload, dict):
             raise ValueError("financial_event_payload_invalid")
-        now = datetime.now(UTC).isoformat()
-        self.store.record_financial_event(request_id, user_id, event_type, payload, now)
+        self.store.record_financial_event(
+            request_id, user_id, event_type, payload, datetime.now(UTC).isoformat(),
+        )
 
         async with self.runtimes.account_lock(user_id):
             await self._ensure_account(user_id)
@@ -187,7 +189,6 @@ class FinancialEventWorker:
                 raise ValueError("financial_event_receipt_missing")
             if receipt["state"] == "completed":
                 return
-
             if receipt["completion"] is not None:
                 completion = dict(receipt["completion"])
                 completion["p_worker_id"] = self.worker_id
@@ -199,33 +200,47 @@ class FinancialEventWorker:
                     request_id, user_id, event_type, completion,
                 )
                 return
-
             if event_type in WITHDRAWAL_EVENTS:
                 await self._close_orders_for_withdrawal(
                     request_id, user_id, event_type,
                 )
-            await self._wait_for_outbox(request_id)
 
-            runtime = self.runtimes.get_or_load(user_id)
-            account_version, _ = self.store.account_versions(user_id)
-            outcome, reason, snapshot = self._apply_event(
-                event_type, payload, runtime.account_snapshot,
-            )
-            completion = {
-                "p_request_id": request_id,
-                "p_worker_id": self.worker_id,
-                "p_outcome": outcome,
-                "p_reason": reason,
-                "p_expected_account_version": account_version,
-                "p_account_snapshot": self._numeric_snapshot(snapshot),
-            }
-            self.store.prepare_financial_event_completion(
-                request_id, user_id, event_type, payload, completion,
-                datetime.now(UTC).isoformat(),
-            )
-            await self._complete_and_ack(
-                request_id, user_id, event_type, completion,
-            )
+        # The Outbox dispatcher needs the same per-account lock to persist ACKs.
+        # Never hold that lock while waiting for remote order synchronization.
+        while True:
+            await self._wait_for_outbox(request_id)
+            async with self.runtimes.account_lock(user_id):
+                if self.store.has_unresolved_outbox(user_id):
+                    continue
+                runtime = self.runtimes.get_or_load(user_id)
+                if event_type in WITHDRAWAL_EVENTS:
+                    if runtime.active_orders:
+                        raise ValueError("withdrawal_active_orders_remain")
+                    if any(
+                        self._decimal(runtime.account_snapshot, field) != ZERO
+                        for field in ("floating_pnl", "used_margin", "pending_margin")
+                    ):
+                        raise ValueError("withdrawal_account_margins_not_cleared")
+                account_version, _ = self.store.account_versions(user_id)
+                outcome, reason, snapshot = self._apply_event(
+                    event_type, payload, runtime.account_snapshot,
+                )
+                completion = {
+                    "p_request_id": request_id,
+                    "p_worker_id": self.worker_id,
+                    "p_outcome": outcome,
+                    "p_reason": reason,
+                    "p_expected_account_version": account_version,
+                    "p_account_snapshot": self._numeric_snapshot(snapshot),
+                }
+                self.store.prepare_financial_event_completion(
+                    request_id, user_id, event_type, payload, completion,
+                    datetime.now(UTC).isoformat(),
+                )
+                await self._complete_and_ack(
+                    request_id, user_id, event_type, completion,
+                )
+                return
 
     async def _ensure_account(self, user_id: str) -> None:
         if self.store.load_account(user_id) is not None:
@@ -337,9 +352,6 @@ class FinancialEventWorker:
                 now=now.isoformat(),
             )
             self.runtimes.refresh(user_id)
-            # Outbox dispatch is independent and FIFO. Keep the financial event leased
-            # until every order-close ACK has advanced the remote account version.
-            await self._wait_for_outbox(request_id)
 
         runtime = self.runtimes.refresh(user_id)
         if runtime.active_orders:
