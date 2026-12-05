@@ -275,6 +275,65 @@ def test_withdrawal_closes_open_and_cancels_pending_before_completion(
     assert store.account_versions("u1") == (4, 4)
 
     
+@pytest.mark.parametrize(
+    ("event_type", "amount", "expected_balance", "expected_equity", "expected_free_margin", "expected_margin_level"),
+    [
+        ("withdrawal_approval", Decimal("100"), Decimal("900"), Decimal("910"), Decimal("890"), Decimal("4550")),
+        ("withdrawal_rejection", Decimal("100"), Decimal("1000"), Decimal("1010"), Decimal("990"), Decimal("5050")),
+    ],
+)
+def test_withdrawal_review_does_not_close_new_positions(
+    tmp_path: Path,
+    event_type: str,
+    amount: Decimal,
+    expected_balance: Decimal,
+    expected_equity: Decimal,
+    expected_free_margin: Decimal,
+    expected_margin_level: Decimal,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC)
+    snapshot = _account()
+    snapshot.update({
+        "balance": Decimal("900.00000000"),
+        "equity": Decimal("910.00000000"),
+        "floating_pnl": Decimal("10.00000000"),
+        "used_margin": Decimal("20.00000000"),
+        "free_margin": Decimal("890.00000000"),
+        "pending_margin": Decimal("0.00000000"),
+        "margin_level": Decimal("4550.00000000"),
+    })
+    store.save_account("u1", "a1", snapshot, 1, now.isoformat())
+    store.save_order(
+        "new-position", "u1", "a1", "open", 1,
+        {
+            "id": "new-position", "user_id": "u1", "account_id": "a1",
+            "symbol": "XAUUSD", "side": "buy", "order_type": "market",
+            "size": "0.03", "status": "open", "leverage": 300,
+            "margin": "20.00000000", "commission": "0.12", "pnl": "10.00",
+            "entry_price": "2000.00", "version": 1,
+        },
+        now.isoformat(),
+    )
+    runtimes = RuntimeManager(store)
+    runtimes.refresh("u1")
+    supabase = FakeFinancialSupabase([
+        _event("review-1", event_type, {"amount": amount}),
+    ])
+
+    asyncio.run(_worker(store, runtimes, supabase).run_once())
+
+    final = store.load_account("u1")
+    assert final is not None
+    assert final["balance"] == expected_balance.quantize(Decimal("0.00000001"))
+    assert final["equity"] == expected_equity.quantize(Decimal("0.00000001"))
+    assert final["floating_pnl"] == Decimal("10.00000000")
+    assert final["used_margin"] == Decimal("20.00000000")
+    assert final["free_margin"] == expected_free_margin.quantize(Decimal("0.00000001"))
+    assert final["margin_level"] == expected_margin_level.quantize(Decimal("0.00000001"))
+    assert [order["id"] for order in store.list_active_orders("u1")] == ["new-position"]
+    assert store.account_versions("u1") == (2, 2)
+
 def test_financial_completion_ack_rejects_snapshot_mismatch() -> None:
     expected_snapshot = {
         "balance": Decimal("1005.00000000"),
