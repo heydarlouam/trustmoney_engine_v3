@@ -56,7 +56,7 @@ def test_pending_buy_limit_fills_at_current_ask_and_releases_reservation(
         id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
         side="buy", order_type="limit", size=D("0.10"), status="pending",
         leverage=300, margin=D("66.66666667"), commission=D(0),
-        pending_price=D("2001"), version=1,
+        pending_price=D(2001), version=1,
     )
     result = processor.evaluate_quotes(
         snapshot=account(pending_margin="66.66666667", free_margin="933.33333333"),
@@ -77,7 +77,7 @@ def test_stop_loss_has_precedence_over_take_profit(
         id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
         side="buy", order_type="market", size=D("0.10"), status="open",
         leverage=300, margin=D("66.66666667"), commission=D(0),
-        entry_price=D("2000"), stop_loss=D("2005"), take_profit=D("2010"),
+        entry_price=D(2000), stop_loss=D(2005), take_profit=D(2010),
         version=1,
     )
     result = processor.evaluate_quotes(
@@ -86,7 +86,7 @@ def test_stop_loss_has_precedence_over_take_profit(
     )
     assert result.orders[0].status == "closed"
     assert result.transitions[0].reason == "stop_loss"
-    assert result.orders[0].exit_price == D("2004")
+    assert result.orders[0].exit_price == D(2004)
 
 
 def test_open_position_floating_pnl_uses_close_side_quote(
@@ -96,7 +96,7 @@ def test_open_position_floating_pnl_uses_close_side_quote(
         id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
         side="buy", order_type="market", size=D("0.10"), status="open",
         leverage=300, margin=D("66.66666667"), commission=D(0),
-        entry_price=D("2000"), version=1,
+        entry_price=D(2000), version=1,
     )
     result = processor.evaluate_quotes(
         snapshot=account(used_margin="66.66666667"),
@@ -114,7 +114,7 @@ def test_missing_or_stale_quote_blocks_valuation(
         id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
         side="buy", order_type="market", size=D("0.10"), status="open",
         leverage=300, margin=D("66.66666667"), commission=D(0),
-        entry_price=D("2000"), version=1,
+        entry_price=D(2000), version=1,
     )
     with pytest.raises(ValueError, match="required_quote_missing"):
         processor.evaluate_quotes(snapshot=account(), orders=[order], quotes={}, now=now)
@@ -145,7 +145,7 @@ def test_buy_protection_levels_must_be_ordered(
         processor.place_order(
             request_id="req-1", user_id="u1", account_id="a1", snapshot=account(),
             symbol="XAUUSD", side="buy", order_type="market", size=D("0.10"),
-            quote=quote(now), now=now, stop_loss=D("2010"), take_profit=D("2005"),
+            quote=quote(now), now=now, stop_loss=D(2010), take_profit=D(2005),
         )
 
 
@@ -154,7 +154,7 @@ def test_cancel_pending_order_releases_pending_margin(processor: OrderProcessor)
         id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
         side="buy", order_type="limit", size=D("0.10"), status="pending",
         leverage=300, margin=D("66.66666667"), commission=D(0),
-        pending_price=D("1990"), version=1,
+        pending_price=D(1990), version=1,
     )
     result = processor.cancel_order(
         snapshot=account(pending_margin="66.66666667"), order=pending
@@ -171,7 +171,7 @@ def test_manual_close_realizes_pnl_and_releases_margin(
         id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
         side="buy", order_type="market", size=D("0.10"), status="open",
         leverage=300, margin=D("66.66666667"), commission=D(0),
-        entry_price=D("2000"), version=1,
+        entry_price=D(2000), version=1,
     )
     result = processor.close_order(
         snapshot=account(used_margin="66.66666667", floating_pnl="100"),
@@ -191,13 +191,13 @@ def test_modify_protection_increments_order_version(
         id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
         side="buy", order_type="market", size=D("0.10"), status="open",
         leverage=300, margin=D("66.66666667"), commission=D(0),
-        entry_price=D("2000"), version=1,
+        entry_price=D(2000), version=1,
     )
     result = processor.modify_protection(
         snapshot=account(), order=opened,
-        stop_loss=D("1990"), take_profit=D("2020"),
+        stop_loss=D(1990), take_profit=D(2020),
     )
     assert result.orders[0].version == 2
-    assert result.orders[0].stop_loss == D("1990")
-    assert result.orders[0].take_profit == D("2020")
+    assert result.orders[0].stop_loss == D(1990)
+    assert result.orders[0].take_profit == D(2020)
     assert result.account_snapshot["balance"] == "1000"
