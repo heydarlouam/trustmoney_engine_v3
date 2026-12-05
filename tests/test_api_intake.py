@@ -11,9 +11,10 @@ from trustmoney_engine.api.app import create_app
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 
 
-def test_worker_only_intake_is_durable_before_202(tmp_path: Path) -> None:
-    app = create_app(tmp_path / "engine.sqlite3", "x" * 40)
-    client = TestClient(app)
+def test_order_intake_requires_configured_processing_and_is_durable_before_202(
+    tmp_path: Path,
+) -> None:
+    token = "x" * 40
     body = {
         "request_id": str(uuid4()),
         "user_id": str(uuid4()),
@@ -24,18 +25,39 @@ def test_worker_only_intake_is_durable_before_202(tmp_path: Path) -> None:
         "order_type": "market",
         "size": "0.01",
     }
-    assert client.post("/internal/v1/order-intents", json=body).status_code == 401
-    response = client.post(
-        "/internal/v1/order-intents", json=body, headers={"X-Worker-Token": "x" * 40}
+    unconfigured_db = tmp_path / "unconfigured.sqlite3"
+    unconfigured_app = create_app(unconfigured_db, token)
+    with TestClient(unconfigured_app) as client:
+        assert client.post("/internal/v1/order-intents", json=body).status_code == 401
+        unavailable = client.post(
+            "/internal/v1/order-intents", json=body,
+            headers={"X-Worker-Token": token},
+        )
+        assert unavailable.status_code == 503
+        assert unavailable.json()["detail"] == "order_intake_unavailable"
+    unconfigured_store = SQLiteStore(unconfigured_db)
+    with unconfigured_store.reader() as db:
+        assert db.execute("select count(*) from request_receipts").fetchone()[0] == 0
+        assert db.execute("select count(*) from intake_queue").fetchone()[0] == 0
+
+    configured_db = tmp_path / "configured.sqlite3"
+    configured_app = create_app(
+        configured_db, token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
     )
+    with TestClient(configured_app) as client:
+        response = client.post(
+            "/internal/v1/order-intents", json=body,
+            headers={"X-Worker-Token": token},
+        )
     assert response.status_code == 202
     assert response.json()["state"] == "accepted_for_processing"
-    store = SQLiteStore(tmp_path / "engine.sqlite3")
-    with store.reader() as db:
+    configured_store = SQLiteStore(configured_db)
+    with configured_store.reader() as db:
         assert db.execute("select count(*) from request_receipts").fetchone()[0] == 1
         assert db.execute("select count(*) from intake_queue").fetchone()[0] == 1
         assert db.execute("select count(*) from outbox").fetchone()[0] == 0
-
 
 def test_market_readiness_is_unavailable_without_configured_feed(tmp_path: Path) -> None:
     app = create_app(tmp_path / "engine.sqlite3", "x" * 40)
