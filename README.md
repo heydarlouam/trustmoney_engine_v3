@@ -97,7 +97,8 @@ Supabase financial_events -> Python Engine financial-event worker (current)
 5. Recover the 16 missing original migration sources or establish a clearly
    labelled canonical schema baseline. Do not invent historical migration SQL.
 6. Complete the code-level security review and rerun Supabase advisors after the
-   latest function migrations.
+   latest function migrations. The current warning-threshold scan reports Auth
+   leaked-password protection disabled; review and approve any Auth setting change.
 7. Verify all seven live symbols simultaneously during a weekday observation.
 
 Partial Close is explicitly deferred. Cloudflare Order Worker remains deferred
