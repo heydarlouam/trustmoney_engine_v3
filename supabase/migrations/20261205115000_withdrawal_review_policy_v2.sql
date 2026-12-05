@@ -281,13 +281,9 @@ BEGIN
             RAISE EXCEPTION 'Withdrawal request state is invalid';
         END IF;
         IF p_outcome='applied' THEN
-            IF EXISTS (
-                SELECT 1 FROM public.orders
-                WHERE account_id=v_account.id AND user_id=v_account.user_id
-                  AND status IN ('open','pending')
-            ) THEN
-                RAISE EXCEPTION 'withdrawal_requires_no_active_orders';
-            END IF;
+            -- Flatness is enforced atomically by request_withdrawal_v1 at the
+            -- instant the user registers the request. New orders after that
+            -- point are allowed and must not invalidate this debit.
             IF v_amount > v_account.balance THEN
                 RAISE EXCEPTION 'Withdrawal amount is not available';
             END IF;
@@ -350,16 +346,15 @@ BEGIN
         RAISE EXCEPTION 'Financial account balance or margin delta is invalid';
     END IF;
 
-    IF v_event.event_type='withdrawal_request' AND p_outcome='applied' THEN
-        IF v_used_margin <> 0 OR v_pending_margin <> 0 OR v_floating_pnl <> 0 THEN
-            RAISE EXCEPTION 'Withdrawal request requires a flat account';
-        END IF;
-    ELSIF v_event.event_type IN (
+    IF v_event.event_type IN (
         'withdrawal_request','withdrawal_approval','withdrawal_rejection'
     ) THEN
+        -- All three withdrawal events preserve positions and margin. The
+        -- request-time flatness check belongs to the authenticated request RPC;
+        -- approval/rejection never close or rewrite orders.
         IF v_used_margin IS DISTINCT FROM v_account.used_margin
            OR v_pending_margin IS DISTINCT FROM v_account.pending_margin THEN
-            RAISE EXCEPTION 'Withdrawal review cannot alter trading margins';
+            RAISE EXCEPTION 'Withdrawal processing cannot alter trading margins';
         END IF;
     ELSE
         IF v_used_margin IS DISTINCT FROM v_account.used_margin
