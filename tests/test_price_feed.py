@@ -61,7 +61,9 @@ def test_market_state_freshness_uses_engine_receive_clock_not_worker_clock() -> 
     state = MarketState(max_age_seconds=5)
     local_received = datetime(2026, 12, 5, 2, 32, 56, 700000, tzinfo=UTC)
     assert state.update(quote, local_received_at=local_received)
-    assert state.get_fresh("ETHUSD", now=local_received + timedelta(seconds=4)) == quote
+    fresh = state.get_fresh("ETHUSD", now=local_received + timedelta(seconds=4))
+    assert fresh == quote.__class__(**{**quote.__dict__, "engine_received_at": local_received})
+    assert fresh.engine_received_at == local_received
     with pytest.raises(ValueError, match="quote_stale"):
         state.get_fresh("ETHUSD", now=local_received + timedelta(seconds=6))
 
@@ -75,7 +77,8 @@ def test_market_state_rejects_out_of_order_worker_received_at() -> None:
     local_now = datetime(2026, 12, 5, 2, 32, 57, tzinfo=UTC)
     assert state.update(first_quote, local_received_at=local_now)
     assert not state.update(second_quote, local_received_at=local_now + timedelta(milliseconds=10))
-    assert state.snapshot()["ETHUSD"] == first_quote
+    stored = state.snapshot()["ETHUSD"]
+    assert stored == first_quote.__class__(**{**first_quote.__dict__, "engine_received_at": local_now})
 
 
 def test_client_requires_exact_worker_handshake_identity() -> None:
