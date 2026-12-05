@@ -95,11 +95,20 @@ class OutboxDispatcher:
                 )
             else:
                 async with self.runtimes.account_lock(user_id):
+                    # The durable ACK is the commit point. Cache maintenance must never
+                    # turn an already-acknowledged event back into a retry.
                     self.store.acknowledge_outbox(
                         request_id, datetime.now(UTC).isoformat(), result
                     )
-                    self.runtimes.refresh(user_id)
-                    self.runtimes.evict_if_idle(user_id)
+                    try:
+                        self.runtimes.refresh(user_id)
+                        self.runtimes.evict_if_idle(user_id)
+                    except Exception:  # noqa: BLE001 - reload from SQLite on next access
+                        self.runtimes.invalidate(user_id)
+                        logger.exception(
+                            "supabase_outbox_runtime_refresh_failed_after_ack",
+                            extra={"request_id": request_id, "user_id": user_id},
+                        )
             self._last_error = None
             return "delivered"
         except asyncio.CancelledError:
