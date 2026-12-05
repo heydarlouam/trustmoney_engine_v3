@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from trustmoney_engine.domain import MarketQuote
-from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.marketdata.state import MarketState, MarketStatus
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.calculations import validate_quote_freshness
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class AccountMarketProcessor:
-    """Processes every accepted tick against complete, fresh per-account quote sets."""
+    """Processes immutable quote/status snapshots with closed-market exceptions."""
 
     def __init__(
         self,
@@ -41,7 +41,9 @@ class AccountMarketProcessor:
         self.runtimes = runtimes
         self.market_state = market_state
         self.processor = processor
-        self._queue: asyncio.Queue[dict[str, MarketQuote]] = asyncio.Queue(maxsize=max_queue_size)
+        self._queue: asyncio.Queue[
+            tuple[dict[str, MarketQuote], dict[str, MarketStatus]]
+        ] = asyncio.Queue(maxsize=max_queue_size)
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
         self._fatal_error: str | None = None
@@ -73,7 +75,10 @@ class AccountMarketProcessor:
         """Capture an immutable quote-set snapshot for ordered tick processing."""
         if self._fatal_error is not None or self._stopping:
             return
-        snapshot = self.market_state.snapshot()
+        snapshot = (
+            self.market_state.snapshot(),
+            self.market_state.market_states_snapshot(),
+        )
         try:
             self._queue.put_nowait(snapshot)
         except asyncio.QueueFull:
@@ -107,7 +112,8 @@ class AccountMarketProcessor:
             try:
                 if self._fatal_error is not None:
                     return
-                await self.process_snapshot(snapshot)
+                quotes, market_states = snapshot
+                await self.process_snapshot(quotes, market_states=market_states)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -125,8 +131,10 @@ class AccountMarketProcessor:
         quotes: dict[str, MarketQuote],
         *,
         now: datetime | None = None,
+        market_states: dict[str, MarketStatus] | None = None,
     ) -> dict[str, int]:
         current_time = now or datetime.now(UTC)
+        status_snapshot = market_states or self.market_state.market_states_snapshot()
         user_ids = self.store.list_users_with_active_orders()
         semaphore = asyncio.Semaphore(self.max_concurrency)
 
@@ -140,6 +148,7 @@ class AccountMarketProcessor:
                         self._process_account_snapshot_locked,
                         user_id,
                         quotes,
+                        status_snapshot,
                         current_time,
                     )
                 )
@@ -169,6 +178,7 @@ class AccountMarketProcessor:
         self,
         user_id: str,
         quotes: dict[str, MarketQuote],
+        market_states: dict[str, MarketStatus],
         current_time: datetime,
     ) -> dict[str, int]:
         committed = 0
@@ -186,19 +196,25 @@ class AccountMarketProcessor:
         orders = tuple(_order_from_dict(item) for item in raw_orders)
         required_symbols = {order.symbol for order in orders}
         account_quotes: dict[str, MarketQuote] = {}
+        closed_symbols: set[str] = set()
         quotes_ready = True
         for symbol in required_symbols:
+            status = market_states.get(symbol, "unknown")
             quote = quotes.get(symbol)
             if quote is None:
                 quotes_ready = False
                 break
-            try:
-                validate_quote_freshness(
-                    quote,
-                    self.processor.quote_staleness_seconds,
-                    current_time,
-                )
-            except ValueError:
+            if status == "closed":
+                closed_symbols.add(symbol)
+            elif status == "open":
+                try:
+                    validate_quote_freshness(
+                        quote, self.processor.quote_staleness_seconds, current_time
+                    )
+                except ValueError:
+                    quotes_ready = False
+                    break
+            else:
                 quotes_ready = False
                 break
             account_quotes[symbol] = quote
@@ -216,19 +232,28 @@ class AccountMarketProcessor:
             orders=orders,
             quotes=account_quotes,
             now=current_time,
+            closed_symbols=closed_symbols,
         )
         if provisional_equity <= 0:
             liquidation_quotes: dict[str, MarketQuote] = {}
+            liquidation_closed_symbols: set[str] = set()
             for symbol in INSTRUMENTS:
+                status = market_states.get(symbol, "unknown")
                 quote = quotes.get(symbol)
                 if quote is None:
                     quotes_ready = False
                     break
-                try:
-                    validate_quote_freshness(
-                        quote, self.processor.quote_staleness_seconds, current_time
-                    )
-                except ValueError:
+                if status == "closed":
+                    liquidation_closed_symbols.add(symbol)
+                elif status == "open":
+                    try:
+                        validate_quote_freshness(
+                            quote, self.processor.quote_staleness_seconds, current_time
+                        )
+                    except ValueError:
+                        quotes_ready = False
+                        break
+                else:
                     quotes_ready = False
                     break
                 liquidation_quotes[symbol] = quote
@@ -248,6 +273,7 @@ class AccountMarketProcessor:
                 quotes=liquidation_quotes,
                 liquidation_id=liquidation_id,
                 now=current_time,
+                closed_symbols=liquidation_closed_symbols,
             )
             if liquidation is None:
                 raise RuntimeError("liquidation_equity_decision_changed")
@@ -261,6 +287,25 @@ class AccountMarketProcessor:
                     "free_margin", "pending_margin", "margin_level",
                 }
             }
+            price_provenance = {
+                symbol: {
+                    "market_state": "closed" if symbol in liquidation_closed_symbols else "open",
+                    "price_basis": (
+                        "last_known_closed_market"
+                        if symbol in liquidation_closed_symbols else "live_market"
+                    ),
+                    "bid": quote.bid,
+                    "ask": quote.ask,
+                    "quote_timestamp": quote.timestamp.isoformat(),
+                    "worker_received_at": quote.received_at.isoformat(),
+                    "engine_received_at": (
+                        quote.engine_received_at.isoformat()
+                        if quote.engine_received_at is not None else None
+                    ),
+                    "source": quote.source,
+                }
+                for symbol, quote in liquidation_quotes.items()
+            }
             sync_payload = {
                 "request_id": liquidation_request_id,
                 "user_id": user_id,
@@ -270,6 +315,7 @@ class AccountMarketProcessor:
                 "liquidation_id": liquidation_id,
                 "orders": changed_orders,
                 "account_snapshot": numeric_snapshot,
+                "price_provenance": price_provenance,
             }
             did_commit = self.store.commit_liquidation(
                 user_id=user_id,
@@ -299,6 +345,7 @@ class AccountMarketProcessor:
             orders=orders,
             quotes=account_quotes,
             now=current_time,
+            closed_symbols=closed_symbols,
         )
         old_by_id = {order.id: order for order in orders}
         changed_orders = [

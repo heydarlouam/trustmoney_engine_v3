@@ -256,3 +256,94 @@ def test_newly_accepted_work_wakes_idle_intake_worker(
 
     asyncio.run(run())
     assert calls == 2
+
+
+def test_worker_modifies_pending_order_size_price_and_margin_atomically(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    store, runtimes, _, worker = _setup(tmp_path)
+    now = datetime.now(UTC).isoformat()
+    snapshot = store.load_account("u1")
+    assert snapshot is not None
+    snapshot.update({
+        "pending_margin": "66.66666667",
+        "free_margin": "933.33333333",
+    })
+    store.save_account("u1", "a1", snapshot, 1, now)
+    pending = {
+        "id": "pending-1", "user_id": "u1", "account_id": "a1",
+        "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
+        "size": "0.10", "status": "pending", "leverage": 300,
+        "margin": "66.66666667", "commission": "0", "pnl": "0",
+        "pending_price": "2000", "entry_price": None, "exit_price": None,
+        "stop_loss": "1900", "take_profit": "2100", "version": 1,
+    }
+    store.save_order(
+        "pending-1", "u1", "a1", "pending", 1, pending, now,
+    )
+    runtimes.refresh("u1")
+    store.accept_request(
+        "modify-pending-1", "u1", "modify_order",
+        {
+            "request_id": "modify-pending-1", "user_id": "u1",
+            "account_id": "a1", "operation": "modify_order",
+            "order_id": "pending-1", "size": "0.20",
+            "pending_price": "1900",
+        },
+        now,
+    )
+
+    result = asyncio.run(worker.process_batch())
+
+    assert result == {"claimed": 1, "completed": 1, "retried": 0}
+    updated_account = store.load_account("u1")
+    assert updated_account is not None
+    assert updated_account["pending_margin"] == "126.66666667"
+    assert updated_account["free_margin"] == "873.33333333"
+    updated_order = store.list_active_orders("u1")[0]
+    assert updated_order["size"] == "0.20"
+    assert updated_order["pending_price"] == "1900"
+    assert updated_order["margin"] == "126.66666667"
+    assert updated_order["version"] == 2
+    assert updated_order["stop_loss"] == "1900"
+    assert updated_order["take_profit"] == "2100"
+    with store.reader() as db:
+        sync = db.execute(
+            "SELECT payload_json FROM outbox WHERE request_id='modify-pending-1'"
+        ).fetchone()
+    assert sync is not None
+    assert '"size":"0.20"' in sync["payload_json"]
+    assert '"pending_price":"1900"' in sync["payload_json"]
+
+
+def test_pending_order_can_be_registered_while_market_is_closed(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    store, _, market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    assert market.set_market_state("XAUUSD", "closed", checked_at=now)
+    store.accept_request(
+        "pending-closed-market", "u1", "place_order",
+        {
+            "request_id": "pending-closed-market", "user_id": "u1",
+            "account_id": "a1", "operation": "place_order",
+            "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
+            "size": "0.10", "pending_price": "1900",
+        },
+        now.isoformat(),
+    )
+
+    result = asyncio.run(worker.process_batch())
+
+    assert result == {"claimed": 1, "completed": 1, "retried": 0}
+    order = store.list_active_orders("u1")[0]
+    assert order["status"] == "pending"
+    assert order["pending_price"] == "1900"
+    assert order["margin"] == "63.33333333"
+    account = store.load_account("u1")
+    assert account is not None
+    assert account["pending_margin"] == "63.33333333"

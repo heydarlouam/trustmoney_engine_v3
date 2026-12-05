@@ -80,7 +80,7 @@ class OrderProcessor:
         side: Side,
         order_type: OrderType,
         size: Decimal,
-        quote: MarketQuote,
+        quote: MarketQuote | None,
         now: datetime | None = None,
         pending_price: Decimal | None = None,
         stop_loss: Decimal | None = None,
@@ -88,7 +88,6 @@ class OrderProcessor:
     ) -> ProcessingResult:
         instrument = self._instrument(symbol)
         validate_size(size, instrument)
-        self._validate_quote(quote, symbol, now)
         self._validate_protection(side, stop_loss, take_profit)
         leverage = self._leverage(snapshot)
         balance = _snapshot_decimal(snapshot, "balance")
@@ -101,6 +100,9 @@ class OrderProcessor:
         if order_type == "market":
             if pending_price is not None:
                 raise ValueError("market_order_cannot_have_pending_price")
+            if quote is None:
+                raise ValueError("market_quote_required")
+            self._validate_quote(quote, symbol, now)
             entry = market_execution_price(side, quote)
             required_margin = margin(size, entry, instrument, leverage)
             fee = commission(size, instrument)
@@ -147,13 +149,15 @@ class OrderProcessor:
         orders: tuple[Order, ...] | list[Order],
         quotes: Mapping[str, MarketQuote],
         now: datetime | None = None,
+        closed_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> ProcessingResult:
         active_symbols = {order.symbol for order in orders if order.status in {"open", "pending"}}
         for symbol in active_symbols:
             quote = quotes.get(symbol)
             if quote is None:
                 raise ValueError("required_quote_missing")
-            self._validate_quote(quote, symbol, now)
+            if symbol not in closed_symbols:
+                self._validate_quote(quote, symbol, now)
 
         balance = _snapshot_decimal(snapshot, "balance")
         used_margin = _snapshot_decimal(snapshot, "used_margin")
@@ -176,7 +180,7 @@ class OrderProcessor:
             quote = quotes[order.symbol]
             instrument = self._instrument(order.symbol)
             if order.status == "pending":
-                if not self._pending_triggered(order, quote):
+                if order.symbol in closed_symbols or not self._pending_triggered(order, quote):
                     updated_orders.append(order)
                     continue
                 entry = market_execution_price(order.side, quote)
@@ -214,7 +218,7 @@ class OrderProcessor:
                 order.side, order.size, self._required(order.entry_price, "entry_price"),
                 quote, instrument,
             )
-            exit_reason = self._exit_reason(order, quote)
+            exit_reason = None if order.symbol in closed_symbols else self._exit_reason(order, quote)
             if exit_reason is None:
                 updated_orders.append(order)
                 continue
@@ -257,8 +261,9 @@ class OrderProcessor:
         orders: tuple[Order, ...] | list[Order],
         quotes: Mapping[str, MarketQuote],
         now: datetime | None = None,
+        closed_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> Decimal:
-        """Calculate mark-to-market equity without mutating orders."""
+        """Calculate mark-to-market equity, using retained quotes for closed markets."""
         floating = ZERO
         for order in orders:
             if order.status != "open":
@@ -266,7 +271,8 @@ class OrderProcessor:
             quote = quotes.get(order.symbol)
             if quote is None:
                 raise ValueError("required_quote_missing")
-            self._validate_quote(quote, order.symbol, now)
+            if order.symbol not in closed_symbols:
+                self._validate_quote(quote, order.symbol, now)
             floating += unrealized_pnl(
                 order.side, order.size, self._required(order.entry_price, "entry_price"),
                 quote, self._instrument(order.symbol),
@@ -281,9 +287,13 @@ class OrderProcessor:
         quotes: Mapping[str, MarketQuote],
         liquidation_id: str,
         now: datetime,
+        closed_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> ProcessingResult | None:
-        """Close/cancel all active orders in one deterministic account decision."""
-        equity = self.current_equity(snapshot=snapshot, orders=orders, quotes=quotes, now=now)
+        """Close/cancel all active orders; closed symbols use their retained last quote."""
+        equity = self.current_equity(
+            snapshot=snapshot, orders=orders, quotes=quotes, now=now,
+            closed_symbols=closed_symbols,
+        )
         if equity > ZERO:
             return None
         balance = _snapshot_decimal(snapshot, "balance")
@@ -370,6 +380,74 @@ class OrderProcessor:
         )
         return ProcessingResult(
             dict(snapshot), (modified,), (OrderTransition(modified, "protection_modified"),)
+        )
+
+    def modify_pending_order(
+        self,
+        *,
+        snapshot: Mapping[str, Any],
+        order: Order,
+        size: Decimal | None,
+        pending_price: Decimal | None,
+        stop_loss: Decimal | None,
+        take_profit: Decimal | None,
+    ) -> ProcessingResult:
+        if order.status != "pending":
+            raise ValueError("only_pending_orders_can_be_modified")
+        instrument = self._instrument(order.symbol)
+        new_size = order.size if size is None else size
+        new_pending_price = order.pending_price if pending_price is None else pending_price
+        if new_pending_price is None or new_pending_price <= ZERO:
+            raise ValueError("pending_price_invalid")
+        precision = Decimal(1).scaleb(-instrument.price_precision)
+        if new_pending_price != new_pending_price.quantize(precision):
+            raise ValueError("pending_price_precision_invalid")
+        validate_size(new_size, instrument)
+        self._validate_protection(order.side, stop_loss, take_profit)
+        for value in (stop_loss, take_profit):
+            if value is not None and (
+                value <= ZERO or value != value.quantize(precision)
+            ):
+                raise ValueError("protection_price_invalid")
+        if (
+            new_size == order.size
+            and new_pending_price == order.pending_price
+            and stop_loss == order.stop_loss
+            and take_profit == order.take_profit
+        ):
+            raise ValueError("pending_order_modification_noop")
+
+        new_margin = margin(new_size, new_pending_price, instrument, order.leverage)
+        current_pending_margin = _snapshot_decimal(snapshot, "pending_margin")
+        available_margin = (
+            _snapshot_decimal(snapshot, "free_margin") + order.margin
+        )
+        if new_margin > available_margin:
+            raise ValueError("insufficient_free_margin")
+        pending_margin = current_pending_margin - order.margin + new_margin
+        if pending_margin < ZERO:
+            raise ValueError("pending_margin_invariant_violation")
+
+        modified = self._replace_order(
+            order,
+            size=new_size,
+            pending_price=new_pending_price,
+            margin=new_margin,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            version=order.version + 1,
+        )
+        updated = self._snapshot(
+            snapshot,
+            _snapshot_decimal(snapshot, "balance"),
+            _snapshot_decimal(snapshot, "floating_pnl"),
+            _snapshot_decimal(snapshot, "used_margin"),
+            pending_margin,
+        )
+        return ProcessingResult(
+            updated,
+            (modified,),
+            (OrderTransition(modified, "pending_order_modified"),),
         )
 
     def close_order(

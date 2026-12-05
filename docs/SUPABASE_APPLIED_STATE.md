@@ -3,13 +3,14 @@
 Project ref: `jjzrgbbobhpjjduegeal`  
 Region: `ap-southeast-2`  
 Postgres: `17.12`  
-Live status checked 2026-12-05: `ACTIVE_HEALTHY`
+Last verified: 2026-12-05
 
 ## Applied migrations
 
-Live `list_migrations` verification returned 21 registered migrations:
+Live `list_migrations` verification returned **25 registered migrations**.
 
 ### Core (7)
+
 1. `20261205044443_core_schema_local_first`
 2. `20261205044520_secure_default_function_and_index_foreign_keys`
 3. `20261205044724_sync_engine_order_result_v1`
@@ -18,7 +19,8 @@ Live `list_migrations` verification returned 21 registered migrations:
 6. `20261205045552_financial_consistency_and_event_indexes`
 7. `20261205050234_validate_local_first_order_transitions`
 
-### Engine and contract (13)
+### Engine and contract (18)
+
 8. `20261205055250_engine_first_bootstrap_contract_v1`
 9. `20261205055348_engine_pending_fill_sync_v1`
 10. `20261205055453_engine_atomic_liquidation_sync_v1`
@@ -33,45 +35,82 @@ Live `list_migrations` verification returned 21 registered migrations:
 19. `20261205082554_allow_rejected_pending_order_receipt_v1`
 20. `20261205102112_financial_event_exhausted_lease_recovery_v1`
 21. `20261205115000_withdrawal_review_policy_v2`
+22. `20261205201456_fix_financial_completion_request_id_v1`
+23. `20261205201740_fix_financial_completion_remaining_request_id_v1`
+24. `20261205202039_allow_pending_order_size_modification_v1`
+25. `20261205202251_allow_pending_order_size_transition_v1`
+
+Migrations 22–23 correct two undeclared `v_request_id` references in
+`public.engine_complete_financial_event_v1`. The real financial PostgREST test
+reproduced the error before the correction and passed after both references were fixed.
+
+Migrations 24–25 allow size and entry-price changes only for pending orders:
+the sync RPC persists the changed size and recalculates its margin reservation;
+the local-first transition trigger still prevents size changes on open orders,
+fills, cancels, rejects, and closes.
+
+No new Supabase tables or columns were added by migrations 22–25.
 
 ## Current contract
 
-- `engine_bootstrap_account_v1` returns profile/account/open-orders/unresolved-financial-events bootstrap and trading eligibility.
-- `sync_engine_order_result_v1` synchronizes market placement, modify, cancel, close, and pending-order rejection.
+- `engine_bootstrap_account_v1` returns the profile, account, open/pending orders,
+  unresolved financial events, and trading eligibility in one snapshot.
+- `sync_engine_order_result_v1` handles placement, pending modification,
+  protection modification, cancel, close, and pending rejection.
 - `sync_engine_pending_fill_v1` synchronizes pending-to-open fills.
-- `sync_engine_liquidation_result_v1` atomically persists account-level liquidation.
-- `order_events` and `liquidation_events` are completed Engine-to-Supabase sync receipts, not inbound queues.
-- `financial_events` is the only Supabase-to-Engine queue and supports deposit approval/rejection, withdrawal request/approval/rejection, and balance adjustment.
-- User/admin financial operations use authenticated public SECURITY INVOKER wrappers. Their private SECURITY DEFINER implementations retain authorization checks. Engine delivery/sync RPCs are service_role-only.
+- `sync_engine_liquidation_result_v1` persists account-wide liquidation atomically.
+- `order_events` and `liquidation_events` are completed Engine-to-Supabase
+  synchronization receipts, not inbound work queues.
+- `financial_events` is the Supabase-to-Engine financial queue.
+- Public user/admin wrappers are SECURITY INVOKER; private implementations
+  perform authorization checks; Engine delivery/sync RPCs are service_role-only.
+- Liquidation sync payloads can retain quote provenance in the existing
+  `liquidation_events.payload` JSON; no new table is needed.
 
 ## Live verification — 2026-12-05
 
-- Project status: `ACTIVE_HEALTHY`; Postgres 17.12.
-- `list_migrations`: 21 registered migrations, listed above.
-- Read-only row counts: profiles 0; trading_accounts 0; orders 0; order_events 0; liquidation_events 0; financial_events 0; transactions 0; balance_history 0; wallets 0; instruments 7.
-- Supabase issue scan at warning threshold returned no issues; security, performance, and health checks were marked complete.
-- Public Engine RPC privilege checks: `service_role` can execute; `authenticated` cannot.
-- Public user/admin financial wrappers: `authenticated` can execute; `anon` cannot.
-- Private implementation functions are SECURITY DEFINER and authenticated-executable because the SECURITY INVOKER public wrappers call them; authorization checks inside those functions are required. A real PostgREST probe with `Accept-Profile: private` returned HTTP 406 / PGRST106, confirming `private` is not in the Data API exposed-schema allowlist.
-- No data was modified by this audit.
-- The latest PostgREST HTTP smoke run 47519561941 completed successfully after migration 21 was applied. It also verified that `private` is not exposed through PostgREST. A transient in-run count observed test account/order rows while the smoke was executing; after completion, a fresh read-only count confirmed profiles 0, trading_accounts 0, orders 0, transactions 0, financial_events 0, order_events 0, and liquidation_events 0. Instruments remains at seven. Cleanup is verified.
-
-## Applied withdrawal policy migration — 2026-12-05
-
-- `20261205115000_withdrawal_review_policy_v2.sql` is registered as live migration 21.
-- It replaces four existing functions only (`private.request_withdrawal_v1`, `private.admin_review_transaction_v1`, `private.admin_retry_failed_financial_event_v1`, and `public.engine_complete_financial_event_v1`); it creates no tables or indexes.
-- The complete migration passed a rollback-only SQL validation before being applied through the migration mechanism.
-- A fresh read-only verification confirmed 21 registered migrations, the English request/rejection validation messages in the live function definitions, and zero rows in orders, trading_accounts, transactions, and financial_events. Instruments remains at seven rows.
+- Supabase project `trustmoney_tm` is `ACTIVE_HEALTHY`.
+- `list_migrations`: 25 registered migrations.
+- Latest Engine CI run `47566423222`: 141 tests passed, Ruff passed, Mypy passed.
+- Latest PostgREST HTTP integration run `47566423225`: bootstrap, order/pending-fill,
+  pending entry/size modification, liquidation, financial lifecycle, retries,
+  idempotency, and cleanup all passed.
+- Financial HTTP coverage includes authenticated deposit request, deposit approval
+  and rejection, withdrawal debit/approval/rejection, exact-once refund, admin
+  balance adjustment, exhausted-event retry, and completion replay.
+- The smoke tests temporarily create two Auth users and their accounts; a fresh
+  post-run read-only count confirmed profiles 0, trading_accounts 0, orders 0,
+  transactions 0, financial_events 0, order_events 0, liquidation_events 0,
+  balance_history 0, wallets 0. Instruments remains at seven.
+- The private schema exposure probe previously returned HTTP 406 / PGRST106 for
+  `Accept-Profile: private`, confirming that `private` is not exposed through
+  the PostgREST Data API.
+- A fresh warning-threshold Supabase issue scan after migrations 22–25 returned
+  one warning: Auth leaked-password protection is disabled
+  (`auth_leaked_password_protection`). Security, performance, and health check
+  coverage all reported complete. Do not enable this Auth setting without
+  reviewing its password-policy impact and obtaining the user's approval.
 
 ## Migration source reproducibility gap
 
-- Live Supabase reports 20 registered migrations.
-- The current GitHub repository contains five applied SQL migration files: the three rejected-pending-order contract migrations, `financial_event_exhausted_lease_recovery_v1`, and `20261205115000_withdrawal_review_policy_v2.sql`.
-- Therefore, 16 of the 21 live registered migration SQL sources are missing from the repository. The live schema is present, but a fresh environment cannot be reconstructed from this repository's migration directory alone.
-- Recover the exact original SQL from the original authoring environment or an authoritative schema/migration backup. Do not generate guessed replacement migrations or apply schema changes merely to fill the gap.
-## Exact missing migration source files
+The repository contains **9 applied SQL migration files**; the live database has
+25 registered migrations. Therefore **16 original migration SQL sources remain
+missing**. The live schema is present, but a fresh project cannot be rebuilt from
+the repository migration directory alone.
 
-These 16 migrations are registered in the live database but their original SQL files are absent from the current repository:
+Available source files:
+
+1. `20261205081613_support_rejected_pending_order_sync_v1.sql`
+2. `20261205082523_support_pending_order_rejection_transition_v1.sql`
+3. `20261205082554_allow_rejected_pending_order_receipt_v1.sql`
+4. `20261205102112_financial_event_exhausted_lease_recovery_v1.sql`
+5. `20261205115000_withdrawal_review_policy_v2.sql`
+6. `20261205201456_fix_financial_completion_request_id_v1.sql`
+7. `20261205201740_fix_financial_completion_remaining_request_id_v1.sql`
+8. `20261205202039_allow_pending_order_size_modification_v1.sql`
+9. `20261205202251_allow_pending_order_size_transition_v1.sql`
+
+The 16 missing original sources are:
 
 1. `20261205044443_core_schema_local_first.sql`
 2. `20261205044520_secure_default_function_and_index_foreign_keys.sql`
@@ -90,11 +129,8 @@ These 16 migrations are registered in the live database but their original SQL f
 15. `20261205060013_enforce_engine_sync_receipt_tables_v1.sql`
 16. `20261205061020_isolate_authenticated_financial_definers_v1.sql`
 
-## Remaining verification
-
-1. Run complete real PostgREST HTTP success-path and idempotency tests for deposit, withdrawal, admin balance adjustment, failed-event retry, and Engine financial claim/renew/complete—not just order/pending-fill/liquidation.
-2. Explicitly verify that `private` is not included in the Supabase Data API exposed-schema allowlist.
-3. Re-run security/performance/health checks after any future schema/function change.
-4. Preserve empty disposable test data after every HTTP integration run; test cleanup must be confirmed, not assumed.
-
-Do not create new tables or modify the schema for Engine work unless a concrete contract gap is demonstrated and the user approves it.
+Recover the exact originals from the original development checkout, backups,
+Time Machine, archived project ZIPs, or authoritative CI artifacts. Do not invent
+historical migration contents. If exact recovery is impossible, create a clearly
+labelled canonical baseline from the live schema; do not present it as original
+migration history.

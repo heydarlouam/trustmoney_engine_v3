@@ -5,15 +5,15 @@ import json
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Final
+from typing import Final, cast
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from trustmoney_engine.domain import MarketQuote
-from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.marketdata.state import MarketState, MarketStatus
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +52,8 @@ def parse_tick_payload(payload: object) -> MarketQuote:
     """Parse one BiQuote tick; worker receive time is ordering metadata only."""
     if not isinstance(payload, dict) or payload.get("type") != "tick":
         raise PriceFeedPayloadError("message_must_be_tick_object")
+    if payload.get("marketState") != "open":
+        raise PriceFeedPayloadError("tick_market_must_be_open")
     symbol = payload.get("symbol")
     if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
         raise PriceFeedPayloadError("unsupported_symbol")
@@ -77,6 +79,22 @@ def parse_tick_payload(payload: object) -> MarketQuote:
         source=source,
         mid=mid,
     )
+
+
+
+def parse_market_state_payload(payload: object) -> tuple[str, MarketStatus, datetime]:
+    if not isinstance(payload, dict) or payload.get("type") != "market_state":
+        raise PriceFeedPayloadError("message_must_be_market_state_object")
+    symbol = payload.get("symbol")
+    if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
+        raise PriceFeedPayloadError("unsupported_symbol")
+    status = payload.get("marketState")
+    if status not in {"open", "closed"}:
+        raise PriceFeedPayloadError("market_state_value_invalid")
+    if payload.get("source") != EXPECTED_PROVIDER:
+        raise PriceFeedPayloadError("unexpected_market_state_source")
+    checked_at = _timestamp(payload.get("checkedAt"), "checkedAt")
+    return symbol, cast(MarketStatus, status), checked_at
 
 
 class PriceFeedClient:
@@ -167,8 +185,32 @@ class PriceFeedClient:
             if not valid:
                 logger.error("price_feed_invalid_handshake")
                 return False
+            market_states = payload.get("marketStates", {})
+            if isinstance(market_states, dict):
+                for symbol, item in market_states.items():
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        state_payload = {
+                            "type": "market_state",
+                            "symbol": symbol,
+                            "marketState": item.get("marketState"),
+                            "checkedAt": item.get("checkedAt"),
+                            "source": item.get("source", EXPECTED_PROVIDER),
+                        }
+                        parsed_symbol, status, checked_at = parse_market_state_payload(state_payload)
+                        self.state.set_market_state(parsed_symbol, status, checked_at=checked_at)
+                    except (PriceFeedPayloadError, ValueError):
+                        logger.warning("price_feed_drop_invalid_handshake_market_state")
             self._handshaken = True
             return True
+        if message_type == "market_state":
+            try:
+                symbol, status, checked_at = parse_market_state_payload(payload)
+                self.state.set_market_state(symbol, status, checked_at=checked_at)
+            except (PriceFeedPayloadError, ValueError) as exc:
+                logger.warning("price_feed_drop_invalid_market_state", extra={"reason": str(exc)})
+            return False
         if message_type != "tick":
             return False
         try:
@@ -176,6 +218,11 @@ class PriceFeedClient:
             local_time = local_received_at or self._clock()
             if local_time.tzinfo is None or local_time.utcoffset() is None:
                 raise PriceFeedPayloadError("engine_receive_time_must_be_timezone_aware")
+            if self.state.market_status(quote.symbol) != "open":
+                self.state.set_market_state(
+                    quote.symbol, "open",
+                    checked_at=quote.received_at - timedelta(microseconds=1),
+                )
             accepted = self.state.update(quote, local_received_at=local_time)
             if not accepted:
                 logger.warning("price_feed_drop_out_of_order_tick", extra={"symbol": quote.symbol})

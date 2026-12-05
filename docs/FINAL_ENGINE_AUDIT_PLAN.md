@@ -1,150 +1,184 @@
 # Engine V3 completion audit and execution plan
 
 Audit date: 2026-12-05  
-Repository: `heydarlouam/trustmoney_engine_v3`, branch `main`  
+Repository: `heydarlouam/trustmoney_engine_v3`  
+Working branch: `work/financial-http-acceptance` (not merged to `main`)  
 Supabase project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
-This audit distinguishes code implemented and unit-tested from full live-system acceptance. Passing unit tests does not by itself mean production readiness.
+This document is the current release checklist. It separates completed work,
+branch-only work, live integration evidence, and remaining deployment gates.
 
-## 1. Trading Engine
+## 1. Completed in this execution pass
 
-**Status: Core implemented; final acceptance still open.**
+### Financial HTTP acceptance
 
-Implemented and covered by tests:
-- Market, Limit, and Stop order processing.
-- Bid/ask opening and closing sides.
-- Decimal commission, margin, realized/unrealized PnL, and account metrics.
-- SL/TP evaluation with Stop Loss precedence.
-- Pending triggers, fills, insufficient-margin rejection, and reservation release.
-- Quote freshness checks and account-level atomic tick processing.
-- Account-level liquidation when equity is non-positive and all seven symbols are fresh.
+- Added a real PostgREST HTTP integration suite using disposable authenticated
+  user and admin identities.
+- Verified deposit request, duplicate request idempotency, approval, rejection,
+  withdrawal request/debit, approval, rejection, exact-once refund, admin balance
+  adjustment, exhausted-event failure, admin retry, and completion replay.
+- The first real run exposed two undeclared `v_request_id` references in
+  `engine_complete_financial_event_v1`. Both were fixed by applied migrations
+  22 and 23; the live HTTP suite then passed.
+- The test avoids the global claim RPC because claiming an unfiltered production
+  queue could lease unrelated real-user events. It isolates disposable event rows
+  in processing state and exercises completion/failure/retry directly. Claim and
+  lease-renewal remain separately to be tested in a safe isolated environment.
+- Test cleanup is verified after the workflow completes: zero disposable profiles,
+  accounts, orders, transactions, financial events, receipts, history, and wallets.
 
-Remaining verification:
-- Complete decision-table coverage for every order type × side × trigger direction × SL/TP interaction.
-- Instrument-specific precision, min/max/step boundaries and malformed payload cases.
-- Final end-to-end acceptance against live quotes and Supabase receipts.
+### Pending order modification
 
-## 2. Order lifecycle
+- Engine supports changing a pending order's entry price and/or size.
+- Margin and pending-margin reservation are recalculated; size bounds/step,
+  price precision, and available free margin are checked.
+- Existing Stop Loss/Take Profit values are preserved unless explicitly supplied.
+- Supabase sync persists the changed size and validates the pending size against
+  instrument bounds. Open-order size remains immutable.
+- Local-first transition guard continues to protect fill, cancel, reject, and close.
+- Real PostgREST HTTP test verifies size/price update, margin recalculation, and
+  idempotent replay.
 
-**Status: Core lifecycle implemented; end-to-end acceptance incomplete.**
+### Engine-side market-state handling
 
-Implemented:
-- Place, execute, modify protection, cancel, manual close, pending fill/rejection.
-- Versioned transitions and FIFO Outbox synchronization.
-- Supabase order receipts and terminal-order cleanup only after confirmed ACK.
-- Tests for pending transitions, multiple transitions in one tick, exact-payload retry, and idempotent ACK.
+- Market state is tracked per symbol as open/closed/unknown.
+- A closed market retains its last valid quote, but that quote is not returned as
+  a fresh execution quote.
+- Pending triggers and SL/TP are deferred for closed symbols; open symbols continue
+  processing independently.
+- Pending orders may be registered while a market is closed without a live quote.
+- Market orders and manual close requests are rejected for closed/unknown markets.
+- Account-wide liquidation can use last-known closed-market quotes while open
+  markets use fresh quotes. The durable liquidation payload includes quote
+  provenance and timestamps.
+- Engine unit/integration tests cover these behaviors.
 
-Remaining:
-- The current `close_order` closes the full position only; partial close is not implemented.
-- The current `modify_order` intent changes Stop Loss/Take Profit only; changing a pending order's entry price or size is not implemented.
-- Full live PostgREST tests for place/modify/cancel/close/fill and history persistence/replay.
-- Explicit verification that terminal history remains queryable after local operational cleanup.
-- Race matrix for cancel/modify/close versus pending fill and SL/TP.
+**Important integration gate:** the Price Worker repository has not yet been
+updated to send market-state events. The Engine branch requires
+`market_state` messages and `marketState: "open"` on live ticks. Do not deploy
+this Engine branch until the Worker contract is implemented and deployed.
+See `docs/MARKET_STATE_CONTRACT.md`.
 
-## 3. Financial Engine — deposits and withdrawals
+## 2. Verification evidence
 
-**Status: Engine processing implemented; live financial HTTP acceptance incomplete.**
+- Latest Engine CI: run `47566423222` — 141 tests passed, Ruff passed, Mypy passed.
+- Latest PostgREST HTTP integration: run `47566423225` — bootstrap, order,
+  pending fill, pending modification, liquidation, financial lifecycle, retry,
+  idempotency, and cleanup passed.
+- Supabase live migration count: 25.
+- SQL migration files in repository: 9; exact original source files still missing: 16.
+- Post-test disposable row counts: profiles 0, trading_accounts 0, orders 0,
+  transactions 0, financial_events 0, order_events 0, liquidation_events 0,
+  balance_history 0, wallets 0. Instruments remains at seven.
+- Private schema Data API exposure was previously tested with a real PostgREST
+  request and returned HTTP 406 / PGRST106.
+- No new Supabase tables or columns were added in this execution pass.
 
-Implemented:
-- Deposit approval/rejection.
-- Withdrawal request/approval/rejection.
-- Admin balance adjustment.
-- Claim, lease renewal, failure, retry, completion, idempotency receipts, and prepared-completion recovery.
-- Withdrawal request rejects any existing Open or Pending order; Engine never closes orders for a withdrawal.
-- The authenticated withdrawal RPC durably creates the request and financial event; the Engine worker then applies the debit before admin review. This is queue-driven (normally near-immediate while the Engine is online), not a balance mutation inside the user's request RPC. Admin review is blocked until Engine completion marks the transaction applied. Trading is allowed after the debit.
-- Approval is status-only and balance-neutral.
-- Rejection requires a flat account at the decision point, refunds exactly once, and preserves orders opened after the decision.
-- The function-only migration `20261205115000_withdrawal_review_policy_v2.sql` is applied as live migration 21. It adds no tables or indexes.
-- Withdrawal validation errors in the live RPC definitions are English.
+The Engine branch has not been merged or deployed. These results are branch/CI
+and live Supabase integration evidence, not production-readiness approval.
 
-Remaining:
-- Real PostgREST HTTP integration for the entire deposit/withdrawal lifecycle, using real authenticated user and admin identities.
-- Verify request-time Open/Pending rejection, insufficient balance, debit before review, approval while newer orders exist, rejection only while flat, exact-once refund, retry after a rejected attempt, and preservation of orders opened after the admin decision.
-- Test duplicate request IDs and duplicate event delivery over HTTP, not only against fakes.
+## 3. Remaining release gates
 
-## 4. Durability, crash recovery, idempotency, and races
+### A. Price Worker market-state contract
 
-**Status: Strong local implementation; deployment-level recovery incomplete.**
+1. Update `heydarlouam/trustmoney-price-feed` to poll the BiQuote per-symbol
+   market-state endpoint and retain the last valid quote while closed.
+2. Send a per-symbol `market_state` event and include the seven-symbol state map
+   in the downstream handshake.
+3. Include `marketState: "open"` on live ticks and never broadcast a closed-market
+   REST last-known quote as a new tick.
+4. Typecheck, test open → closed → open transitions, deploy the Worker, and only
+   then deploy the Engine branch.
+5. Verify the first tradable quote after reopening triggers pending/SLTP at the
+   current bid/ask, not the crossed target price.
 
-Implemented and tested:
-- SQLite WAL/FULL durability and transactional state changes.
-- Durable account snapshots, active orders, intake queue, Outbox, financial receipts.
-- Hard process-crash recovery and ambiguous remote-commit replay.
-- Per-account mutation locks, serialized SQLite writes, same-host single-instance lock.
-- Outbox and financial-event lease recovery, idempotent completion.
+### B. Financial balance ownership transfer
 
-Remaining:
-- Recovery drills against actual Supabase network interruption and delayed responses.
-- Queue-age, dead-letter, retry, lease-expiry, and recovery metrics/alerts.
-- Multi-host fencing is not implemented; current single-instance lock is local-filesystem/same-host only.
-- Operational restore procedure for SQLite backup and Supabase reconciliation.
+The current architecture still has the Engine processing `financial_events` and
+applying deposit/withdrawal/adjustment balance deltas. The user has decided the
+target should move financial balance mutation to secure Supabase RPCs while the
+Engine remains authoritative for trading calculations.
 
-## 5. Load and financial correctness
+Required before removing the current Engine financial worker:
 
-**Status: Deterministic stress test passed; realistic fault-injection suite incomplete.**
+- Design atomic Supabase RPCs for deposit, withdrawal debit/refund, approval,
+  rejection, and balance adjustment.
+- Preserve exact-once request/event idempotency and transaction/balance-history
+  atomicity.
+- Serialize safely against order intake, order synchronization, and liquidation.
+- Preserve withdrawal invariants: no Open/Pending orders at request; no Engine
+  auto-close; debit before admin review; approval is balance-neutral; rejection
+  only while flat; refund exactly once; preserve newer orders.
+- Add real HTTP tests for duplicate requests, concurrency/races, retries,
+  crash/recovery, and ambiguous network responses.
+- Keep the existing Engine worker until the new path passes the complete suite.
 
-Evidence:
-- 32 accounts, 96 open orders, eight concurrent account worker threads.
-- Account version/snapshot checks, SQLite integrity, and worker drain assertions.
-- Latest Engine CI: 124 tests passed, Ruff passed, Mypy passed on 26 source files.
+No new tables should be added unless the design proves an existing structure
+cannot satisfy these requirements and the user approves the change.
 
-Remaining:
-- Supabase latency, disconnect, reconnect, partial outage, and rate-limit fault injection.
-- Sustained load with mixed market ticks, order ingress, financial events, and Outbox backlog.
-- Repeated crash/restart under concurrent load and post-recovery financial reconciliation.
+### C. Remaining trading/order acceptance
 
-## 6. Security and final audit
+- Full HTTP lifecycle coverage still needs protection modification, cancel,
+  manual close, terminal history query/replay, and races against fill/SLTP.
+- Instrument-specific boundary/precision and malformed payload decision tables
+  need completion.
+- Partial Close is explicitly deferred to a later phase.
 
-**Status: Partial; not a final sign-off.**
+### D. Network and operational resilience
 
-Verified:
-- Service-role-only Engine RPC privileges and authenticated user/admin wrappers.
-- Private implementation functions remain SECURITY DEFINER with internal authorization checks.
-- No Supabase rows were left by the latest smoke run; current disposable data counts are zero for accounts, orders, transactions, and financial events.
-- Supabase issue scan returned no warning-or-higher issues after the withdrawal migration.
+- Supabase disconnect, latency, timeout, rate limit, and reconnect fault injection.
+- Price Worker disconnect/reconnect, stale quote, and market-state status loss.
+- Hard-kill/restart under concurrent order and financial activity.
+- Sustained mixed load with order ingress, market ticks, financial events, and
+  Outbox backlog.
+- Multi-host fencing is not implemented; current process lock is same-host local
+  filesystem only.
+- Restore/reconcile drills for SQLite backup and Supabase state.
+- Queue age, retry, dead-letter, lease expiry, and recovery monitoring/runbook.
 
-Remaining:
-- The private-schema exposure check is complete: the real PostgREST smoke sent `Accept-Profile: private` and received HTTP 406 / PGRST106 (run 47519219909).
-- Full code-level review of authentication boundaries, service credentials, request validation, and all SECURITY DEFINER functions remains open.
-- Complete financial PostgREST test suite and live-price proof.
-- Final runbook, deployment rollback, backup/restore, monitoring, and alerting review.
+### E. Security and migration reproducibility
 
-## 7. Seven-symbol live price proof
+- Full code-level review of authentication boundaries, service credentials,
+  authorization checks, and all SECURITY DEFINER functions.
+- A fresh Supabase warning-threshold scan found one warning:
+  Auth leaked-password protection is disabled. Review the impact and obtain
+  approval before changing this Auth setting.
+- Re-run Supabase security/performance/health advisors after migrations 22–25.
+- Recover the 16 missing original SQL migration sources verbatim from the original
+  development checkout, backups, Time Machine, archives, or authoritative CI
+  artifacts. Do not invent historical SQL.
+- If exact recovery is impossible, create a clearly labelled canonical schema
+  baseline from the live database and rehearse a clean rebuild.
 
-**Status: Pending sustained live evidence.**
+### F. Seven-symbol live price proof
 
-- Engine requires fresh quotes for all seven symbols: XAUUSD, XAGUSD, BTCUSD, ETHUSD, UKOIL, USOIL, and US30.
-- The strict 180-second live run on Saturday 2026-12-05 connected and completed the Worker handshake. Worker health reported seven cached symbols, but the Engine received only BTCUSD (1,006 ticks) and ETHUSD (316 ticks); XAUUSD, XAGUSD, UKOIL, USOIL, and US30 had no live ticks. All-symbol freshness was never achieved, so the gate correctly failed.
-- BiQuote documentation states that forex/CFD markets close from Friday night to Sunday night and that a closed-market REST response contains the last known quote rather than a live tick. Because this run was on Saturday, the missing non-crypto symbols are consistent with a closed market session; this is not yet evidence of a Worker subscription defect.
-- The smoke script now preflights each symbol's upstream `marketState`, `stale`, and `quoteAgeSeconds`, then observes for 180 seconds, requires all seven symbols fresh simultaneously for at least 30 continuous seconds, and requires the WebSocket to remain connected and handshaken at the final checkpoint.
-- Live verification is now scheduled for weekdays at 14:30 UTC and remains available by manual workflow dispatch. The gate remains pending until a weekday run passes.
+The strict Saturday 180-second run on 2026-12-05 connected and handshook, but
+received live ticks only for BTCUSD and ETHUSD. The other five symbols had no
+ticks; all-seven readiness correctly failed. This is consistent with the closed
+weekend CFD/forex session and does not prove a Worker defect.
 
-## 8. Supabase migration source recovery
+The price smoke now preflights each symbol's upstream `marketState`, `stale`,
+and `quoteAgeSeconds`, then requires all seven fresh simultaneously for 30
+continuous seconds during a 180-second observation. A weekday run at 14:30 UTC
+is scheduled; all-seven live coverage remains unverified.
 
-**Status: Incomplete; exact original source recovery required.**
+## 4. Explicitly deferred
 
-- Live Supabase has 21 registered migrations.
-- The repository contains five applied SQL migration files.
-- Therefore, 16 original applied migration SQL files are missing from the repository.
-- The missing names are recorded in `docs/SUPABASE_APPLIED_STATE.md`.
-- Current GitHub branches and the accessible V2 Engine repository do not contain the missing SQL files. Prior conversation/library search did not surface exact original SQL contents.
-- Do not fabricate historical migrations or label reconstructed SQL as original source.
+- Partial Close.
+- Cloudflare Order Worker. It is an order-only gateway, not a financial gateway,
+  and must wait until Engine release gates are closed.
+- Supabase price persistence.
+- New Supabase tables without a demonstrated contract need and explicit approval.
 
-Recovery plan:
-1. Search the original development Mac checkout, shell backups, Time Machine, archived project ZIPs, and any original Supabase migration folder.
-2. Search prior CI artifacts and repository commits for the exact SQL blobs and compare file hashes against the live migration versions.
-3. Recover each file verbatim and verify its version/name against `supabase_migrations.schema_migrations`.
-4. If exact source cannot be recovered, produce a separately labelled canonical schema baseline from the live database (tables, constraints, indexes, policies, triggers, functions, grants, and extensions). Do not pretend that this baseline restores the original migration history.
-5. Rehearse a clean project rebuild from the recovered source/baseline before declaring reproducible deployment complete.
+## 5. Execution order from here
 
-## Execution order
-
-1. Finish the seven-symbol live price smoke and fix any feed/worker issue it reveals.
-2. Build and run the real PostgREST financial lifecycle suite for deposits, withdrawals, adjustments, retry, and idempotency.
-3. Complete the order lifecycle live HTTP/race matrix and terminal-history verification.
-4. Recover the 16 original migration files; if unavailable, prepare a clearly labelled canonical schema-baseline strategy.
-5. Complete the remaining code-level security review; the Data API private-schema exposure check is already verified.
-6. Run outage/latency/crash recovery drills and mixed-load stress tests.
-7. Run the full acceptance suite and issue a final Engine readiness report.
-
-Cloudflare Order Worker implementation remains deferred until all Engine release gates are closed and separately approved. No new Supabase tables are planned.
+1. Complete Price Worker market-state contract and end-to-end market-state tests.
+2. Complete Supabase financial balance-ownership design and implementation.
+3. Complete remaining order HTTP/race/history tests.
+4. Run network chaos, crash recovery, sustained load, and operational restore drills.
+5. Recover the 16 original migration sources or establish a clearly labelled
+   canonical baseline.
+6. Complete security review and rerun Supabase advisors.
+7. Run weekday seven-symbol live proof and the complete acceptance suite.
+8. Only after all gates pass, review/merge Engine and separately plan the
+   Cloudflare Order Worker.

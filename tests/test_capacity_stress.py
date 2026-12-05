@@ -109,6 +109,7 @@ def test_capacity_stress_32_accounts_three_orders_bounded_parallelism(
     def measured_account_processing(
         user_id: str,
         quotes: dict[str, MarketQuote],
+        market_states: dict[str, str],
         current_time: datetime,
     ) -> dict[str, int]:
         nonlocal active, peak_active
@@ -121,7 +122,7 @@ def test_capacity_stress_32_accounts_three_orders_bounded_parallelism(
             # Four deterministic cohorts prove that the configured capacity is
             # reached without relying on wall-clock throughput measurements.
             cohort.wait()
-            return original(user_id, quotes, current_time)
+            return original(user_id, quotes, market_states, current_time)
         finally:
             with active_lock:
                 active -= 1

@@ -19,6 +19,7 @@ from trustmoney_engine.marketdata.state import MarketState
 def tick(symbol: str = "ETHUSD", received: str = "2026-12-05T02:32:56.693Z") -> dict[str, object]:
     return {
         "type": "tick",
+        "marketState": "open",
         "symbol": symbol,
         "bid": 1387.47,
         "ask": 1389.57,
@@ -111,6 +112,8 @@ def test_market_readiness_requires_all_seven_fresh_symbols_and_handshake() -> No
         "status": "ready",
         "missing_symbols": [],
         "stale_symbols": [],
+        "closed_symbols": [],
+        "unknown_market_state_symbols": [],
     }
 
 
@@ -126,3 +129,94 @@ def test_client_publishes_only_accepted_quotes_with_engine_receive_time() -> Non
     assert len(received) == 1
     assert received[0].symbol == "ETHUSD"
     assert received[0].engine_received_at is not None
+
+
+def test_closed_market_retains_last_quote_but_disables_fresh_execution() -> None:
+    state = MarketState(max_age_seconds=5)
+    first = parse_tick_payload(
+        json.loads(json.dumps(tick()), parse_float=Decimal, parse_int=Decimal)
+    )
+    local_now = datetime(2026, 12, 5, 2, 32, 57, tzinfo=UTC)
+    assert state.update(first, local_received_at=local_now)
+    closed_at = local_now + timedelta(seconds=1)
+    assert state.set_market_state("ETHUSD", "closed", checked_at=closed_at)
+    assert state.market_status("ETHUSD") == "closed"
+    assert state.get_last_valid("ETHUSD") == replace(first, engine_received_at=local_now)
+    with pytest.raises(ValueError, match="market_closed"):
+        state.get_fresh("ETHUSD", now=closed_at + timedelta(seconds=100))
+
+
+def test_market_state_message_updates_status_without_discarding_quote() -> None:
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state)
+    quote = parse_tick_payload(
+        json.loads(json.dumps(tick()), parse_float=Decimal, parse_int=Decimal)
+    )
+    local_now = datetime(2026, 12, 5, 2, 32, 57, tzinfo=UTC)
+    assert state.update(quote, local_received_at=local_now)
+    message = {
+        "type": "market_state",
+        "symbol": "ETHUSD",
+        "marketState": "closed",
+        "checkedAt": "2026-12-05T02:32:58Z",
+        "source": "BiQuote",
+    }
+    assert not client.handle_message(json.dumps(message))
+    assert state.market_status("ETHUSD") == "closed"
+    assert state.get_last_valid("ETHUSD").bid == quote.bid
+    with pytest.raises(ValueError, match="market_closed"):
+        state.get_fresh("ETHUSD", now=local_now + timedelta(seconds=2))
+
+
+def test_tick_payload_requires_open_market_state() -> None:
+    payload = tick()
+    payload["marketState"] = "closed"
+    decoded = json.loads(json.dumps(payload), parse_float=Decimal, parse_int=Decimal)
+    with pytest.raises(PriceFeedPayloadError, match="tick_market_must_be_open"):
+        parse_tick_payload(decoded)
+
+
+def test_handshake_restores_closed_market_state() -> None:
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state)
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "marketStates": {
+            "XAUUSD": {
+                "marketState": "closed",
+                "checkedAt": "2026-12-05T02:32:58Z",
+                "source": "BiQuote",
+            }
+        },
+    }
+    assert client.handle_message(json.dumps(handshake))
+    assert state.market_status("XAUUSD") == "closed"
+
+
+def test_market_readiness_reports_closed_symbols_without_calling_them_stale() -> None:
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state)
+    client._connected = True
+    handshake = json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+    })
+    assert client.handle_message(handshake)
+    now = datetime.now(UTC)
+    for symbol in ("XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30"):
+        state.set_market_state(symbol, "closed" if symbol == "XAUUSD" else "open",
+                               checked_at=now)
+        if symbol != "XAUUSD":
+            payload = tick(symbol=symbol, received=(now + timedelta(seconds=1)).isoformat())
+            quote = parse_tick_payload(
+                json.loads(json.dumps(payload), parse_float=Decimal, parse_int=Decimal)
+            )
+            state.update(quote, local_received_at=now)
+    report = market_readiness(state, client)
+    assert report["ready"] is False
+    assert report["status"] == "closed_markets"
+    assert report["closed_symbols"] == ["XAUUSD"]
+    assert report["stale_symbols"] == []

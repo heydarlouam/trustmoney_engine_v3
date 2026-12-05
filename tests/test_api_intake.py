@@ -55,6 +55,9 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
     try:
         with TestClient(configured_app) as configured_client:
             assert configured_app.state.order_intake_worker.is_running
+            configured_app.state.market_state.set_market_state(
+                "XAUUSD", "open", checked_at=datetime.now(UTC)
+            )
             response = configured_client.post(
                 "/internal/v1/order-intents", json=body,
                 headers={"X-Worker-Token": token},
@@ -79,6 +82,8 @@ def test_market_readiness_is_unavailable_without_configured_feed(tmp_path: Path)
         "status": "disconnected",
         "missing_symbols": [],
         "stale_symbols": [],
+        "closed_symbols": [],
+        "unknown_market_state_symbols": [],
     }
 
 
@@ -134,3 +139,103 @@ def test_fastapi_lifespan_restores_durable_work_and_manages_workers(
 
     assert not intake.is_running
     assert not outbox.is_running
+
+
+def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "x" * 40
+    database = tmp_path / "engine.sqlite3"
+    store = SQLiteStore(database)
+    user_id = str(uuid4())
+    account_id = str(uuid4())
+    order_id = str(uuid4())
+    now = datetime.now(UTC).isoformat()
+    store.save_account(
+        user_id, account_id,
+        {
+            "id": account_id, "balance": "1000", "equity": "1000",
+            "floating_pnl": "0", "used_margin": "66.66666667",
+            "free_margin": "933.33333333", "pending_margin": "0",
+            "margin_level": "1500", "leverage": 300,
+            "account_version": 1, "is_active": True,
+            "profile_active": True, "liquidation_status": "active",
+        },
+        1, now,
+    )
+    order = {
+        "id": order_id, "user_id": user_id, "account_id": account_id,
+        "symbol": "XAUUSD", "side": "buy", "order_type": "market",
+        "size": "0.10", "status": "open", "leverage": 300,
+        "margin": "66.66666667", "commission": "4", "pnl": "0",
+        "pending_price": None, "entry_price": "2000", "exit_price": None,
+        "stop_loss": None, "take_profit": None, "version": 1,
+    }
+    store.save_order(order_id, user_id, account_id, "open", 1, order, now)
+
+    class IdleSupabase:
+        async def claim_financial_events(
+            self, *_args: object, **_kwargs: object
+        ) -> list[dict[str, object]]:
+            return []
+
+        async def claim_outbox(
+            self, *_args: object, **_kwargs: object
+        ) -> list[dict[str, object]]:
+            return []
+
+    class ConnectedFeed:
+        def __init__(self, _url: str, _state: object, **_kwargs: object) -> None:
+            self.is_connected = False
+            self.is_handshaken = False
+
+        async def start(self) -> None:
+            self.is_connected = True
+            self.is_handshaken = True
+
+        async def stop(self) -> None:
+            self.is_connected = False
+            self.is_handshaken = False
+
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient",
+        lambda *_args, **_kwargs: IdleSupabase(),
+    )
+    monkeypatch.setattr(app_module, "PriceFeedClient", ConnectedFeed)
+    app = create_app(
+        database, token,
+        price_feed_url="wss://example.invalid/ws",
+        price_startup_timeout_seconds=0.01,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+
+    with TestClient(app) as client:
+        app.state.market_state.set_market_state(
+            "XAUUSD", "closed", checked_at=datetime.now(UTC)
+        )
+        close_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
+                "operation": "close_order", "order_id": order_id,
+            },
+            headers={"X-Worker-Token": token},
+        )
+        market_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
+                "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+                "order_type": "market", "size": "0.01",
+            },
+            headers={"X-Worker-Token": token},
+        )
+        assert close_response.status_code == 409, close_response.text
+        assert close_response.json()["detail"] == "market_closed_manual_close_not_allowed"
+        assert market_response.status_code == 409, market_response.text
+        assert market_response.json()["detail"] == "market_closed"
+
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0
