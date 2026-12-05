@@ -222,3 +222,41 @@ def test_invalid_ack_version_rolls_back_delivery_and_terminal_cleanup(tmp_path: 
     assert account["account_version"] == 4
     assert account["updated_at"] == "initial"
     assert order_count == 1
+
+
+def test_market_tick_commit_rolls_back_snapshot_orders_and_outbox_together(tmp_path: Path) -> None:
+    import pytest
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.save_account(
+        "u1", "a1", {"balance": "1000", "floating_pnl": "0"}, 1, "initial"
+    )
+    store.save_order(
+        "o1", "u1", "a1", "open", 1,
+        {"id": "o1", "user_id": "u1", "account_id": "a1", "status": "open", "version": 1},
+        "initial",
+    )
+    changed_order = {
+        "id": "o1", "user_id": "u1", "account_id": "a1", "status": "closed", "version": 2
+    }
+    missing_order = {
+        "id": "missing", "user_id": "u1", "account_id": "a1", "status": "closed", "version": 2
+    }
+    with pytest.raises(ValueError, match="market_tick_order_missing_from_local_store"):
+        store.commit_market_tick(
+            user_id="u1", account_id="a1",
+            account_snapshot={"balance": "900", "floating_pnl": "0"},
+            expected_account_version=1, expected_local_version=1, new_local_version=2,
+            changed_orders=[changed_order, missing_order],
+            sync_events=[{
+                "request_id": "r-market-1", "event_type": "sync_order",
+                "payload": {"request_id": "r-market-1", "order": changed_order},
+            }],
+            now="tick",
+        )
+    assert store.load_account("u1") == {"balance": "1000", "floating_pnl": "0"}
+    with store.reader() as db:
+        order = db.execute("SELECT status,version FROM orders WHERE order_id='o1'").fetchone()
+        assert tuple(order) == ("open", 1)
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+    assert store.account_versions("u1") == (1, 1)
