@@ -404,7 +404,7 @@ class SQLiteStore:
                     "request_id": row["request_id"],
                     "user_id": row["user_id"],
                     "event_type": row["event_type"],
-                    "payload": json.loads(row["payload_json"]),
+                    "payload": json.loads(row["payload_json"], parse_float=Decimal),
                 })
         return claimed
 
