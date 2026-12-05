@@ -7,7 +7,7 @@ from collections import Counter
 import httpx
 
 from trustmoney_engine.domain import MarketQuote
-from trustmoney_engine.marketdata.price_feed import PriceFeedClient, SUPPORTED_SYMBOLS
+from trustmoney_engine.marketdata.price_feed import SUPPORTED_SYMBOLS, PriceFeedClient
 from trustmoney_engine.marketdata.state import MarketState
 
 BASE_URL = "https://trustmoney-price-feed.amintrade2777.workers.dev"
