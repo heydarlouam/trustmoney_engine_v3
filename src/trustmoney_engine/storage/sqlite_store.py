@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS financial_event_receipts (
     event_type TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('received','applied','completed','failed')),
     payload_json TEXT NOT NULL,
+    completion_json TEXT,
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS engine_meta (
@@ -132,6 +133,16 @@ class SQLiteStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=FULL")
             connection.executescript(SCHEMA)
+            columns = {
+                str(row["name"])
+                for row in connection.execute(
+                    "PRAGMA table_info(financial_event_receipts)"
+                ).fetchall()
+            }
+            if "completion_json" not in columns:
+                connection.execute(
+                    "ALTER TABLE financial_event_receipts ADD COLUMN completion_json TEXT"
+                )
         finally:
             connection.close()
 
@@ -942,13 +953,163 @@ class SQLiteStore:
                 ).fetchone()
             return bool(row["busy"])
 
-    def record_financial_event(self, request_id: str, user_id: str, event_type: str,
-                               payload: dict[str, Any], now: str) -> bool:
+    def record_financial_event(
+        self, request_id: str, user_id: str, event_type: str,
+        payload: dict[str, Any], now: str,
+    ) -> bool:
+        encoded = _json_dumps(payload)
         with self.transaction() as db:
-            cursor = db.execute(
-                """INSERT OR IGNORE INTO financial_event_receipts
+            existing = db.execute(
+                """SELECT user_id,event_type,payload_json,state
+                   FROM financial_event_receipts WHERE request_id=?""",
+                (request_id,),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["user_id"] != user_id
+                    or existing["event_type"] != event_type
+                    or existing["payload_json"] != encoded
+                ):
+                    raise ValueError("financial_event_request_id_payload_conflict")
+                if existing["state"] == "failed":
+                    db.execute(
+                        """UPDATE financial_event_receipts
+                           SET state='received',updated_at=?
+                           WHERE request_id=? AND state='failed'""",
+                        (now, request_id),
+                    )
+                return False
+            db.execute(
+                """INSERT INTO financial_event_receipts
                    (request_id,user_id,event_type,state,payload_json,updated_at)
                    VALUES(?,?,?,'received',?,?)""",
-                (request_id,user_id,event_type,_json_dumps(payload),now),
+                (request_id,user_id,event_type,encoded,now),
             )
-            return cursor.rowcount == 1
+            return True
+
+    def get_financial_event_receipt(self, request_id: str) -> dict[str, Any] | None:
+        with self.reader() as db:
+            row = db.execute(
+                """SELECT request_id,user_id,event_type,state,payload_json,completion_json
+                   FROM financial_event_receipts WHERE request_id=?""",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "request_id": str(row["request_id"]),
+                "user_id": str(row["user_id"]),
+                "event_type": str(row["event_type"]),
+                "state": str(row["state"]),
+                "payload": json.loads(row["payload_json"], parse_float=Decimal),
+                "completion": (
+                    None if row["completion_json"] is None
+                    else json.loads(row["completion_json"], parse_float=Decimal)
+                ),
+            }
+
+    def list_prepared_financial_events(self, limit: int = 50) -> list[dict[str, Any]]:
+        if limit < 1 or limit > 500:
+            raise ValueError("invalid_prepared_financial_event_limit")
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT request_id,user_id,event_type,state,payload_json,completion_json
+                   FROM financial_event_receipts
+                   WHERE state='applied' AND completion_json IS NOT NULL
+                   ORDER BY updated_at,request_id LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            return [
+                {
+                    "request_id": str(row["request_id"]),
+                    "user_id": str(row["user_id"]),
+                    "event_type": str(row["event_type"]),
+                    "state": str(row["state"]),
+                    "payload": json.loads(row["payload_json"], parse_float=Decimal),
+                    "completion": json.loads(row["completion_json"], parse_float=Decimal),
+                }
+                for row in rows
+            ]
+
+    def prepare_financial_event_completion(
+        self, request_id: str, user_id: str, event_type: str,
+        payload: dict[str, Any], completion: dict[str, Any], now: str,
+    ) -> dict[str, Any]:
+        encoded_payload = _json_dumps(payload)
+        encoded_completion = _json_dumps(completion)
+        with self.transaction() as db:
+            row = db.execute(
+                """SELECT user_id,event_type,payload_json,state,completion_json
+                   FROM financial_event_receipts WHERE request_id=?""",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("financial_event_receipt_missing")
+            if (
+                row["user_id"] != user_id
+                or row["event_type"] != event_type
+                or row["payload_json"] != encoded_payload
+            ):
+                raise ValueError("financial_event_receipt_identity_conflict")
+            if row["state"] == "completed":
+                return {"state": "completed"}
+            if row["completion_json"] is not None:
+                previous = json.loads(row["completion_json"], parse_float=Decimal)
+                comparable = dict(previous)
+                comparable["p_worker_id"] = completion["p_worker_id"]
+                if _json_dumps(comparable) != encoded_completion:
+                    raise ValueError("financial_event_completion_decision_conflict")
+            db.execute(
+                """UPDATE financial_event_receipts
+                   SET state='applied',completion_json=?,updated_at=?
+                   WHERE request_id=?""",
+                (encoded_completion, now, request_id),
+            )
+        return {"state": "applied"}
+
+    def acknowledge_financial_event(
+        self, request_id: str, user_id: str, expected_account_version: int,
+        account_snapshot: dict[str, Any], result: dict[str, Any], now: str,
+    ) -> None:
+        result_version = result.get("account_version")
+        if (
+            isinstance(result_version, bool)
+            or not isinstance(result_version, int)
+            or result_version != expected_account_version + 1
+        ):
+            raise ValueError("financial_event_ack_version_invalid")
+        snapshot = dict(account_snapshot)
+        snapshot["account_version"] = result_version
+        encoded_snapshot = _json_dumps(snapshot)
+        with self.transaction() as db:
+            receipt = db.execute(
+                """SELECT user_id,state FROM financial_event_receipts
+                   WHERE request_id=?""",
+                (request_id,),
+            ).fetchone()
+            if receipt is None or receipt["user_id"] != user_id:
+                raise ValueError("financial_event_receipt_missing")
+            if receipt["state"] == "completed":
+                return
+            if receipt["state"] != "applied":
+                raise ValueError("financial_event_not_prepared")
+            account = db.execute(
+                """SELECT account_id,account_version,local_version
+                   FROM account_snapshots WHERE user_id=?""",
+                (user_id,),
+            ).fetchone()
+            if account is None:
+                raise ValueError("financial_event_account_snapshot_missing")
+            if int(account["account_version"]) != expected_account_version:
+                raise ValueError("financial_event_local_account_version_conflict")
+            db.execute(
+                """UPDATE account_snapshots
+                   SET snapshot_json=?,account_version=?,local_version=local_version+1,updated_at=?
+                   WHERE user_id=?""",
+                (encoded_snapshot,result_version,now,user_id),
+            )
+            db.execute(
+                """UPDATE financial_event_receipts
+                   SET state='completed',updated_at=? WHERE request_id=?""",
+                (now,request_id),
+            )
