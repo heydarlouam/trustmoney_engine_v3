@@ -75,6 +75,7 @@ def parse_tick_payload(payload: object) -> MarketQuote:
         timestamp=timestamp,
         received_at=received_at,
         source=source,
+        mid=mid,
     )
 
 
