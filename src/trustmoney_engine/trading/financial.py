@@ -246,7 +246,9 @@ class FinancialEventWorker:
                     "p_outcome": outcome,
                     "p_reason": reason,
                     "p_expected_account_version": account_version,
-                    "p_account_snapshot": self._numeric_snapshot(snapshot),
+                    "p_account_snapshot": self._numeric_snapshot(
+                        snapshot, include_local_flags=True,
+                    ),
                 }
                 self.store.prepare_financial_event_completion(
                     request_id, user_id, event_type, payload, completion,
@@ -519,7 +521,9 @@ class FinancialEventWorker:
         return result
 
     @staticmethod
-    def _numeric_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    def _numeric_snapshot(
+        snapshot: dict[str, Any], *, include_local_flags: bool = False,
+    ) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for field in SNAPSHOT_FIELDS:
             value = snapshot.get(field)
@@ -532,10 +536,11 @@ class FinancialEventWorker:
             if not number.is_finite():
                 raise ValueError(f"financial_snapshot_{field}_invalid")
             result[field] = money(number)
-        marker = snapshot.get("withdrawal_review_pending", False)
-        if not isinstance(marker, bool):
-            raise TypeError("financial_snapshot_withdrawal_review_pending_invalid")
-        result["withdrawal_review_pending"] = marker
+        if include_local_flags:
+            marker = snapshot.get("withdrawal_review_pending", False)
+            if not isinstance(marker, bool):
+                raise TypeError("financial_snapshot_withdrawal_review_pending_invalid")
+            result["withdrawal_review_pending"] = marker
         return result
 
     @staticmethod
