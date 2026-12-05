@@ -3,22 +3,15 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import Counter
-from decimal import Decimal
 
 import httpx
-from websockets.asyncio.client import connect
 
-from trustmoney_engine.marketdata.price_feed import (
-    EXPECTED_PROVIDER,
-    EXPECTED_SERVICE,
-    SUPPORTED_SYMBOLS,
-    parse_tick_payload,
-)
+from trustmoney_engine.marketdata.price_feed import PriceFeedClient, SUPPORTED_SYMBOLS
 from trustmoney_engine.marketdata.state import MarketState
 
 BASE_URL = "https://trustmoney-price-feed.amintrade2777.workers.dev"
 WS_URL = "wss://trustmoney-price-feed.amintrade2777.workers.dev/ws"
-OBSERVATION_TIMEOUT_SECONDS = 30.0
+OBSERVATION_SECONDS = 30.0
 
 
 async def main() -> None:
@@ -30,60 +23,39 @@ async def main() -> None:
 
     state = MarketState(max_age_seconds=5.0)
     counts: Counter[str] = Counter()
-    handshaken = False
 
-    async with connect(WS_URL, open_timeout=10.0, close_timeout=5.0) as websocket:
-        print("websocket_connected=true", flush=True)
-        try:
-            async with asyncio.timeout(OBSERVATION_TIMEOUT_SECONDS):
-                while True:
-                    raw = await websocket.recv()
-                    if not isinstance(raw, str):
-                        continue
-                    try:
-                        payload = json.loads(raw, parse_float=Decimal, parse_int=Decimal)
-                    except (json.JSONDecodeError, RecursionError):
-                        print("ignored=malformed_json", flush=True)
-                        continue
-                    if not isinstance(payload, dict):
-                        continue
+    def on_quote(quote: object) -> None:
+        symbol = getattr(quote, "symbol", None)
+        if isinstance(symbol, str):
+            counts[symbol] += 1
 
-                    if payload.get("type") == "connected":
-                        if (
-                            payload.get("service") != EXPECTED_SERVICE
-                            or payload.get("provider") != EXPECTED_PROVIDER
-                        ):
-                            raise RuntimeError("worker_handshake_identity_mismatch")
-                        handshaken = True
-                        print(
-                            "handshake=valid "
-                            f"feed={payload.get('feed')!r} "
-                            f"snapshot_symbols={len(payload.get('prices', {})) if isinstance(payload.get('prices'), dict) else 0}",
-                            flush=True,
-                        )
-                        continue
+    price_client = PriceFeedClient(WS_URL, state, on_quote=on_quote)
+    await price_client.start()
+    connected_seen = False
+    handshake_seen = False
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + OBSERVATION_SECONDS
+    try:
+        while loop.time() < deadline:
+            connected_seen = connected_seen or price_client.is_connected
+            handshake_seen = handshake_seen or price_client.is_handshaken
+            await asyncio.sleep(0.1)
+    finally:
+        connected_seen = connected_seen or price_client.is_connected
+        handshake_seen = handshake_seen or price_client.is_handshaken
+        await price_client.stop()
 
-                    quote = parse_tick_payload(payload)
-                    if not handshaken:
-                        raise RuntimeError("tick_received_before_valid_handshake")
-                    accepted = state.update(quote)
-                    if accepted:
-                        counts[quote.symbol] += 1
-                        print(
-                            f"tick symbol={quote.symbol} bid={quote.bid} ask={quote.ask} "
-                            f"mid={quote.mid} worker_received_at={quote.received_at.isoformat()}",
-                            flush=True,
-                        )
-        except TimeoutError:
-            pass
-
-    if not handshaken:
-        raise RuntimeError("worker_handshake_not_received")
+    if not connected_seen:
+        raise RuntimeError("engine_price_client_never_opened_websocket")
+    if not handshake_seen:
+        raise RuntimeError("engine_price_client_never_completed_worker_handshake")
     if not counts:
-        raise RuntimeError("no_live_tick_received_during_observation_window")
+        raise RuntimeError("engine_price_client_received_no_live_ticks")
+
     missing = sorted(set(SUPPORTED_SYMBOLS).difference(counts))
     print(
-        "LIVE_PRICE_FEED_SMOKE_PASS "
+        "ENGINE_PRICE_CLIENT_SMOKE_PASS "
+        f"connected={connected_seen} handshake={handshake_seen} "
         f"live_symbols={sorted(counts)} missing_symbols={missing} "
         f"tick_counts={dict(sorted(counts.items()))}",
         flush=True,
@@ -91,9 +63,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except TimeoutError as exc:
-        raise SystemExit(
-            "LIVE_PRICE_FEED_SMOKE_FAIL: no live ticks observed within 30 seconds"
-        ) from exc
+    asyncio.run(main())
