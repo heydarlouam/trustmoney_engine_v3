@@ -105,6 +105,7 @@ class OrderIntakeWorker:
         quotes: QuoteSource,
         instruments: dict[str, Instrument],
         readiness: Callable[[], bool] | None = None,
+        max_concurrency: int = 16,
     ) -> None:
         self.store = store
         self.runtimes = runtimes
@@ -112,7 +113,10 @@ class OrderIntakeWorker:
         self.processor = processor
         self.quotes = quotes
         self.instruments = dict(instruments)
+        if max_concurrency < 1 or max_concurrency > 256:
+            raise ValueError("intake_max_concurrency_invalid")
         self.readiness = readiness
+        self.max_concurrency = max_concurrency
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
 
@@ -147,22 +151,38 @@ class OrderIntakeWorker:
             if self.readiness is not None and not self.readiness():
                 await asyncio.sleep(poll_interval_seconds)
                 continue
-            result = await self.process_batch(batch_size=1)
+            result = await self.process_batch(batch_size=self.max_concurrency)
             if result["claimed"] == 0:
                 await asyncio.sleep(poll_interval_seconds)
 
     async def process_batch(self, batch_size: int = 10) -> dict[str, int]:
-        claimed = self.store.claim_intake(batch_size=batch_size)
-        completed = 0
-        retried = 0
-        for item in claimed:
-            try:
-                await self._process_item(item)
-                completed += 1
-            except Exception as exc:  # noqa: BLE001 - preserve the durable queue on every processing failure
-                self.store.fail_intake(item["request_id"], f"{type(exc).__name__}: {exc}")
-                retried += 1
-        return {"claimed": len(claimed), "completed": completed, "retried": retried}
+        if batch_size < 1 or batch_size > 50:
+            raise ValueError("intake_batch_size_invalid")
+        # claim_intake selects at most the FIFO head for each user. Never lease
+        # more work than this process can execute concurrently.
+        claimed = self.store.claim_intake(
+            batch_size=min(batch_size, self.max_concurrency),
+        )
+        outcomes = await asyncio.gather(
+            *(self._process_claimed(item) for item in claimed)
+        )
+        return {
+            "claimed": len(claimed),
+            "completed": outcomes.count("completed"),
+            "retried": outcomes.count("retried"),
+        }
+
+    async def _process_claimed(self, item: dict[str, Any]) -> str:
+        try:
+            await self._process_item(item)
+            return "completed"
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - preserve durable work on every failure
+            self.store.fail_intake(
+                item["request_id"], f"{type(exc).__name__}: {exc}",
+            )
+            return "retried"
 
     async def _process_item(self, item: dict[str, Any]) -> None:
         async with self.runtimes.account_lock(item["user_id"]):
