@@ -373,7 +373,6 @@ def test_withdrawal_review_preserves_positions_and_only_rejection_refunds(
     assert final["free_margin"] == expected_free_margin
 
 
-@pytest.mark.parametrize("event_type", ["withdrawal_approval", "withdrawal_rejection"])
 @pytest.mark.parametrize(
     ("event_type", "payload", "expected_balance"),
     [
