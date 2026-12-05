@@ -38,13 +38,18 @@ async def main() -> None:
             }
     print(f"worker_health={json.dumps(health, sort_keys=True)}", flush=True)
     print(f"biquote_market_states={json.dumps(market_states, sort_keys=True)}", flush=True)
+    def market_is_fresh_open(snapshot: dict[str, object]) -> bool:
+        age = snapshot.get("quoteAgeSeconds")
+        return (
+            snapshot.get("marketState") == "open"
+            and snapshot.get("stale") is not True
+            and isinstance(age, (int, float))
+            and age <= QUOTE_MAX_AGE_SECONDS
+        )
+
     unavailable_markets = sorted(
         symbol for symbol in SUPPORTED_SYMBOLS
-        if symbol not in market_states
-        or market_states[symbol].get("marketState") != "open"
-        or market_states[symbol].get("stale") is True
-        or not isinstance(market_states[symbol].get("quoteAgeSeconds"), (int, float))
-        or market_states[symbol].get("quoteAgeSeconds", 999999) > QUOTE_MAX_AGE_SECONDS
+        if symbol not in market_states or not market_is_fresh_open(market_states[symbol])
     )
     if unavailable_markets:
         raise RuntimeError(
