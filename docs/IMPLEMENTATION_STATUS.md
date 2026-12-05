@@ -163,3 +163,11 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - Verified business tables remained empty after the smoke calls: profiles, trading_accounts, orders, order_events, liquidation_events, financial_events, and transactions each contain zero rows.
 - This was database-side function execution and ACL validation, not a successful PostgREST HTTP round trip with the service-role key. That final valid HTTP success-path test remains a release gate.
 
+
+### PostgREST HTTP smoke workflow — 2026-12-05
+
+- Added a manually dispatched GitHub Actions workflow at `.github/workflows/supabase-postgrest-smoke.yml`.
+- The workflow reads only the repository secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; the key is never written to logs or repository files.
+- The smoke script calls `engine_bootstrap_account_v1` through the real PostgREST HTTP endpoint using a fixed UUID reserved for a nonexistent account. It checks HTTP 200 and a JSON-object response, and does not create or mutate account, order, or financial-event data.
+- Run it from GitHub Actions → Supabase PostgREST HTTP Smoke Test → Run workflow. The connector cannot dispatch a workflow run, so an operator must start this manual workflow in GitHub.
+- A passing run proves service-role HTTP routing/authentication and bootstrap RPC reachability only. It does not prove successful HTTP execution of the mutating order, pending-fill, or liquidation RPCs; those success paths remain verified only by the rollback-only database tests above. A disposable fixture plus explicit cleanup is required before attempting those mutating HTTP paths.
