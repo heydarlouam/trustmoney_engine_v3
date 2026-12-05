@@ -180,6 +180,94 @@ END;
 $function$;
 
 
+CREATE OR REPLACE FUNCTION private.admin_retry_failed_financial_event_v1(p_request_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE
+    v_admin_id uuid := auth.uid();
+    v_role text;
+    v_event public.financial_events%ROWTYPE;
+    v_tx public.transactions%ROWTYPE;
+    v_account public.trading_accounts%ROWTYPE;
+BEGIN
+    IF v_admin_id IS NULL OR p_request_id IS NULL THEN
+        RAISE EXCEPTION 'Admin retry parameters are invalid';
+    END IF;
+
+    SELECT role INTO v_role FROM public.profiles
+    WHERE id=v_admin_id AND is_active=true;
+    IF v_role IS NULL OR v_role NOT IN ('admin','deputy') THEN
+        RAISE EXCEPTION 'Active admin role is required';
+    END IF;
+
+    -- For withdrawal rejection retries, preserve the same Account -> Transaction
+    -- -> Event lock order as admin review and Engine completion.
+    SELECT * INTO v_event FROM public.financial_events
+    WHERE request_id=p_request_id;
+    IF NOT FOUND OR v_event.status <> 'failed' THEN
+        RAISE EXCEPTION 'Only failed financial events can be retried';
+    END IF;
+
+    IF v_event.event_type='withdrawal_rejection' THEN
+        SELECT * INTO v_tx FROM public.transactions
+        WHERE id=v_event.transaction_id;
+        IF NOT FOUND OR v_tx.status <> 'pending' OR v_tx.applied_at IS NULL THEN
+            RAISE EXCEPTION 'Withdrawal transaction is not awaiting rejection';
+        END IF;
+
+        SELECT * INTO v_account FROM public.trading_accounts
+        WHERE user_id=v_tx.user_id FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Withdrawal trading account is unavailable';
+        END IF;
+
+        IF EXISTS (
+            SELECT 1 FROM public.orders
+            WHERE account_id=v_account.id AND user_id=v_tx.user_id
+              AND status IN ('open','pending')
+        ) THEN
+            RAISE EXCEPTION 'برای رد برداشت، حساب کاربر نباید هیچ سفارش باز یا در انتظاری داشته باشد.';
+        END IF;
+
+        SELECT * INTO v_tx FROM public.transactions
+        WHERE id=v_event.transaction_id FOR UPDATE;
+        IF NOT FOUND OR v_tx.status <> 'pending' OR v_tx.applied_at IS NULL THEN
+            RAISE EXCEPTION 'Withdrawal transaction is not awaiting rejection';
+        END IF;
+    END IF;
+
+    SELECT * INTO v_event FROM public.financial_events
+    WHERE id=v_event.id FOR UPDATE;
+    IF NOT FOUND OR v_event.status <> 'failed' THEN
+        RAISE EXCEPTION 'Only failed financial events can be retried';
+    END IF;
+
+    UPDATE public.financial_events SET
+        status='pending',
+        attempts=0,
+        worker_id=NULL,
+        locked_at=NULL,
+        lease_expires_at=NULL,
+        last_error=NULL,
+        next_attempt_at=pg_catalog.now(),
+        created_at=CASE
+            WHEN v_event.event_type='withdrawal_rejection' THEN pg_catalog.now()
+            ELSE created_at
+        END,
+        updated_at=pg_catalog.now()
+    WHERE id=v_event.id;
+
+    RETURN jsonb_build_object(
+        'request_id',p_request_id,
+        'status','pending',
+        'retried_by',v_admin_id
+    );
+END;
+$function$;
+
 CREATE OR REPLACE FUNCTION public.engine_complete_financial_event_v1(p_request_id uuid, p_worker_id text, p_outcome text, p_reason text, p_expected_account_version bigint, p_account_snapshot jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
