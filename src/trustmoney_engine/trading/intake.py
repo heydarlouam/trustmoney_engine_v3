@@ -141,7 +141,7 @@ class OrderIntakeWorker:
 
     async def run(self, poll_interval_seconds: float = 0.25) -> None:
         while not self._stopping:
-            result = await self.process_batch()
+            result = await self.process_batch(batch_size=1)
             if result["claimed"] == 0:
                 await asyncio.sleep(poll_interval_seconds)
 

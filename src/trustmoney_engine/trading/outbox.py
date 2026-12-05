@@ -76,32 +76,43 @@ class OutboxDispatcher:
 
     async def process_batch(self, batch_size: int = 10) -> dict[str, int]:
         claimed = self.store.claim_outbox(batch_size=batch_size)
-        delivered = 0
-        failed = 0
-        for item in claimed:
-            request_id = str(item["request_id"])
-            try:
-                result = await self._dispatch(str(item["event_type"]), item["payload"])
-                self._validate_ack(str(item["event_type"]), item["payload"], result)
+        results = await asyncio.gather(*(self._process_item(item) for item in claimed))
+        return {
+            "claimed": len(claimed),
+            "delivered": sum(1 for outcome in results if outcome == "delivered"),
+            "failed": sum(1 for outcome in results if outcome == "failed"),
+        }
+
+    async def _process_item(self, item: dict[str, Any]) -> str:
+        request_id = str(item["request_id"])
+        user_id = str(item["user_id"])
+        try:
+            result = await self._dispatch(str(item["event_type"]), item["payload"])
+            self._validate_ack(str(item["event_type"]), item["payload"], result)
+            if self.runtimes is None:
                 self.store.acknowledge_outbox(
                     request_id, datetime.now(UTC).isoformat(), result
                 )
-                if self.runtimes is not None:
-                    self.runtimes.refresh(str(item["user_id"]))
-                    self.runtimes.evict_if_idle(str(item["user_id"]))
-                self._last_error = None
-                delivered += 1
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - retry exact payload after ambiguous outcomes
-                self._last_error = f"{type(exc).__name__}: {exc}"
-                self.store.fail_outbox(request_id, self._last_error, retry_delay_seconds=5)
-                logger.warning(
-                    "supabase_outbox_delivery_failed",
-                    extra={"request_id": request_id, "error_type": type(exc).__name__},
-                )
-                failed += 1
-        return {"claimed": len(claimed), "delivered": delivered, "failed": failed}
+            else:
+                async with self.runtimes.account_lock(user_id):
+                    self.store.acknowledge_outbox(
+                        request_id, datetime.now(UTC).isoformat(), result
+                    )
+                    self.runtimes.refresh(user_id)
+                    self.runtimes.evict_if_idle(user_id)
+            self._last_error = None
+            return "delivered"
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - retry exact payload after ambiguous outcomes
+            error = f"{type(exc).__name__}: {exc}"
+            self._last_error = error
+            self.store.fail_outbox(request_id, error, retry_delay_seconds=5)
+            logger.warning(
+                "supabase_outbox_delivery_failed",
+                extra={"request_id": request_id, "error_type": type(exc).__name__},
+            )
+            return "failed"
 
     async def _dispatch(
         self, event_type: str, payload: dict[str, Any]
