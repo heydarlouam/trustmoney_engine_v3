@@ -34,45 +34,48 @@ async def main() -> None:
 
     async with connect(WS_URL, open_timeout=10.0, close_timeout=5.0) as websocket:
         print("websocket_connected=true", flush=True)
-        async with asyncio.timeout(OBSERVATION_TIMEOUT_SECONDS):
-            while True:
-                raw = await websocket.recv()
-                if not isinstance(raw, str):
-                    continue
-                try:
-                    payload = json.loads(raw, parse_float=Decimal, parse_int=Decimal)
-                except (json.JSONDecodeError, RecursionError):
-                    print("ignored=malformed_json", flush=True)
-                    continue
-                if not isinstance(payload, dict):
-                    continue
+        try:
+            async with asyncio.timeout(OBSERVATION_TIMEOUT_SECONDS):
+                while True:
+                    raw = await websocket.recv()
+                    if not isinstance(raw, str):
+                        continue
+                    try:
+                        payload = json.loads(raw, parse_float=Decimal, parse_int=Decimal)
+                    except (json.JSONDecodeError, RecursionError):
+                        print("ignored=malformed_json", flush=True)
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
 
-                if payload.get("type") == "connected":
-                    if (
-                        payload.get("service") != EXPECTED_SERVICE
-                        or payload.get("provider") != EXPECTED_PROVIDER
-                    ):
-                        raise RuntimeError("worker_handshake_identity_mismatch")
-                    handshaken = True
-                    print(
-                        "handshake=valid "
-                        f"feed={payload.get('feed')!r} "
-                        f"snapshot_symbols={len(payload.get('prices', {})) if isinstance(payload.get('prices'), dict) else 0}",
-                        flush=True,
-                    )
-                    continue
+                    if payload.get("type") == "connected":
+                        if (
+                            payload.get("service") != EXPECTED_SERVICE
+                            or payload.get("provider") != EXPECTED_PROVIDER
+                        ):
+                            raise RuntimeError("worker_handshake_identity_mismatch")
+                        handshaken = True
+                        print(
+                            "handshake=valid "
+                            f"feed={payload.get('feed')!r} "
+                            f"snapshot_symbols={len(payload.get('prices', {})) if isinstance(payload.get('prices'), dict) else 0}",
+                            flush=True,
+                        )
+                        continue
 
-                quote = parse_tick_payload(payload)
-                if not handshaken:
-                    raise RuntimeError("tick_received_before_valid_handshake")
-                accepted = state.update(quote)
-                if accepted:
-                    counts[quote.symbol] += 1
-                    print(
-                        f"tick symbol={quote.symbol} bid={quote.bid} ask={quote.ask} "
-                        f"mid={quote.mid} worker_received_at={quote.received_at.isoformat()}",
-                        flush=True,
-                    )
+                    quote = parse_tick_payload(payload)
+                    if not handshaken:
+                        raise RuntimeError("tick_received_before_valid_handshake")
+                    accepted = state.update(quote)
+                    if accepted:
+                        counts[quote.symbol] += 1
+                        print(
+                            f"tick symbol={quote.symbol} bid={quote.bid} ask={quote.ask} "
+                            f"mid={quote.mid} worker_received_at={quote.received_at.isoformat()}",
+                            flush=True,
+                        )
+        except TimeoutError:
+            pass
 
     if not handshaken:
         raise RuntimeError("worker_handshake_not_received")
