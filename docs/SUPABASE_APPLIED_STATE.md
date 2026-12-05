@@ -3,11 +3,11 @@
 Project ref: `jjzrgbbobhpjjduegeal`  
 Region: `ap-southeast-2`  
 Postgres: `17.12`  
-Last verified: 2026-12-05
+Last verified: 2026-12-06
 
 ## Applied migrations
 
-Live `list_migrations` verification returned **25 registered migrations**.
+Live `list_migrations` verification returned **26 registered migrations**.
 
 ### Core (7)
 
@@ -19,7 +19,7 @@ Live `list_migrations` verification returned **25 registered migrations**.
 6. `20261205045552_financial_consistency_and_event_indexes`
 7. `20261205050234_validate_local_first_order_transitions`
 
-### Engine and contract (18)
+### Engine and contract (19)
 
 8. `20261205055250_engine_first_bootstrap_contract_v1`
 9. `20261205055348_engine_pending_fill_sync_v1`
@@ -39,6 +39,7 @@ Live `list_migrations` verification returned **25 registered migrations**.
 23. `20261205201740_fix_financial_completion_remaining_request_id_v1`
 24. `20261205202039_allow_pending_order_size_modification_v1`
 25. `20261205202251_allow_pending_order_size_transition_v1`
+26. `20261205205746_supabase_owned_financial_balance_apply_v1`
 
 Migrations 22–23 correct two undeclared `v_request_id` references in
 `public.engine_complete_financial_event_v1`. The real financial PostgREST test
@@ -49,7 +50,7 @@ the sync RPC persists the changed size and recalculates its margin reservation;
 the local-first transition trigger still prevents size changes on open orders,
 fills, cancels, rejects, and closes.
 
-No new Supabase tables or columns were added by migrations 22–25.
+Migration 26 adds only the service_role-only `engine_apply_financial_event_v1` RPC. It atomically calculates and applies financial balance changes in Supabase; it adds no tables or columns.
 
 ## Current contract
 
@@ -67,7 +68,7 @@ No new Supabase tables or columns were added by migrations 22–25.
 - Liquidation sync payloads can retain quote provenance in the existing
   `liquidation_events.payload` JSON; no new table is needed.
 
-## Live verification — 2026-12-05
+## Live verification — 2026-12-06
 
 - Supabase project `trustmoney_tm` is `ACTIVE_HEALTHY`.
 - `list_migrations`: 25 registered migrations.
@@ -93,8 +94,8 @@ No new Supabase tables or columns were added by migrations 22–25.
 
 ## Migration source reproducibility gap
 
-The repository contains **9 applied SQL migration files**; the live database has
-25 registered migrations. Therefore **16 original migration SQL sources remain
+The repository contains **10 applied SQL migration files**; the live database has
+26 registered migrations. Therefore **16 original migration SQL sources remain
 missing**. The live schema is present, but a fresh project cannot be rebuilt from
 the repository migration directory alone.
 
