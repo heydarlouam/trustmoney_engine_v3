@@ -4,12 +4,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
-from trustmoney_engine.domain import Instrument, MarketQuote, Order, OrderType, Side
-from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.domain import Instrument, MarketQuote, Order
 from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
-from trustmoney_engine.trading.processor import OrderProcessor, ProcessingResult
+from trustmoney_engine.trading.processor import OrderProcessor
 
 
 class QuoteSource(Protocol):
