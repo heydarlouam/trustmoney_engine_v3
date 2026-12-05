@@ -177,7 +177,7 @@ class AccountMarketProcessor:
                 for index, transition in enumerate(decision.transitions):
                     request_id = str(uuid4())
                     is_pending_fill = transition.reason == "pending_filled"
-                    operation = "pending_fill" if is_pending_fill else "close_order"
+                    operation = "pending_fill" if is_pending_fill else transition.reason
                     event_type = "sync_pending_fill" if is_pending_fill else "sync_order"
                     order_payload = _order_to_dict(transition.order)
                     sync_payload = {
