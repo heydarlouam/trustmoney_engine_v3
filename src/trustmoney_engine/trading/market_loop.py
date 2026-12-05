@@ -266,6 +266,25 @@ class AccountMarketProcessor:
                     "free_margin", "pending_margin", "margin_level",
                 }
             }
+            price_provenance = {
+                symbol: {
+                    "market_state": "closed" if symbol in liquidation_closed_symbols else "open",
+                    "price_basis": (
+                        "last_known_closed_market"
+                        if symbol in liquidation_closed_symbols else "live_market"
+                    ),
+                    "bid": quote.bid,
+                    "ask": quote.ask,
+                    "quote_timestamp": quote.timestamp.isoformat(),
+                    "worker_received_at": quote.received_at.isoformat(),
+                    "engine_received_at": (
+                        quote.engine_received_at.isoformat()
+                        if quote.engine_received_at is not None else None
+                    ),
+                    "source": quote.source,
+                }
+                for symbol, quote in liquidation_quotes.items()
+            }
             sync_payload = {
                 "request_id": liquidation_request_id,
                 "user_id": user_id,
@@ -275,6 +294,7 @@ class AccountMarketProcessor:
                 "liquidation_id": liquidation_id,
                 "orders": changed_orders,
                 "account_snapshot": numeric_snapshot,
+                "price_provenance": price_provenance,
             }
             did_commit = self.store.commit_liquidation(
                 user_id=user_id,
