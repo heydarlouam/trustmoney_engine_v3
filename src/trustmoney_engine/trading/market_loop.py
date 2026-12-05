@@ -11,7 +11,6 @@ from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
-from trustmoney_engine.trading.calculations import validate_quote_freshness
 from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.intake import _order_from_dict, _order_to_dict
 from trustmoney_engine.trading.processor import OrderProcessor
