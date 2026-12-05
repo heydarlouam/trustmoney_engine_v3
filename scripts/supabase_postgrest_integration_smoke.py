@@ -77,7 +77,8 @@ class SupabaseHTTP:
                 except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                     raise SmokeError(f"Non-JSON response from {path}") from exc
         except HTTPError as exc:
-            raise SmokeError(f"HTTP {exc.code} from {path}") from exc
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            raise SmokeError(f"HTTP {exc.code} from {path}: {detail}") from exc
         except (TimeoutError, URLError) as exc:
             raise SmokeError(f"Network failure for {path}: {type(exc).__name__}") from exc
 
