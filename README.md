@@ -71,6 +71,6 @@ Start with `uvicorn trustmoney_engine.main:app --host 127.0.0.1 --port 8080` aft
 
 - `GET /health` reports process liveness.
 - `GET /ready` reports market-data readiness and is HTTP 200 only after the Worker handshake and fresh quotes for all seven symbols.
-- `POST /internal/v1/order-intents` is a shared-worker-token-protected durable intake endpoint. It returns 202 only when the Supabase-backed intake processor is configured and the request has been committed to SQLite; otherwise it returns 503.
+- `POST /internal/v1/order-intents` is a shared-worker-token-protected durable intake endpoint. It returns 202 only when the Supabase-backed intake worker is running and the request has been committed to SQLite; otherwise it returns 503. A temporary Supabase outage with the worker still running is handled through the durable retry queue.
 
 See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for phase history and the current audited checklist, [docs/SUPABASE_CONTRACT.md](docs/SUPABASE_CONTRACT.md) for the RPC contract, and [docs/SUPABASE_APPLIED_STATE.md](docs/SUPABASE_APPLIED_STATE.md) for the live database audit.
