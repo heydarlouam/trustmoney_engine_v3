@@ -451,6 +451,7 @@ def test_market_tick_processes_independent_accounts_in_parallel_threads(
     def process_account(
         user_id: str,
         quotes: dict[str, MarketQuote],
+        market_states: dict[str, str],
         current_time: datetime,
     ) -> dict[str, int]:
         thread_ids.add(threading.get_ident())
