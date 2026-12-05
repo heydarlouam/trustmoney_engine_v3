@@ -316,3 +316,34 @@ def test_worker_modifies_pending_order_size_price_and_margin_atomically(
     assert sync is not None
     assert '"size":"0.20"' in sync["payload_json"]
     assert '"pending_price":"1900"' in sync["payload_json"]
+
+
+def test_pending_order_can_be_registered_while_market_is_closed(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    store, _, market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    assert market.set_market_state("XAUUSD", "closed", checked_at=now)
+    store.accept_request(
+        "pending-closed-market", "u1", "place_order",
+        {
+            "request_id": "pending-closed-market", "user_id": "u1",
+            "account_id": "a1", "operation": "place_order",
+            "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
+            "size": "0.10", "pending_price": "1900",
+        },
+        now.isoformat(),
+    )
+
+    result = asyncio.run(worker.process_batch())
+
+    assert result == {"claimed": 1, "completed": 1, "retried": 0}
+    order = store.list_active_orders("u1")[0]
+    assert order["status"] == "pending"
+    assert order["pending_price"] == "1900"
+    assert order["margin"] == "63.33333333"
+    account = store.load_account("u1")
+    assert account is not None
+    assert account["pending_margin"] == "63.33333333"
