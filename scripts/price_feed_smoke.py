@@ -12,7 +12,9 @@ from trustmoney_engine.marketdata.state import MarketState
 
 BASE_URL = "https://trustmoney-price-feed.amintrade2777.workers.dev"
 WS_URL = "wss://trustmoney-price-feed.amintrade2777.workers.dev/ws"
-OBSERVATION_SECONDS = 30.0
+OBSERVATION_SECONDS = 180.0
+REQUIRED_CONTINUOUS_READINESS_SECONDS = 30.0
+QUOTE_MAX_AGE_SECONDS = 5.0
 
 
 async def main() -> None:
@@ -22,7 +24,7 @@ async def main() -> None:
         health = response.json()
     print(f"worker_health={json.dumps(health, sort_keys=True)}", flush=True)
 
-    state = MarketState(max_age_seconds=5.0)
+    state = MarketState(max_age_seconds=QUOTE_MAX_AGE_SECONDS)
     counts: Counter[str] = Counter()
 
     def on_quote(quote: MarketQuote) -> None:
@@ -32,33 +34,66 @@ async def main() -> None:
     await price_client.start()
     connected_seen = False
     handshake_seen = False
+    readiness_started: float | None = None
+    longest_ready_window = 0.0
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + OBSERVATION_SECONDS
+    started = loop.time()
+    deadline = started + OBSERVATION_SECONDS
     try:
         while loop.time() < deadline:
+            now = loop.time()
             connected_seen = connected_seen or price_client.is_connected
             handshake_seen = handshake_seen or price_client.is_handshaken
+            ready, missing_or_stale = state.readiness(set(SUPPORTED_SYMBOLS))
+            if ready:
+                if readiness_started is None:
+                    readiness_started = now
+                longest_ready_window = max(
+                    longest_ready_window, now - readiness_started,
+                )
+            else:
+                readiness_started = None
             await asyncio.sleep(0.1)
     finally:
         connected_seen = connected_seen or price_client.is_connected
         handshake_seen = handshake_seen or price_client.is_handshaken
         await price_client.stop()
 
+    ready_at_end, missing_at_end = state.readiness(set(SUPPORTED_SYMBOLS))
+    if readiness_started is not None:
+        longest_ready_window = max(
+            longest_ready_window, loop.time() - readiness_started,
+        )
+    missing_ticks = sorted(set(SUPPORTED_SYMBOLS).difference(counts))
+    print(
+        "ENGINE_PRICE_CLIENT_SMOKE_RESULT "
+        f"connected={connected_seen} handshake={handshake_seen} "
+        f"observed_seconds={loop.time() - started:.1f} "
+        f"longest_all_symbol_fresh_window={longest_ready_window:.1f} "
+        f"ready_at_end={ready_at_end} missing_or_stale_at_end={missing_at_end} "
+        f"missing_tick_symbols={missing_ticks} "
+        f"tick_counts={dict(sorted(counts.items()))}",
+        flush=True,
+    )
+
     if not connected_seen:
         raise RuntimeError("engine_price_client_never_opened_websocket")
     if not handshake_seen:
         raise RuntimeError("engine_price_client_never_completed_worker_handshake")
-    if not counts:
-        raise RuntimeError("engine_price_client_received_no_live_ticks")
-
-    missing = sorted(set(SUPPORTED_SYMBOLS).difference(counts))
-    print(
-        "ENGINE_PRICE_CLIENT_SMOKE_PASS "
-        f"connected={connected_seen} handshake={handshake_seen} "
-        f"live_symbols={sorted(counts)} missing_symbols={missing} "
-        f"tick_counts={dict(sorted(counts.items()))}",
-        flush=True,
-    )
+    if missing_ticks:
+        raise RuntimeError(
+            "engine_price_client_missing_symbols:" + ",".join(missing_ticks)
+        )
+    if not ready_at_end:
+        raise RuntimeError(
+            "engine_price_client_seven_symbol_readiness_not_fresh_at_end:"
+            + ",".join(missing_at_end)
+        )
+    if longest_ready_window < REQUIRED_CONTINUOUS_READINESS_SECONDS:
+        raise RuntimeError(
+            "engine_price_client_seven_symbol_readiness_not_sustained:"
+            f"{longest_ready_window:.1f}s"
+        )
 
 
 if __name__ == "__main__":
