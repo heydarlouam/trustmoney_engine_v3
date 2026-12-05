@@ -73,7 +73,7 @@ Real PostgREST HTTP integration verifies:
 - Post-test row counts: profiles 0, trading_accounts 0, orders 0, transactions 0,
   financial_events 0, order_events 0, liquidation_events 0, balance_history 0,
   wallets 0; instruments remains 7.
-- Latest Supabase warning-threshold issue scan returned no Warning-level issues.
+- Latest Supabase warning-threshold scan reports one warning: Auth leaked-password protection is disabled (`auth_leaked_password_protection`). No Auth configuration was changed.
 - Private schema Data API exposure previously returned HTTP 406 / PGRST106.
 - No new Supabase tables or columns were added.
 
