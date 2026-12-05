@@ -35,6 +35,7 @@ def test_parse_worker_tick_preserves_decimal_values_and_timestamps() -> None:
     assert quote.symbol == "ETHUSD"
     assert quote.bid == Decimal("1387.47")
     assert quote.ask == Decimal("1389.57")
+    assert quote.mid == Decimal("1388.52")
     assert quote.timestamp == datetime(2026, 12, 5, 2, 32, 56, tzinfo=UTC)
     assert quote.received_at == datetime(2026, 12, 5, 2, 32, 56, 693000, tzinfo=UTC)
     assert quote.source == "BiQuote"
