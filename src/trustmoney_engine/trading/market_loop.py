@@ -104,7 +104,7 @@ class AccountMarketProcessor:
                 await self.process_snapshot(snapshot)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - fail closed after an account processing fault
+            except Exception as exc:
                 self._fatal_error = f"{type(exc).__name__}:{exc}"
                 logger.exception(
                     "market_tick_processing_stopped",
