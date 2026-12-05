@@ -283,6 +283,24 @@ def test_prepared_completion_recovers_after_remote_commit_response_loss(
         "f3", "u1", "deposit_approval", payload, completion, now,
     )
     supabase = FakeFinancialSupabase()
+    supabase.results["f3"] = {
+        "request_id": "f3",
+        "event_type": "deposit_approval",
+        "outcome": "applied",
+        "reason": None,
+        "account_version": 2,
+        "account_snapshot": {
+            "balance": Decimal("1005.00000000"),
+            "equity": Decimal("1005.00000000"),
+            "floating_pnl": Decimal("0E-8"),
+            "used_margin": Decimal("0E-8"),
+            "free_margin": Decimal("1005.00000000"),
+            "pending_margin": Decimal("0E-8"),
+            "margin_level": None,
+            "withdrawal_review_pending": False,
+        },
+        "idempotent": False,
+    }
     worker = _worker(store, RuntimeManager(store), supabase)
 
     asyncio.run(worker.run_once())
