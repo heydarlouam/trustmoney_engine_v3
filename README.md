@@ -8,7 +8,7 @@ store; Supabase is the bootstrap/synchronization target and source of queued
 user/admin financial events.
 
 > **Status: in-progress demo engine. Not approved for live-money or public demo-user traffic.**
-> The current working branch has 141 passing tests and successful real PostgREST
+> The current mainline has 138 passing tests and successful real PostgREST
 > HTTP integration. Market-state handling is implemented in the Engine but is
 > not deployable until the Price Worker emits the new market-state contract.
 
@@ -38,9 +38,13 @@ user/admin financial events.
   withdrawal debit/refund, approval/rejection, and admin adjustments. Engine
   handles queue claim/lease, local-first withdrawal-order gating, and SQLite
   reconciliation; exact-once replay is stored by Supabase.
+- **Order HTTP verification:** Real PostgREST tests cover pending fill and
+  modification, open-order SL/TP changes, stale-version rejection, manual close,
+  pending cancel, liquidation, exact replay, and terminal history query.
 - **Financial HTTP verification:** Real authenticated PostgREST tests cover
   deposit/withdrawal request and review, debit/refund, adjustment, failed-event
-  retry, duplicate request idempotency, completion replay, and cleanup.
+  retry, duplicate request idempotency, local-first/insufficient-balance rejection,
+  tampered payload and orphan-transaction guards, replay, and cleanup.
 - **Durable local state:** SQLite WAL + FULL synchronous mode, immediate
   transactions, durable account snapshots, active orders, intake queue, Outbox,
   financial receipts, idempotency receipts, lease recovery, and terminal-order
@@ -77,10 +81,10 @@ Supabase engine_apply_financial_event_v1 -> SQLite authoritative snapshot
 
 ## Current verification
 
-- Engine CI run `47566423222`: 138 tests passed, Ruff passed, Mypy passed.
-- PostgREST HTTP integration run `47566423225`: bootstrap, order, pending fill,
-  pending modification, liquidation, financial lifecycle, retry, idempotency,
-  and cleanup passed.
+- Engine CI run `47570217298`: 138 tests passed, Ruff passed, Mypy passed.
+- PostgREST HTTP integration run `47570217331`: order and financial lifecycle,
+  protection modification, manual close, cancel, liquidation, history query,
+  retries, payload validation, idempotency, and cleanup passed.
 - Supabase live project `trustmoney_tm`: 28 registered migrations.
 - Repository contains 12 applied migration source files; 16 original sources
   remain missing. See `docs/SUPABASE_APPLIED_STATE.md`.
@@ -98,19 +102,18 @@ secrets and never writes to the live database.
 
 ## Release gates still open
 
-1. Update and deploy the Price Worker market-state contract described in
-   `docs/MARKET_STATE_CONTRACT.md`; then test open/closed/reopen, stale suppression,
+1. Add the GitHub repository secret `SUPABASE_DB_URL` and run the first full
+   schema-only snapshot; the workflow then opens daily drift-review PRs.
+2. Update and deploy the Price Worker market-state contract described in
+   `docs/MARKET_STATE_CONTRACT.md`; test open/closed/reopen, stale suppression,
    pending/SLTP deferral, gap execution, and liquidation provenance end-to-end.
-2. Move financial balance mutation ownership to Supabase through a reviewed
-   atomic RPC design; preserve the current Engine worker until the replacement
-   is proven.
-3. Complete remaining order HTTP/race/history coverage and instrument boundary tests.
+3. Complete instrument boundary/precision cases and a true concurrent race between
+   pending fill and SL/TP modification; stale-version rejection is already tested.
 4. Run network chaos, crash/recovery, sustained mixed load, and restore drills.
 5. Recover the 16 missing original migration sources or establish a clearly
    labelled canonical schema baseline. Do not invent historical migration SQL.
-6. Complete the code-level security review and rerun Supabase advisors after the
-   latest function migrations. The current warning-threshold scan reports Auth
-   leaked-password protection disabled; review and approve any Auth setting change.
+6. Complete the code-level security review and operational runbook; the latest
+   warning-threshold Supabase scan returned no Warning-level issues.
 7. Verify all seven live symbols simultaneously during a weekday observation.
 
 Partial Close is explicitly deferred. Cloudflare Order Worker remains deferred
