@@ -227,6 +227,9 @@ class FinancialEventWorker:
                 if self.store.has_unresolved_outbox(user_id):
                     continue
                 runtime = self.runtimes.get_or_load(user_id)
+                outcome: str
+                reason: str | None
+                snapshot: dict[str, Any]
                 if event_type == WITHDRAWAL_REQUEST_EVENT and runtime.active_orders:
                     # An open OR pending order makes the request ineligible. Keep
                     # the exact current account/order state; never auto-close it.
