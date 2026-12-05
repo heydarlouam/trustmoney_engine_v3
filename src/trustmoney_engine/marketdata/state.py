@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from threading import RLock
 
@@ -27,12 +28,14 @@ class MarketState:
         received_at = local_received_at or quote.received_at
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("local_received_at must be timezone-aware")
+        local_utc = received_at.astimezone(UTC)
+        stored_quote = replace(quote, engine_received_at=local_utc)
         with self._lock:
             current = self._quotes.get(quote.symbol)
             if current is not None and quote.received_at <= current.received_at:
                 return False
-            self._quotes[quote.symbol] = quote
-            self._local_received_at[quote.symbol] = received_at.astimezone(UTC)
+            self._quotes[quote.symbol] = stored_quote
+            self._local_received_at[quote.symbol] = local_utc
             return True
 
     def get_fresh(self, symbol: str, now: datetime | None = None) -> MarketQuote:
@@ -47,7 +50,7 @@ class MarketState:
         age = (current_time.astimezone(UTC) - local_received_at).total_seconds()
         if age < 0 or age > self.max_age_seconds:
             raise ValueError("quote_stale")
-        validate_quote_freshness(quote, self.max_age_seconds, now=quote.received_at)
+        validate_quote_freshness(quote, self.max_age_seconds, now=current_time)
         return quote
 
     def readiness(self, required_symbols: set[str]) -> tuple[bool, list[str]]:
