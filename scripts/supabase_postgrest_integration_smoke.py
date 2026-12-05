@@ -11,9 +11,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-ZERO = Decimal("0")
+ZERO = Decimal(0)
 EIGHT = Decimal("0.00000001")
-INITIAL_BALANCE = Decimal("10000")
+INITIAL_BALANCE = Decimal(10000)
 
 
 class SmokeError(RuntimeError):
@@ -220,13 +220,13 @@ def main() -> int:
         now = datetime.now(UTC).isoformat()
         market_request = str(uuid.uuid4())
         market_id = str(uuid.uuid4())
-        market_margin = decimal_round(Decimal("0.01") * 100 * Decimal("2000") / 300)
+        market_margin = decimal_round(Decimal("0.01") * 100 * Decimal(2000) / 300)
         market_commission = Decimal("0.40")
         market_order = order_record(
             order_id=market_id, user_id=user_id, account_id=account_id,
             request_id=market_request, order_type="market", status="open",
-            price=Decimal("2000"), margin=market_margin,
-            commission=market_commission, entry_price=Decimal("2000"),
+            price=Decimal(2000), margin=market_margin,
+            commission=market_commission, entry_price=Decimal(2000),
             filled_at=now, execution_request_id=market_request,
         )
         market_snapshot = account_snapshot(
@@ -255,12 +255,12 @@ def main() -> int:
 
         pending_request = str(uuid.uuid4())
         pending_id = str(uuid.uuid4())
-        pending_margin = decimal_round(Decimal("0.01") * 100 * Decimal("1900") / 300)
+        pending_margin = decimal_round(Decimal("0.01") * 100 * Decimal(1900) / 300)
         pending_order = order_record(
             order_id=pending_id, user_id=user_id, account_id=account_id,
             request_id=pending_request, order_type="limit", status="pending",
-            price=Decimal("1900"), margin=pending_margin,
-            pending_price=Decimal("1900"),
+            price=Decimal(1900), margin=pending_margin,
+            pending_price=Decimal(1900),
         )
         pending_snapshot = account_snapshot(
             INITIAL_BALANCE - market_commission, market_margin, pending_margin
@@ -284,7 +284,7 @@ def main() -> int:
         filled_order = dict(pending_order)
         filled_order.update({
             "status": "open",
-            "entry_price": Decimal("1900"),
+            "entry_price": Decimal(1900),
             "margin": pending_margin,
             "commission": market_commission,
             "version": 2,
@@ -322,8 +322,8 @@ def main() -> int:
         pending2_order = order_record(
             order_id=pending2_id, user_id=user_id, account_id=account_id,
             request_id=pending2_request, order_type="limit", status="pending",
-            price=Decimal("1800"), margin=pending2_margin,
-            pending_price=Decimal("1800"),
+            price=Decimal(1800), margin=pending2_margin,
+            pending_price=Decimal(1800),
         )
         active_snapshot = account_snapshot(
             INITIAL_BALANCE - market_commission * 2,
@@ -347,7 +347,7 @@ def main() -> int:
         liquidation_id = str(uuid.uuid4())
         liquidation_request = str(uuid.uuid4())
         close_time = datetime.now(UTC).isoformat()
-        exit_price = Decimal("1999")
+        exit_price = Decimal(1999)
         liquidation_orders: list[dict[str, Any]] = []
         for original, pnl in (
             (market_order, Decimal("-1.00000000")),
