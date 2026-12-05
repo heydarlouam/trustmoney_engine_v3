@@ -617,6 +617,14 @@ class SQLiteStore:
                     (str(order_id),row["user_id"]),
                 )
 
+    def pending_outbox_count(self, user_id: str) -> int:
+        with self.reader() as db:
+            row = db.execute(
+                "SELECT count(*) AS pending FROM outbox WHERE user_id=? AND status<>'delivered'",
+                (user_id,),
+            ).fetchone()
+            return int(row["pending"])
+
     def has_pending_financial_events(self, user_id: str) -> bool:
         with self.reader() as db:
             row = db.execute(
