@@ -486,6 +486,101 @@ class SQLiteStore:
                 (request_id,user_id,event_type,encoded_payload,"pending",now,now),
             )
 
+    def commit_market_tick(
+        self,
+        *,
+        user_id: str,
+        account_id: str,
+        account_snapshot: dict[str, Any],
+        expected_account_version: int,
+        expected_local_version: int,
+        new_local_version: int,
+        changed_orders: list[dict[str, Any]],
+        sync_events: list[dict[str, Any]],
+        now: str,
+    ) -> bool:
+        """Atomically persist one account valuation and every order transition from a tick."""
+        if new_local_version <= expected_local_version:
+            raise ValueError("market_tick_local_version_must_increase")
+        encoded_snapshot = json.dumps(account_snapshot, separators=(",", ":"))
+        with self.transaction() as db:
+            account = db.execute(
+                """SELECT account_id,snapshot_json,account_version,local_version
+                   FROM account_snapshots WHERE user_id=?""",
+                (user_id,),
+            ).fetchone()
+            if account is None:
+                raise KeyError("account_snapshot_not_found")
+            if account["account_id"] != account_id:
+                raise ValueError("account_identity_is_immutable")
+            if int(account["account_version"]) != expected_account_version:
+                raise ValueError("market_tick_supabase_version_conflict")
+            if int(account["local_version"]) != expected_local_version:
+                raise ValueError("market_tick_local_version_conflict")
+            if (
+                account["snapshot_json"] == encoded_snapshot
+                and not changed_orders
+                and not sync_events
+            ):
+                return False
+
+            for order in changed_orders:
+                order_id = str(order["id"])
+                if str(order["user_id"]) != user_id or str(order["account_id"]) != account_id:
+                    raise ValueError("market_tick_order_identity_mismatch")
+                status = str(order["status"])
+                version = int(order["version"])
+                previous = db.execute(
+                    "SELECT user_id,account_id,version FROM orders WHERE order_id=?",
+                    (order_id,),
+                ).fetchone()
+                if previous is None:
+                    raise ValueError("market_tick_order_missing_from_local_store")
+                if previous["user_id"] != user_id or previous["account_id"] != account_id:
+                    raise ValueError("order_identity_is_immutable")
+                if version <= int(previous["version"]):
+                    raise ValueError("market_tick_order_version_must_increase")
+                db.execute(
+                    """UPDATE orders SET status=?,version=?,order_json=?,updated_at=?
+                       WHERE order_id=? AND user_id=?""",
+                    (
+                        status,
+                        version,
+                        json.dumps(order, separators=(",", ":")),
+                        now,
+                        order_id,
+                        user_id,
+                    ),
+                )
+
+            db.execute(
+                """UPDATE account_snapshots
+                   SET snapshot_json=?,local_version=?,updated_at=?
+                   WHERE user_id=? AND account_id=?""",
+                (encoded_snapshot, new_local_version, now, user_id, account_id),
+            )
+
+            for event in sync_events:
+                request_id = str(event["request_id"])
+                event_type = str(event["event_type"])
+                payload = event["payload"]
+                if not isinstance(payload, dict) or payload.get("request_id") != request_id:
+                    raise ValueError("market_tick_sync_event_payload_invalid")
+                db.execute(
+                    """INSERT INTO outbox(
+                           request_id,user_id,event_type,payload_json,status,next_attempt_at,created_at
+                       ) VALUES(?,?,?,?,'pending',?,?)""",
+                    (
+                        request_id,
+                        user_id,
+                        event_type,
+                        json.dumps(payload, separators=(",", ":")),
+                        now,
+                        now,
+                    ),
+                )
+        return True
+
     def acknowledge_outbox(self, request_id: str, now: str,
                            synced_result: dict[str, Any] | None = None) -> None:
         """Call only after the exact outbox payload has received a Supabase ACK."""
