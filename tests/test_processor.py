@@ -45,7 +45,7 @@ def test_market_buy_opens_at_ask_and_charges_commission(
     assert order.status == "open"
     assert order.entry_price == D("2000.5")
     assert order.commission == D("4.00000000")
-    assert result.account_snapshot["balance"] == "996"
+    assert result.account_snapshot["balance"] == "996.00000000"
     assert result.account_snapshot["used_margin"] == "66.68333333"
 
 
@@ -66,7 +66,7 @@ def test_pending_buy_limit_fills_at_current_ask_and_releases_reservation(
     assert filled.status == "open"
     assert filled.entry_price == D("2000.5")
     assert filled.version == 2
-    assert result.account_snapshot["pending_margin"] == "0"
+    assert result.account_snapshot["pending_margin"] == "0.00000000"
     assert result.account_snapshot["balance"] == "996"
 
 
@@ -180,7 +180,7 @@ def test_manual_close_realizes_pnl_and_releases_margin(
     assert result.orders[0].status == "closed"
     assert result.orders[0].pnl == D("100.00000000")
     assert result.account_snapshot["balance"] == "1100.00000000"
-    assert result.account_snapshot["floating_pnl"] == "0E-8"
+    assert result.account_snapshot["floating_pnl"] == "0.00000000"
     assert result.account_snapshot["used_margin"] == "0E-8"
 
 
