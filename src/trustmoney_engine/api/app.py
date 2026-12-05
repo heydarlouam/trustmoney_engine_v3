@@ -106,7 +106,8 @@ def create_app(
             INSTRUMENTS,
             readiness=lambda: (
                 price_client is not None
-                and market_readiness(market_state, price_client)["ready"] is True
+                and price_client.is_connected
+                and price_client.is_handshaken
             ),
             max_concurrency=max_concurrent_accounts,
         )
@@ -205,6 +206,30 @@ def create_app(
             raise HTTPException(status_code=401, detail="unauthorized_worker")
         if intake_worker is None or not intake_worker.is_running:
             raise HTTPException(status_code=503, detail="order_intake_unavailable")
+        if intent.operation == "place_order" and intent.order_type == "market":
+            status = market_state.market_status(intent.symbol or "")
+            if status == "closed":
+                raise HTTPException(status_code=409, detail="market_closed")
+            if status != "open":
+                raise HTTPException(status_code=409, detail="market_state_unavailable")
+        if intent.operation == "close_order":
+            try:
+                runtime = runtimes.get_or_load(str(intent.user_id))
+                raw_order = next(
+                    (item for item in runtime.active_orders
+                     if str(item.get("id")) == str(intent.order_id)),
+                    None,
+                )
+            except KeyError:
+                raw_order = None
+            if raw_order is not None:
+                status = market_state.market_status(str(raw_order.get("symbol", "")))
+                if status == "closed":
+                    raise HTTPException(
+                        status_code=409, detail="market_closed_manual_close_not_allowed"
+                    )
+                if status != "open":
+                    raise HTTPException(status_code=409, detail="market_state_unavailable")
         now = datetime.now(UTC).isoformat()
         payload = intent.model_dump(mode="json", exclude_unset=True)
         try:
