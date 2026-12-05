@@ -38,3 +38,18 @@ This package is the clean starting codebase for iterative development, not a pro
 - Mypy strict check passed on `src`.
 - The CI workflow was restored to read-only permissions and normal verification commands after applying the one-time formatting fixes.
 - This records a quality-gate result only. It does not mark the trading processor, liquidation, market-data client, financial-event processor, or recovery work as complete.
+
+
+## Trading processor progress — Phase 2 (in progress)
+
+Implemented as a deterministic decision layer in `trading/processor.py`:
+
+- Market order entry uses ask for buy and bid for sell; commission and initial margin are calculated with Decimal arithmetic.
+- Pending limit/stop trigger conditions use the configured bid/ask side; pending margin is released on fill or cancellation.
+- Pending fills are rejected when the actual fill price no longer has sufficient free margin.
+- Open-position floating PnL uses the close-side quote; account equity, free margin and margin level are recalculated.
+- Stop Loss is evaluated before Take Profit.
+- Manual close, pending cancellation and protection-level modification decisions are represented as version-incrementing order transitions.
+- Every active order symbol requires a fresh quote before multi-symbol valuation.
+
+Tests cover the above decision paths. This is **not yet the complete processing pipeline**: the decision layer is not wired to the intake worker or an atomic multi-order SQLite tick commit. Durable application of a batch of order transitions, request-to-order mutation orchestration, integration with Runtime/API, liquidation, and recovery remain outstanding. Do not enable trading based on this partial phase.
