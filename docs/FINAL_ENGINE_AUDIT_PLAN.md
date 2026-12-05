@@ -64,8 +64,8 @@ Real PostgREST HTTP integration verifies:
 
 ## 2. Verification evidence
 
-- Engine CI run `47570217298`: 138 tests passed; Ruff and Mypy passed.
-- PostgREST HTTP integration run `47570217331`: order and financial lifecycle,
+- Engine CI run `47570828507`: 138 tests passed; Ruff and Mypy passed.
+- PostgREST HTTP integration run `47570828448`: order and financial lifecycle,
   invalid payload guards, replay, and cleanup passed.
 - Live Supabase: 28 registered migrations.
 - Repository: 12 applied SQL migration files; 16 original historical SQL sources
