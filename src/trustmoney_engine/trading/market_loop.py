@@ -131,12 +131,11 @@ class AccountMarketProcessor:
         semaphore = asyncio.Semaphore(self.max_concurrency)
 
         async def process_account(user_id: str) -> dict[str, int]:
-            async with semaphore:
-                # The per-account async lock protects the complete snapshot lifecycle.
-                # CPU-bound valuation and synchronous SQLite work run in bounded
-                # worker threads; SQLite still serializes write transactions safely.
-                async with self.runtimes.account_lock(user_id):
-                    thread_work = asyncio.create_task(asyncio.to_thread(
+            # The per-account async lock protects the complete snapshot lifecycle.
+            # CPU-bound valuation and synchronous SQLite work run in bounded
+            # worker threads; SQLite still serializes write transactions safely.
+            async with semaphore, self.runtimes.account_lock(user_id):
+                thread_work = asyncio.create_task(asyncio.to_thread(
                         self._process_account_snapshot_locked,
                         user_id,
                         quotes,
