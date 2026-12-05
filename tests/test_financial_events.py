@@ -334,6 +334,47 @@ def test_withdrawal_review_does_not_close_new_positions(
     assert [order["id"] for order in store.list_active_orders("u1")] == ["new-position"]
     assert store.account_versions("u1") == (2, 2)
 
+@pytest.mark.parametrize(
+    ("event_type", "payload", "expected_balance"),
+    [
+        ("deposit_rejection", {"amount": Decimal(25)}, Decimal(1000)),
+        ("balance_adjustment", {"delta": Decimal(50)}, Decimal(1050)),
+        ("balance_adjustment", {"delta": Decimal(-25)}, Decimal(975)),
+    ],
+)
+def test_financial_event_balance_transitions(
+    event_type: str, payload: dict[str, Decimal], expected_balance: Decimal,
+) -> None:
+    outcome, reason, snapshot = FinancialEventWorker._apply_event(
+        event_type, payload, _account(),
+    )
+
+    assert outcome == "applied"
+    assert reason is None
+    assert snapshot["balance"] == expected_balance.quantize(Decimal("0.00000001"))
+    assert snapshot["equity"] == expected_balance.quantize(Decimal("0.00000001"))
+    assert snapshot["free_margin"] == expected_balance.quantize(Decimal("0.00000001"))
+    assert snapshot["floating_pnl"] == Decimal("0E-8")
+    assert snapshot["used_margin"] == Decimal("0E-8")
+    assert snapshot["pending_margin"] == Decimal("0E-8")
+
+
+@pytest.mark.parametrize(
+    ("event_type", "payload", "error"),
+    [
+        ("deposit_approval", {"amount": Decimal(0)}, "financial_event_amount_invalid"),
+        ("withdrawal_approval", {"amount": Decimal(0)}, "financial_event_amount_invalid"),
+        ("withdrawal_rejection", {"amount": Decimal(-1)}, "financial_event_amount_invalid"),
+        ("balance_adjustment", {"delta": Decimal(0)}, "financial_event_delta_invalid"),
+        ("balance_adjustment", {"delta": Decimal(-1001)}, "financial_event_would_make_balance_negative"),
+    ],
+)
+def test_invalid_financial_event_amounts_are_rejected(
+    event_type: str, payload: dict[str, Decimal], error: str,
+) -> None:
+    with pytest.raises(ValueError, match=error):
+        FinancialEventWorker._apply_event(event_type, payload, _account())
+
 def test_financial_completion_ack_rejects_snapshot_mismatch() -> None:
     expected_snapshot = {
         "balance": Decimal("1005.00000000"),
