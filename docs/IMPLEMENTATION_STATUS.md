@@ -5,6 +5,9 @@
 - Domain primitives for instruments, quotes, accounts and orders.
 - Decimal-only formulas and bid/ask execution-side helpers.
 - Quote freshness and instrument size checks.
+- BiQuote Price Worker WebSocket client with strict tick parsing, exact worker handshake identity, bounded reconnect backoff, and seven-symbol market readiness.
+- Engine-local receive-time freshness tracking, separate from worker receivedAt ordering metadata.
+- FastAPI-managed Price Feed start/stop lifecycle, bounded startup readiness wait, and HTTP /ready status reporting.
 - SQLite WAL + FULL synchronous durability and immediate write transactions.
 - Durable account snapshot with separate Supabase and local versions.
 - Local order-intake queue with per-user FIFO, leases, retry and dead-letter state.
@@ -21,7 +24,7 @@
 
 1. Full quote-driven account valuation loop and atomic multi-order SQLite tick commit.
 2. Atomic local liquidation decision and liquidation event creation.
-3. Price Worker WebSocket client, handshake, reconnect and seven-symbol readiness.
+3. Quote-driven account valuation loop and atomic multi-order SQLite tick commit (the feed is connected, but ticks are not yet applied to account/order valuation).
 4. Outbox dispatcher and ambiguous Supabase ACK recovery loop.
 5. Financial-event application processor and local financial-event completion state transitions.
 6. Startup recovery/reconciliation orchestration across SQLite and Supabase.
@@ -64,3 +67,14 @@ The worker is currently an explicitly callable processing service; it is not yet
 - Ruff: passed.
 - Mypy: passed with no issues in 19 source files.
 - No Supabase schema, Cloudflare Worker, or external account data was changed.
+
+
+## Price Feed integration progress — Phase 3 (implementation in progress)
+
+- Added an asynchronous WebSocket client for the configured Cloudflare Price Worker endpoint.
+- Parses the observed JSON tick contract (type, symbol, bid, ask, mid, timestamp, receivedAt, source) using Decimal JSON numbers; rejects unsupported symbols, invalid prices/timestamps, non-BiQuote sources, and malformed messages.
+- Accepts only the exact connected handshake identity service=trustmoney-price-hub and provider=BiQuote. Durable snapshot entries are not treated as live quotes.
+- Uses worker receivedAt only for out-of-order rejection. Freshness is measured from the Engine-local receive clock.
+- Reconnects with bounded exponential backoff; a valid handshake resets the backoff. Socket-open, handshake-complete, and all-seven-symbol-ready are distinct states.
+- FastAPI starts and stops the feed client, waits a bounded period for initial readiness without crashing on timeout, and exposes GET /ready with disconnected, awaiting_handshake, missing_symbols, stale_symbols, or ready.
+- This phase does not yet apply ticks to account/order valuation, start the durable order-intake worker, or implement liquidation. Trading remains disabled/incomplete.
