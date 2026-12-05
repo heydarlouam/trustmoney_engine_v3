@@ -45,10 +45,10 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
         status = "ready"
     elif closed:
         status = "closed_markets"
-    elif unknown:
-        status = "unknown_market_states"
     elif missing:
         status = "missing_symbols"
+    elif unknown:
+        status = "unknown_market_states"
     else:
         status = "stale_symbols"
     return {
