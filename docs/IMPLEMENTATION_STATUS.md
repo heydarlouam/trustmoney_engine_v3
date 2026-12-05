@@ -22,9 +22,8 @@
 
 ## Not implemented yet — do not connect to live trading
 
-1. Full quote-driven account valuation loop and atomic multi-order SQLite tick commit.
+1. Quote-driven account valuation loop and atomic multi-order SQLite tick commit (the feed is connected, but ticks are not yet applied to account/order valuation).
 2. Atomic local liquidation decision and liquidation event creation.
-3. Quote-driven account valuation loop and atomic multi-order SQLite tick commit (the feed is connected, but ticks are not yet applied to account/order valuation).
 4. Outbox dispatcher and ambiguous Supabase ACK recovery loop.
 5. Financial-event application processor and local financial-event completion state transitions.
 6. Startup recovery/reconciliation orchestration across SQLite and Supabase.
@@ -39,7 +38,7 @@ This package is the clean starting codebase for iterative development, not a pro
 - Ruff reported 50 safe autofixable findings; the fixes were applied and the subsequent Ruff check passed.
 - Mypy strict check passed on `src`.
 - The CI workflow was restored to read-only permissions and normal verification commands after applying the one-time formatting fixes.
-- This records a quality-gate result only. It does not mark the trading processor, liquidation, market-data client, financial-event processor, or recovery work as complete.
+- This records a quality-gate result only. It does not mark the trading processor, liquidation, financial-event processor, or recovery work as complete.
 
 
 ## Trading processor progress — Phase 2 (in progress)
