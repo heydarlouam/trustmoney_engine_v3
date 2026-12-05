@@ -500,6 +500,89 @@ def main() -> int:
             worker_id=f"financial-http-{uuid.uuid4()}",
         )
 
+        # Local-first order intent rejection: Supabase receives only the
+        # Engine's pre-request order fact and rejects without touching balance.
+        blocked_request_id = str(uuid.uuid4())
+        blocked_withdrawal = api.rpc(
+            "request_withdrawal_v1",
+            {
+                "p_request_id": blocked_request_id, "p_amount": Decimal(1),
+                "p_network": "TRC20", "p_destination_address": "TMBLOCKEDTEST12345",
+            },
+            token=user_token,
+        )
+        blocked_result = finish_event(
+            api, request_id=blocked_request_id, user_id=user_id,
+            event_type="withdrawal_request", delta=ZERO,
+            worker_id=f"financial-http-{uuid.uuid4()}",
+            reject_reason="withdrawal_active_orders",
+        )
+        require(
+            blocked_result.get("outcome") == "rejected"
+            and blocked_result.get("reason") == "withdrawal_active_orders",
+            "Local-first order intent did not reject withdrawal",
+        )
+        require(
+            transaction_status(api, str(blocked_withdrawal["transaction_id"])) == "rejected",
+            "Locally blocked withdrawal transaction did not reject",
+        )
+
+        # A queued earlier debit can make a later accepted withdrawal
+        # insufficient by processing time; Supabase decides this atomically.
+        pre_debit_id = str(uuid.uuid4())
+        api.rpc(
+            "admin_enqueue_balance_adjustment_v1",
+            {
+                "p_user_id": user_id, "p_delta": Decimal(-990),
+                "p_reason": "HTTP smoke queued debit before withdrawal",
+                "p_request_id": pre_debit_id,
+            },
+            token=admin_token,
+        )
+        queued_withdrawal_id = str(uuid.uuid4())
+        queued_withdrawal = api.rpc(
+            "request_withdrawal_v1",
+            {
+                "p_request_id": queued_withdrawal_id, "p_amount": Decimal(10),
+                "p_network": "BEP20", "p_destination_address": "TMQUEUEDTEST12345",
+            },
+            token=user_token,
+        )
+        finish_event(
+            api, request_id=pre_debit_id, user_id=user_id,
+            event_type="balance_adjustment", delta=Decimal(-990),
+            worker_id=f"financial-http-{uuid.uuid4()}",
+        )
+        insufficient_result = finish_event(
+            api, request_id=queued_withdrawal_id, user_id=user_id,
+            event_type="withdrawal_request", delta=ZERO,
+            worker_id=f"financial-http-{uuid.uuid4()}",
+        )
+        require(
+            insufficient_result.get("outcome") == "rejected"
+            and insufficient_result.get("reason") == "insufficient_balance",
+            "Insufficient withdrawal balance was not rejected by Supabase",
+        )
+        require(
+            transaction_status(api, str(queued_withdrawal["transaction_id"])) == "rejected",
+            "Insufficient withdrawal transaction did not reject",
+        )
+        restore_id = str(uuid.uuid4())
+        api.rpc(
+            "admin_enqueue_balance_adjustment_v1",
+            {
+                "p_user_id": user_id, "p_delta": Decimal(990),
+                "p_reason": "HTTP smoke restore after insufficient withdrawal",
+                "p_request_id": restore_id,
+            },
+            token=admin_token,
+        )
+        finish_event(
+            api, request_id=restore_id, user_id=user_id,
+            event_type="balance_adjustment", delta=Decimal(990),
+            worker_id=f"financial-http-{uuid.uuid4()}",
+        )
+
         final = account(api, user_id)
         require(Decimal(str(final["balance"])) == Decimal("992.25000000"),
                 "Final disposable account balance mismatch")
