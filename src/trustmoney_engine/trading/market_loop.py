@@ -168,7 +168,12 @@ class AccountMarketProcessor:
         runtime = self.runtimes.get_or_load(user_id)
         raw_orders = runtime.active_orders
         if not raw_orders:
-                                return {"committed_accounts": 0, "skipped_accounts": 0, "committed_transitions": 0}
+            return {
+                "committed_accounts": 0,
+                "skipped_accounts": 0,
+                "committed_transitions": 0,
+            }
+
         orders = tuple(_order_from_dict(item) for item in raw_orders)
         required_symbols = {order.symbol for order in orders}
         account_quotes: dict[str, MarketQuote] = {}
@@ -190,7 +195,11 @@ class AccountMarketProcessor:
             account_quotes[symbol] = quote
         if not quotes_ready:
             skipped += 1
-                                return {"committed_accounts": committed, "skipped_accounts": skipped, "committed_transitions": transitions_count}
+            return {
+                "committed_accounts": committed,
+                "skipped_accounts": skipped,
+                "committed_transitions": transitions_count,
+            }
 
         # Equity <= 0 takes precedence over SL/TP and pending fills.
         provisional_equity = self.processor.current_equity(
@@ -216,7 +225,11 @@ class AccountMarketProcessor:
                 liquidation_quotes[symbol] = quote
             if not quotes_ready:
                 skipped += 1
-                                        return {"committed_accounts": committed, "skipped_accounts": skipped, "committed_transitions": transitions_count}
+                return {
+                    "committed_accounts": committed,
+                    "skipped_accounts": skipped,
+                    "committed_transitions": transitions_count,
+                }
 
             liquidation_id = str(uuid4())
             liquidation_request_id = str(uuid4())
@@ -266,7 +279,11 @@ class AccountMarketProcessor:
                 self.runtimes.refresh(user_id)
                 committed += 1
                 transitions_count += 1
-                                return {"committed_accounts": committed, "skipped_accounts": skipped, "committed_transitions": transitions_count}
+            return {
+                "committed_accounts": committed,
+                "skipped_accounts": skipped,
+                "committed_transitions": transitions_count,
+            }
 
         decision = self.processor.evaluate_quotes(
             snapshot=runtime.account_snapshot,
@@ -280,11 +297,12 @@ class AccountMarketProcessor:
             for order in decision.orders
             if old_by_id[order.id] != order
         ]
-        if (
-            decision.account_snapshot == runtime.account_snapshot
-            and not changed_orders
-        ):
-                                return {"committed_accounts": committed, "skipped_accounts": skipped, "committed_transitions": transitions_count}
+        if decision.account_snapshot == runtime.account_snapshot and not changed_orders:
+            return {
+                "committed_accounts": committed,
+                "skipped_accounts": skipped,
+                "committed_transitions": transitions_count,
+            }
 
         account_version, local_version = self.store.account_versions(user_id)
         pending_sync_count = self.store.pending_outbox_count(user_id)
@@ -349,7 +367,6 @@ class AccountMarketProcessor:
             self.runtimes.refresh(user_id)
             committed += 1
             transitions_count += len(sync_events)
-
 
         return {
             "committed_accounts": committed,
