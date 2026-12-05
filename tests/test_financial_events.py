@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from trustmoney_engine.domain import MarketQuote
+from trustmoney_engine.runtime.manager import RuntimeManager
+from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.trading.financial import FinancialEventWorker
+from trustmoney_engine.trading.instruments import INSTRUMENTS
+from trustmoney_engine.trading.market_loop import AccountMarketProcessor
+from trustmoney_engine.trading.outbox import OutboxDispatcher
+from trustmoney_engine.trading.processor import OrderProcessor
+from trustmoney_engine.marketdata.state import MarketState
+
+
+def _account() -> dict[str, Any]:
+    return {
+        "id": "a1", "user_id": "u1",
+        "balance": Decimal("1000.00000000"),
+        "equity": Decimal("1000.00000000"),
+        "floating_pnl": Decimal("0.00000000"),
+        "used_margin": Decimal("0.00000000"),
+        "free_margin": Decimal("1000.00000000"),
+        "pending_margin": Decimal("0.00000000"),
+        "margin_level": None,
+        "leverage": 300, "account_version": 1,
+        "liquidation_status": "active", "is_active": True,
+        "profile_active": True,
+    }
+
+
+class FakeFinancialSupabase:
+    def __init__(self, events: list[dict[str, Any]] | None = None) -> None:
+        self.events = list(events or [])
+        self.completed: list[dict[str, Any]] = []
+        self.failed: list[dict[str, Any]] = []
+        self.renewed: list[str] = []
+        self.sync_versions: list[int] = []
+
+    async def claim_financial_events(
+        self, worker_id: str, batch_size: int = 10, lease_seconds: int = 60,
+    ) -> list[dict[str, Any]]:
+        claimed, self.events = self.events[:batch_size], self.events[batch_size:]
+        return claimed
+
+    async def renew_financial_event(
+        self, request_id: str, worker_id: str, lease_seconds: int = 60,
+    ) -> dict[str, Any]:
+        self.renewed.append(request_id)
+        return {"request_id": request_id, "worker_id": worker_id}
+
+    async def fail_financial_event(
+        self, request_id: str, worker_id: str, error: str, retry_delay_seconds: int = 5,
+    ) -> dict[str, Any]:
+        self.failed.append({"request_id": request_id, "error": error})
+        return {"request_id": request_id, "status": "pending"}
+
+    async def complete_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.completed.append(payload)
+        return {
+            "request_id": payload["p_request_id"],
+            "event_type": self.event_types[payload["p_request_id"]],
+            "outcome": payload["p_outcome"],
+            "account_version": payload["p_expected_account_version"] + 1,
+            "account_snapshot": payload["p_account_snapshot"],
+            "idempotent": False,
+        }
+
+    async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
+        raise AssertionError("local account snapshot should avoid bootstrap")
+
+    async def sync_order(self, payload: dict[str, Any]) -> dict[str, Any]:
+        version = int(payload["expected_account_version"]) + 1
+        self.sync_versions.append(version)
+        order = payload["order"]
+        return {
+            "request_id": payload["request_id"],
+            "event_type": payload["event_type"],
+            "account_version": version,
+            "order_id": order["id"],
+            "order_status": order["status"],
+        }
+
+    async def sync_pending_fill(self, payload: dict[str, Any]) -> dict[str, Any]:
+        raise AssertionError("not expected")
+
+    async def sync_liquidation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        raise AssertionError("not expected")
+
+    event_types: dict[str, str] = {}
+
+
+def _event(
+    request_id: str, event_type: str, payload: dict[str, Any],
+) -> dict[str, Any]:
+    FakeFinancialSupabase.event_types[request_id] = event_type
+    return {
+        "id": f"event-{request_id}",
+        "request_id": request_id,
+        "user_id": "u1",
+        "transaction_id": None,
+        "event_type": event_type,
+        "payload": payload,
+        "status": "processing",
+    }
+
+
+def _worker(
+    store: SQLiteStore, runtimes: RuntimeManager, supabase: FakeFinancialSupabase,
+    market_state: Any | None = None,
+) -> FinancialEventWorker:
+    return FinancialEventWorker(
+        store, runtimes, supabase, market_state or MarketState(5),
+        OrderProcessor(INSTRUMENTS), worker_id="test-financial-worker",
+        poll_interval_seconds=0.01, lease_seconds=60,
+    )
+
+
+def test_deposit_approval_is_applied_once_and_persisted(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.save_account("u1", "a1", _account(), 1, datetime.now(UTC).isoformat())
+    runtimes = RuntimeManager(store)
+    supabase = FakeFinancialSupabase([_event("f1", "deposit_approval", {"amount": Decimal("25.50")})])
+
+    processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
+
+    assert processed == 1
+    snapshot = store.load_account("u1")
+    assert snapshot is not None
+    assert snapshot["balance"] == Decimal("1025.50000000")
+    assert snapshot["equity"] == Decimal("1025.50000000")
+    assert store.account_versions("u1") == (2, 2)
+    receipt = store.get_financial_event_receipt("f1")
+    assert receipt is not None and receipt["state"] == "completed"
+    assert len(supabase.completed) == 1
+
+
+def test_withdrawal_request_is_rejected_without_negative_balance(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.save_account("u1", "a1", _account(), 1, datetime.now(UTC).isoformat())
+    runtimes = RuntimeManager(store)
+    supabase = FakeFinancialSupabase([
+        _event("f2", "withdrawal_request", {"amount": Decimal("1001")})
+    ])
+
+    asyncio.run(_worker(store, runtimes, supabase).run_once())
+
+    snapshot = store.load_account("u1")
+    assert snapshot is not None
+    assert snapshot["balance"] == Decimal("1000.00000000")
+    assert supabase.completed[0]["p_outcome"] == "rejected"
+    assert supabase.completed[0]["p_reason"] == "insufficient_balance"
+
+
+def test_prepared_completion_recovers_after_remote_commit_response_loss(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    store.save_account("u1", "a1", _account(), 1, now)
+    payload = {"amount": Decimal("5.00")}
+    store.record_financial_event("f3", "u1", "deposit_approval", payload, now)
+    completion = {
+        "p_request_id": "f3",
+        "p_worker_id": "previous-worker",
+        "p_outcome": "applied",
+        "p_reason": None,
+        "p_expected_account_version": 1,
+        "p_account_snapshot": {
+            "balance": Decimal("1005.00000000"),
+            "equity": Decimal("1005.00000000"),
+            "floating_pnl": Decimal("0.00000000"),
+            "used_margin": Decimal("0.00000000"),
+            "free_margin": Decimal("1005.00000000"),
+            "pending_margin": Decimal("0.00000000"),
+            "margin_level": None,
+        },
+    }
+    store.prepare_financial_event_completion(
+        "f3", "u1", "deposit_approval", payload, completion, now,
+    )
+    supabase = FakeFinancialSupabase()
+    worker = _worker(store, RuntimeManager(store), supabase)
+
+    asyncio.run(worker.run_once())
+
+    snapshot = store.load_account("u1")
+    assert snapshot is not None
+    assert snapshot["balance"] == Decimal("1005.00000000")
+    assert store.get_financial_event_receipt("f3")["state"] == "completed"  # type: ignore[index]
+    assert supabase.completed[0]["p_worker_id"] == "previous-worker"
+
+
+def test_withdrawal_closes_open_and_cancels_pending_before_completion(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC)
+    snapshot = _account()
+    snapshot.update({
+        "balance": Decimal("1000.00000000"),
+        "equity": Decimal("1001.00000000"),
+        "floating_pnl": Decimal("1.00000000"),
+        "used_margin": Decimal("6.66666667"),
+        "pending_margin": Decimal("7.00000000"),
+        "free_margin": Decimal("987.33333333"),
+        "margin_level": Decimal("15015.00000000"),
+    })
+    store.save_account("u1", "a1", snapshot, 1, now.isoformat())
+    store.save_order(
+        "open-1", "u1", "a1", "open", 1,
+        {
+            "id": "open-1", "user_id": "u1", "account_id": "a1",
+            "symbol": "XAUUSD", "side": "buy", "order_type": "market",
+            "size": "0.01", "status": "open", "leverage": 300,
+            "margin": "6.66666667", "commission": "0.04", "pnl": "1.00",
+            "entry_price": "2000.00", "version": 1,
+        }, now.isoformat(),
+    )
+    store.save_order(
+        "pending-1", "u1", "a1", "pending", 1,
+        {
+            "id": "pending-1", "user_id": "u1", "account_id": "a1",
+            "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
+            "size": "0.01", "status": "pending", "leverage": 300,
+            "margin": "7.00", "commission": "0", "pnl": "0",
+            "pending_price": "1900.00", "version": 1,
+        }, now.isoformat(),
+    )
+    runtimes = RuntimeManager(store)
+    runtimes.refresh("u1")
+    quote = MarketQuote(
+        "XAUUSD", Decimal("2001.00"), Decimal("2001.50"),
+        now, now, engine_received_at=now,
+    )
+    market_state = MarketState(5)
+    market_state.accept(quote)
+    event = _event("f4", "withdrawal_request", {"amount": Decimal("100")})
+    supabase = FakeFinancialSupabase([event])
+    dispatcher = OutboxDispatcher(store, supabase, runtimes)
+    worker = _worker(store, runtimes, supabase, market_state)
+
+    async def run() -> None:
+        await dispatcher.start(poll_interval_seconds=0.01)
+        try:
+            await worker.run_once()
+        finally:
+            await dispatcher.stop()
+
+    asyncio.run(run())
+
+    assert store.list_active_orders("u1") == []
+    final = store.load_account("u1")
+    assert final is not None
+    assert final["used_margin"] == Decimal("0E-8")
+    assert final["pending_margin"] == Decimal("0E-8")
+    assert final["floating_pnl"] == Decimal("0E-8")
+    assert final["balance"] == Decimal("901.00000000")
+    assert supabase.sync_versions == [2, 3]
+    assert supabase.completed[0]["p_expected_account_version"] == 3
+    assert store.account_versions("u1") == (4, 4)
