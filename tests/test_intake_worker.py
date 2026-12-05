@@ -35,7 +35,7 @@ def _setup(tmp_path: Path) -> tuple[SQLiteStore, RuntimeManager, MarketState, Or
     store.save_account("u1", "a1", snapshot, 1, datetime.now(UTC).isoformat())
     runtimes = RuntimeManager(store)
     runtime = runtimes.get_or_load("u1")
-    instrument = Instrument("XAUUSD", D(100), D("0.01"), D("1"), D("0.01"), 2)
+    instrument = Instrument("XAUUSD", D(100), D("0.01"), D(1), D("0.01"), 2)
     market = MarketState(5)
     now = datetime.now(UTC)
     market.update(MarketQuote("XAUUSD", D(2000), D("2000.5"), now, now))
