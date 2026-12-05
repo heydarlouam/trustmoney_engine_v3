@@ -184,3 +184,41 @@ def test_dead_letter_outbox_blocks_later_events_until_explicit_retry(tmp_path: P
     store.acknowledge_outbox("r1", now)
     following = store.claim_outbox(batch_size=10)
     assert [item["request_id"] for item in following] == ["r2"]
+
+def test_invalid_ack_version_rolls_back_delivery_and_terminal_cleanup(tmp_path: Path) -> None:
+    import pytest
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.save_account("u1", "a1", {"balance": "100"}, 4, "initial")
+    store.save_order(
+        "o1", "u1", "a1", "open", 1,
+        {"id": "o1", "status": "open", "version": 1}, "initial",
+    )
+    with store.transaction() as db:
+        db.execute(
+            """INSERT INTO outbox(
+                   request_id,user_id,event_type,payload_json,status,next_attempt_at,created_at
+               ) VALUES('r1','u1','sync_order','{}','pending','now','now')"""
+        )
+
+    with pytest.raises(ValueError, match="invalid_confirmed_account_version"):
+        store.acknowledge_outbox(
+            "r1", "ack", {"order_id": "o1", "status": "closed", "account_version": 5.5}
+        )
+
+    with store.reader() as db:
+        outbox = db.execute(
+            "SELECT status,acknowledged_at FROM outbox WHERE request_id='r1'"
+        ).fetchone()
+        account = db.execute(
+            "SELECT account_version,updated_at FROM account_snapshots WHERE user_id='u1'"
+        ).fetchone()
+        order_count = db.execute(
+            "SELECT count(*) FROM orders WHERE order_id='o1'"
+        ).fetchone()[0]
+
+    assert outbox["status"] == "pending"
+    assert outbox["acknowledged_at"] is None
+    assert account["account_version"] == 4
+    assert account["updated_at"] == "initial"
+    assert order_count == 1
