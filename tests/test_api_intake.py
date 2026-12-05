@@ -229,9 +229,9 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
             },
             headers={"X-Worker-Token": token},
         )
-        assert close_response.status_code == 409
+        assert close_response.status_code == 409, close_response.text
         assert close_response.json()["detail"] == "market_closed_manual_close_not_allowed"
-        assert market_response.status_code == 409
+        assert market_response.status_code == 409, market_response.text
         assert market_response.json()["detail"] == "market_closed"
 
     with store.reader() as db:
