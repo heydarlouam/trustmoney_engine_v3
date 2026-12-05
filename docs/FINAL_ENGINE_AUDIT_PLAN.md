@@ -166,13 +166,18 @@ is scheduled; all-seven live coverage remains unverified.
 
 ## 5. Execution order from here
 
-1. Complete Price Worker market-state contract and end-to-end market-state tests.
-2. Complete Supabase financial balance-ownership design and implementation.
-3. Complete remaining order HTTP/race/history tests.
-4. Run network chaos, crash recovery, sustained load, and operational restore drills.
-5. Recover the 16 original migration sources or establish a clearly labelled
-   canonical baseline.
-6. Complete security review and rerun Supabase advisors.
-7. Run weekday seven-symbol live proof and the complete acceptance suite.
-8. Only after all gates pass, review/merge Engine and separately plan the
+1. Merge PR #4 after the latest Engine and PostgREST checks finish.
+2. Add the GitHub repository secret `SUPABASE_DB_URL` and run the first full
+   schema-only export; review the generated snapshot PR. Daily drift sync then
+   runs at 03:17 UTC.
+3. Obtain write access to `heydarlouam/trustmoney-price-feed`; implement and
+   deploy the market-state protocol, then verify open/closed/reopen and gap
+   execution end-to-end.
+4. Complete remaining order HTTP/race/history tests.
+5. Run network chaos, crash recovery, sustained load, and operational restore drills.
+6. Recover the 16 original migration sources or establish a clearly labelled
+   canonical baseline and prove a clean rebuild on an isolated database.
+7. Complete the code-level security review and rerun Supabase advisors.
+8. Run weekday seven-symbol live proof and the complete acceptance suite.
+9. Only after all gates pass, approve Engine deployment and separately plan the
    Cloudflare Order Worker.
