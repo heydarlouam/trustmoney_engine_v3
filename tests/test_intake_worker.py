@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal as D
+from pathlib import Path
+from typing import Any
+
+from trustmoney_engine.domain import Instrument, MarketQuote
+from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.runtime.manager import RuntimeManager
+from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.trading.intake import OrderIntakeWorker
+from trustmoney_engine.trading.processor import OrderProcessor
+
+
+class FakeBootstrap:
+    def __init__(self, runtime: Any) -> None:
+        self.runtime = runtime
+        self.calls = 0
+
+    async def prepare_new_order(self, user_id: str) -> Any:
+        assert user_id == "u1"
+        self.calls += 1
+        return self.runtime
+
+
+def _setup(tmp_path: Path) -> tuple[SQLiteStore, RuntimeManager, MarketState, OrderIntakeWorker]:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    snapshot = {
+        "id": "a1", "balance": "1000", "equity": "1000", "floating_pnl": "0",
+        "used_margin": "0", "free_margin": "1000", "pending_margin": "0",
+        "margin_level": None, "leverage": 300, "account_version": 1,
+        "is_active": True, "profile_active": True, "liquidation_status": "active",
+    }
+    store.save_account("u1", "a1", snapshot, 1, datetime.now(UTC).isoformat())
+    runtimes = RuntimeManager(store)
+    runtime = runtimes.get_or_load("u1")
+    instrument = Instrument("XAUUSD", D(100), D("0.01"), D("1"), D("0.01"), 2)
+    market = MarketState(5)
+    now = datetime.now(UTC)
+    market.update(MarketQuote("XAUUSD", D(2000), D("2000.5"), now, now))
+    bootstrap = FakeBootstrap(runtime)
+    worker = OrderIntakeWorker(
+        store=store,
+        runtimes=runtimes,
+        bootstrap=bootstrap,  # type: ignore[arg-type]
+        processor=OrderProcessor({"XAUUSD": instrument}),
+        quotes=market,
+        instruments={"XAUUSD": instrument},
+    )
+    return store, runtimes, market, worker
+
+
+def test_worker_processes_market_intent_and_commits_account_order_receipt_outbox(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+    store, runtimes, _, worker = _setup(tmp_path)
+    now = datetime.now(UTC).isoformat()
+    store.accept_request(
+        "r1", "u1", "place_order",
+        {
+            "request_id": "r1", "user_id": "u1", "account_id": "a1",
+            "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+            "order_type": "market", "size": "0.10",
+        },
+        now,
+    )
+
+    result = asyncio.run(worker.process_batch())
+
+    assert result == {"claimed": 1, "completed": 1, "retried": 0}
+    account = store.load_account("u1")
+    assert account is not None
+    assert account["balance"] == "996.00000000"
+    active_orders = store.list_active_orders("u1")
+    assert len(active_orders) == 1
+    assert active_orders[0]["id"] == "r1"
+    assert active_orders[0]["entry_price"] == "2000.5"
+    with store.reader() as db:
+        assert db.execute(
+            "SELECT state FROM request_receipts WHERE request_id='r1'"
+        ).fetchone()["state"] == "completed"
+        assert db.execute(
+            "SELECT status,event_type FROM outbox WHERE request_id='r1'"
+        ).fetchone()[:] == ("pending", "sync_order")
+        assert db.execute(
+            "SELECT status FROM intake_queue WHERE request_id='r1'"
+        ).fetchone()["status"] == "completed"
+    refreshed = runtimes.get_or_load("u1")
+    assert refreshed.account_snapshot["balance"] == "996.00000000"
+
+
+def test_worker_retries_when_required_quote_is_missing(tmp_path: Path) -> None:
+    import asyncio
+    store, _, _, worker = _setup(tmp_path)
+    worker.quotes = MarketState(5)
+    store.accept_request(
+        "r2", "u1", "place_order",
+        {
+            "request_id": "r2", "user_id": "u1", "account_id": "a1",
+            "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+            "order_type": "market", "size": "0.10",
+        },
+        datetime.now(UTC).isoformat(),
+    )
+    result = asyncio.run(worker.process_batch())
+    assert result == {"claimed": 1, "completed": 0, "retried": 1}
+    with store.reader() as db:
+        assert db.execute(
+            "SELECT status FROM intake_queue WHERE request_id='r2'"
+        ).fetchone()["status"] == "accepted"
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+
+def test_worker_retries_wrong_account_identity_without_mutating_account(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+    store, _, _, worker = _setup(tmp_path)
+    store.accept_request(
+        "r3", "u1", "place_order",
+        {
+            "request_id": "r3", "user_id": "u1", "account_id": "other-account",
+            "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+            "order_type": "market", "size": "0.10",
+        },
+        datetime.now(UTC).isoformat(),
+    )
+    result = asyncio.run(worker.process_batch())
+    assert result == {"claimed": 1, "completed": 0, "retried": 1}
+    assert store.load_account("u1")["balance"] == "1000"
+    assert store.list_active_orders("u1") == []
