@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
+from trustmoney_engine.runtime.bootstrap import AccountBootstrapService, AccountReconciliationPending
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 
@@ -131,6 +131,29 @@ class BootstrapFake:
             "active_orders": [_order()],
             "unresolved_financial_events": [], "can_trade": True,
         }
+
+
+class PendingWithdrawalEventBootstrap(BootstrapFake):
+    async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
+        result = await super().bootstrap_account(user_id)
+        result["active_orders"] = []
+        result["unresolved_financial_events"] = [{
+            "request_id": "withdrawal-request-pending",
+            "user_id": user_id,
+            "event_type": "withdrawal_request",
+            "payload": {"amount": "100"},
+        }]
+        return result
+
+
+def test_new_orders_wait_until_withdrawal_debit_is_applied(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    service = AccountBootstrapService(
+        store, RuntimeManager(store), PendingWithdrawalEventBootstrap(),
+    )
+
+    with pytest.raises(AccountReconciliationPending, match="financial_event_must_be_applied_first"):
+        asyncio.run(service.prepare_new_order("u1"))
 
 
 class PendingWithdrawalBootstrap(BootstrapFake):
