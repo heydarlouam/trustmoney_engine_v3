@@ -37,7 +37,7 @@ in the GitHub snapshot.
 
 ## Migration history
 
-The remote project reports 25 registered migrations. The exact version/name
+The remote project reports 26 registered migrations. The exact version/name
 inventory is stored in `migration_history.json`. The current GitHub branch has
 nine original migration SQL files; 16 historical SQL sources are missing.
 
