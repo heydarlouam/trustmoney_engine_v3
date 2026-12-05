@@ -28,11 +28,17 @@ class AccountBootstrapService:
         self.runtimes = runtimes
         self.supabase = supabase
 
-    async def prepare_new_order(self, user_id: str) -> AccountRuntime:
+    async def prepare_new_order(
+        self, user_id: str, current_request_id: str | None = None
+    ) -> AccountRuntime:
         # Existing local positions are processed from the durable Engine state.
         # Do not fetch the account snapshot from Supabase on every new order.
         local_orders = self.store.list_active_orders(user_id)
         if local_orders:
+            if self.store.has_unresolved_outbox(user_id):
+                raise AccountReconciliationPending(
+                    "local_supabase_sync_must_complete_first"
+                )
             if self.store.has_pending_financial_events(user_id):
                 raise AccountReconciliationPending("financial_event_must_be_applied_first")
             runtime = self.runtimes.get_or_load(user_id)
@@ -41,7 +47,7 @@ class AccountBootstrapService:
 
         # With no local open/pending orders, reconcile before accepting another order.
         # A terminal order whose Supabase ACK is unresolved can still appear active remotely.
-        if self.store.has_unresolved_work(user_id):
+        if self.store.has_unresolved_work(user_id, current_request_id):
             raise AccountReconciliationPending("local_sync_or_intake_work_is_unresolved")
 
         bootstrap = await self.supabase.bootstrap_account(user_id)
