@@ -31,6 +31,7 @@ class MarketQuote:
     received_at: datetime
     source: str = "BiQuote"
     mid: Decimal | None = None
+    engine_received_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
