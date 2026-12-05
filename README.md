@@ -18,7 +18,7 @@ The following is present in the current source tree:
 - **Conditional account bootstrap:** local active-order check, unresolved-work checks, Supabase bootstrap call, and basic trading-eligibility checks in `runtime/bootstrap.py`.
 - **Supabase RPC adapter:** server-side HTTP RPC methods for bootstrap, order/pending-fill/liquidation sync, and financial-event operations in `integrations/supabase.py`.
 - **Market data integration:** reconnecting BiQuote WebSocket client, strict JSON tick parsing, worker handshake validation, Engine-local freshness, out-of-order protection, and seven-symbol readiness in `marketdata/price_feed.py`, `marketdata/state.py`, and `marketdata/readiness.py`.
-- **Market readiness lifecycle:** FastAPI starts/stops the feed client, performs a bounded startup readiness wait, and exposes `GET /ready`; socket connection alone does not mean market readiness.
+- **Market readiness lifecycle:** FastAPI starts/stops the feed client, performs a bounded startup readiness wait, and exposes `GET /ready`; socket connection alone does not mean market readiness. Unit/CI coverage passes; a live smoke test against the deployed Worker is still pending.
 
 The implementation status checklist is maintained in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). That file is the source of truth for completed versus outstanding engine work.
 
