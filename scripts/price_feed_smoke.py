@@ -22,7 +22,33 @@ async def main() -> None:
         response = await client.get(f"{BASE_URL}/health")
         response.raise_for_status()
         health = response.json()
+        market_responses = await asyncio.gather(*(
+            client.get(f"https://biquote.io/api/{symbol}")
+            for symbol in sorted(SUPPORTED_SYMBOLS)
+        ))
+        market_states: dict[str, dict[str, object]] = {}
+        for market_response in market_responses:
+            market_response.raise_for_status()
+            tick = market_response.json()
+            symbol = str(tick.get("symbol", ""))
+            market_states[symbol] = {
+                "marketState": tick.get("marketState"),
+                "stale": tick.get("stale"),
+                "quoteAgeSeconds": tick.get("quoteAgeSeconds"),
+            }
     print(f"worker_health={json.dumps(health, sort_keys=True)}", flush=True)
+    print(f"biquote_market_states={json.dumps(market_states, sort_keys=True)}", flush=True)
+    unavailable_markets = sorted(
+        symbol for symbol in SUPPORTED_SYMBOLS
+        if symbol not in market_states
+        or market_states[symbol].get("marketState") != "open"
+        or market_states[symbol].get("stale") is True
+    )
+    if unavailable_markets:
+        raise RuntimeError(
+            "biquote_required_markets_not_open_or_fresh:"
+            + ",".join(unavailable_markets)
+        )
 
     state = MarketState(max_age_seconds=QUOTE_MAX_AGE_SECONDS)
     counts: Counter[str] = Counter()
