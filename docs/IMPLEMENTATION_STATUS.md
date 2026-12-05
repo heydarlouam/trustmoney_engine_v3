@@ -10,7 +10,7 @@ Working branch: `work/supabase-schema-sync` (PR #4 open; not yet merged).
 - Fixed two undeclared `v_request_id` references in
   `engine_complete_financial_event_v1` with applied migrations 22 and 23.
 - Moved financial balance calculation/mutation into the service_role-only
-  `engine_apply_financial_event_v1` RPC (migration 26). Engine now supplies no
+  `engine_apply_financial_event_v1` RPC (migrations 26–27). Engine now supplies no
   caller-computed balance delta or snapshot; Supabase returns the authoritative
   account snapshot. Real HTTP lifecycle/replay test passed.
 - Implemented pending order entry-price/size modification in Engine and Supabase.
@@ -29,7 +29,7 @@ Working branch: `work/supabase-schema-sync` (PR #4 open; not yet merged).
 - Engine CI run `47568599801`: 141 tests passed; Ruff and Mypy passed.
 - PostgREST HTTP integration run `47568594793`: Supabase-owned financial apply,
   retry, idempotency, and cleanup passed.
-- Live Supabase: 26 registered migrations; 10 migration source files in this repo;
+- Live Supabase: 27 registered migrations; 11 migration source files in this repo;
   16 original source files still missing.
 - Post-test read-only counts: zero profiles, trading_accounts, orders,
   transactions, financial_events, order_events, liquidation_events,
