@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-ZERO = Decimal("0")
+ZERO = Decimal(0)
 INITIAL_BALANCE = Decimal("1000.00000000")
 
 
@@ -335,7 +335,7 @@ def main() -> int:
         deposit = api.rpc(
             "request_deposit_v1",
             {
-                "p_request_id": deposit_request, "p_amount": Decimal("10"),
+                "p_request_id": deposit_request, "p_amount": Decimal(10),
                 "p_wallet_id": wallet_id, "p_transaction_hash": f"deposit-{uuid.uuid4().hex}",
             },
             token=user_token,
@@ -343,7 +343,7 @@ def main() -> int:
         duplicate = api.rpc(
             "request_deposit_v1",
             {
-                "p_request_id": deposit_request, "p_amount": Decimal("10"),
+                "p_request_id": deposit_request, "p_amount": Decimal(10),
                 "p_wallet_id": wallet_id, "p_transaction_hash": (
                     rows(api, "transactions",
                          f"id=eq.{quote(str(deposit['transaction_id']))}&select=transaction_hash")[0]
@@ -358,7 +358,7 @@ def main() -> int:
         review(api, admin_token, tx_id, "approve", review_id)
         finish_event(
             api, request_id=review_id, user_id=user_id,
-            event_type="deposit_approval", delta=Decimal("10"),
+            event_type="deposit_approval", delta=Decimal(10),
             worker_id=f"financial-http-{uuid.uuid4()}",
         )
         require(transaction_status(api, tx_id) == "completed",
@@ -368,7 +368,7 @@ def main() -> int:
         rejected_deposit = api.rpc(
             "request_deposit_v1",
             {
-                "p_request_id": str(uuid.uuid4()), "p_amount": Decimal("7"),
+                "p_request_id": str(uuid.uuid4()), "p_amount": Decimal(7),
                 "p_wallet_id": wallet_id, "p_transaction_hash": f"reject-{uuid.uuid4().hex}",
             },
             token=user_token,
@@ -389,7 +389,7 @@ def main() -> int:
         withdrawal = api.rpc(
             "request_withdrawal_v1",
             {
-                "p_request_id": withdrawal_request, "p_amount": Decimal("20"),
+                "p_request_id": withdrawal_request, "p_amount": Decimal(20),
                 "p_network": "TRC20", "p_destination_address": "TMWITHDRAWTEST12345",
             },
             token=user_token,
@@ -397,7 +397,7 @@ def main() -> int:
         duplicate_withdrawal = api.rpc(
             "request_withdrawal_v1",
             {
-                "p_request_id": withdrawal_request, "p_amount": Decimal("20"),
+                "p_request_id": withdrawal_request, "p_amount": Decimal(20),
                 "p_network": "TRC20", "p_destination_address": "TMWITHDRAWTEST12345",
             },
             token=user_token,
@@ -406,7 +406,7 @@ def main() -> int:
                 "Withdrawal request replay was not idempotent")
         finish_event(
             api, request_id=withdrawal_request, user_id=user_id,
-            event_type="withdrawal_request", delta=Decimal("-20"),
+            event_type="withdrawal_request", delta=Decimal(-20),
             worker_id=f"financial-http-{uuid.uuid4()}",
         )
         approval_id = str(uuid.uuid4())
@@ -424,21 +424,21 @@ def main() -> int:
         second_withdrawal = api.rpc(
             "request_withdrawal_v1",
             {
-                "p_request_id": second_withdrawal_id, "p_amount": Decimal("5"),
+                "p_request_id": second_withdrawal_id, "p_amount": Decimal(5),
                 "p_network": "BEP20", "p_destination_address": "0xTMTESTWITHDRAW12345",
             },
             token=user_token,
         )
         finish_event(
             api, request_id=second_withdrawal_id, user_id=user_id,
-            event_type="withdrawal_request", delta=Decimal("-5"),
+            event_type="withdrawal_request", delta=Decimal(-5),
             worker_id=f"financial-http-{uuid.uuid4()}",
         )
         rejection_id = str(uuid.uuid4())
         review(api, admin_token, str(second_withdrawal["transaction_id"]), "reject", rejection_id)
         finish_event(
             api, request_id=rejection_id, user_id=user_id,
-            event_type="withdrawal_rejection", delta=Decimal("5"),
+            event_type="withdrawal_rejection", delta=Decimal(5),
             worker_id=f"financial-http-{uuid.uuid4()}",
         )
         require(transaction_status(api, str(second_withdrawal["transaction_id"])) == "rejected",
@@ -465,7 +465,7 @@ def main() -> int:
         api.rpc(
             "admin_enqueue_balance_adjustment_v1",
             {
-                "p_user_id": user_id, "p_delta": Decimal("-1"),
+                "p_user_id": user_id, "p_delta": Decimal(-1),
                 "p_reason": "HTTP smoke retry path", "p_request_id": retry_id,
             },
             token=admin_token,
@@ -488,7 +488,7 @@ def main() -> int:
         require(retried.get("status") == "pending", "Admin retry did not requeue failed event")
         finish_event(
             api, request_id=retry_id, user_id=user_id,
-            event_type="balance_adjustment", delta=Decimal("-1"),
+            event_type="balance_adjustment", delta=Decimal(-1),
             worker_id=f"financial-http-{uuid.uuid4()}",
         )
 
