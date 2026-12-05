@@ -31,6 +31,12 @@ class AccountBootstrapService:
     async def prepare_new_order(
         self, user_id: str, current_request_id: str | None = None
     ) -> AccountRuntime:
+        # A processed withdrawal remains reserved until admin review.
+        # The durable marker blocks new exposure across Runtime eviction.
+        local_snapshot = self.store.load_account(user_id)
+        if local_snapshot is not None and local_snapshot.get("withdrawal_review_pending") is True:
+            raise AccountNotEligible("withdrawal_review_pending")
+
         # Existing local positions are processed from the durable Engine state.
         # Do not fetch the account snapshot from Supabase on every new order.
         local_orders = self.store.list_active_orders(user_id)
@@ -60,6 +66,9 @@ class AccountBootstrapService:
         snapshot["profile_active"] = bool(profile.get("is_active", False))
         snapshot["profile_role"] = profile.get("role")
         snapshot["can_trade"] = bool(bootstrap.get("can_trade", False))
+        snapshot["withdrawal_review_pending"] = bool(
+            bootstrap.get("withdrawal_review_pending", False)
+        )
 
         account_id = str(account["id"])
         version = int(account["account_version"])
@@ -83,6 +92,8 @@ class AccountBootstrapService:
 
     @staticmethod
     def _assert_trading_eligible(snapshot: dict[str, Any]) -> None:
+        if snapshot.get("withdrawal_review_pending", False):
+            raise AccountNotEligible("withdrawal_review_pending")
         if not snapshot.get("profile_active", False):
             raise AccountNotEligible("profile_inactive")
         if not snapshot.get("is_active", False):
