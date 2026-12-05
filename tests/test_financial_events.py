@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar
@@ -301,6 +301,51 @@ def test_withdrawal_request_rejects_active_orders_without_closing_them(
     assert final["floating_pnl"] == floating_pnl
 
 
+def test_withdrawal_request_rejects_order_intent_accepted_before_request(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC)
+    store.save_account("u1", "a1", _account(), 1, now.isoformat())
+    store.accept_request(
+        "preexisting-order-intent", "u1", "place_order",
+        {"request_id": "preexisting-order-intent"}, (now - timedelta(seconds=2)).isoformat(),
+    )
+    runtimes = RuntimeManager(store)
+    event = _event("withdrawal-after-order-intent", "withdrawal_request", {"amount": Decimal(100)})
+    event["created_at"] = now.isoformat()
+    supabase = FakeFinancialSupabase([event])
+
+    processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
+
+    assert processed == 1
+    assert supabase.completed[0]["p_outcome"] == "rejected"
+    assert supabase.completed[0]["p_reason"] == "withdrawal_active_orders"
+    assert store.load_account("u1")["balance"] == Decimal("1000.00000000")  # type: ignore[index]
+
+
+def test_withdrawal_request_allows_order_intents_accepted_after_registration(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC)
+    store.save_account("u1", "a1", _account(), 1, now.isoformat())
+    store.accept_request(
+        "later-order-intent", "u1", "place_order",
+        {"request_id": "later-order-intent"}, (now + timedelta(seconds=2)).isoformat(),
+    )
+    runtimes = RuntimeManager(store)
+    event = _event("withdrawal-before-order-intent", "withdrawal_request", {"amount": Decimal(100)})
+    event["created_at"] = now.isoformat()
+    supabase = FakeFinancialSupabase([event])
+
+    processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
+
+    assert processed == 1
+    assert supabase.completed[0]["p_outcome"] == "applied"
+    assert store.load_account("u1")["balance"] == Decimal("900.00000000")  # type: ignore[index]
+
+
 def test_withdrawal_request_debits_before_admin_review_without_trading_hold(
     tmp_path: Path,
 ) -> None:
@@ -339,6 +384,15 @@ def test_withdrawal_review_preserves_positions_and_only_rejection_refunds(
         "margin_level": Decimal("4550.00000000"),
     })
     store.save_account("u1", "a1", snapshot, 1, now.isoformat())
+    review_at = now - timedelta(seconds=1)
+    store.accept_request(
+        "new-position", "u1", "place_order",
+        {"request_id": "new-position"}, now.isoformat(),
+    )
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE intake_queue SET status='completed' WHERE request_id='new-position'"
+        )
     store.save_order(
         "new-position", "u1", "a1", "open", 1,
         {
@@ -352,9 +406,11 @@ def test_withdrawal_review_preserves_positions_and_only_rejection_refunds(
     )
     runtimes = RuntimeManager(store)
     runtimes.refresh("u1")
-    supabase = FakeFinancialSupabase([
-        _event("review-preserves-new-order", event_type, {"amount": Decimal(100)}),
-    ])
+    review_event = _event(
+        "review-preserves-new-order", event_type, {"amount": Decimal(100)},
+    )
+    review_event["created_at"] = review_at.isoformat()
+    supabase = FakeFinancialSupabase([review_event])
 
     processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
