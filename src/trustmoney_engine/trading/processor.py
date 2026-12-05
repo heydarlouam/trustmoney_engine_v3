@@ -147,13 +147,15 @@ class OrderProcessor:
         orders: tuple[Order, ...] | list[Order],
         quotes: Mapping[str, MarketQuote],
         now: datetime | None = None,
+        closed_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> ProcessingResult:
         active_symbols = {order.symbol for order in orders if order.status in {"open", "pending"}}
         for symbol in active_symbols:
             quote = quotes.get(symbol)
             if quote is None:
                 raise ValueError("required_quote_missing")
-            self._validate_quote(quote, symbol, now)
+            if symbol not in closed_symbols:
+                self._validate_quote(quote, symbol, now)
 
         balance = _snapshot_decimal(snapshot, "balance")
         used_margin = _snapshot_decimal(snapshot, "used_margin")
@@ -176,7 +178,7 @@ class OrderProcessor:
             quote = quotes[order.symbol]
             instrument = self._instrument(order.symbol)
             if order.status == "pending":
-                if not self._pending_triggered(order, quote):
+                if order.symbol in closed_symbols or not self._pending_triggered(order, quote):
                     updated_orders.append(order)
                     continue
                 entry = market_execution_price(order.side, quote)
@@ -214,7 +216,7 @@ class OrderProcessor:
                 order.side, order.size, self._required(order.entry_price, "entry_price"),
                 quote, instrument,
             )
-            exit_reason = self._exit_reason(order, quote)
+            exit_reason = None if order.symbol in closed_symbols else self._exit_reason(order, quote)
             if exit_reason is None:
                 updated_orders.append(order)
                 continue
@@ -257,8 +259,9 @@ class OrderProcessor:
         orders: tuple[Order, ...] | list[Order],
         quotes: Mapping[str, MarketQuote],
         now: datetime | None = None,
+        closed_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> Decimal:
-        """Calculate mark-to-market equity without mutating orders."""
+        """Calculate mark-to-market equity, using retained quotes for closed markets."""
         floating = ZERO
         for order in orders:
             if order.status != "open":
@@ -266,7 +269,8 @@ class OrderProcessor:
             quote = quotes.get(order.symbol)
             if quote is None:
                 raise ValueError("required_quote_missing")
-            self._validate_quote(quote, order.symbol, now)
+            if order.symbol not in closed_symbols:
+                self._validate_quote(quote, order.symbol, now)
             floating += unrealized_pnl(
                 order.side, order.size, self._required(order.entry_price, "entry_price"),
                 quote, self._instrument(order.symbol),
@@ -281,9 +285,13 @@ class OrderProcessor:
         quotes: Mapping[str, MarketQuote],
         liquidation_id: str,
         now: datetime,
+        closed_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> ProcessingResult | None:
-        """Close/cancel all active orders in one deterministic account decision."""
-        equity = self.current_equity(snapshot=snapshot, orders=orders, quotes=quotes, now=now)
+        """Close/cancel all active orders; closed symbols use their retained last quote."""
+        equity = self.current_equity(
+            snapshot=snapshot, orders=orders, quotes=quotes, now=now,
+            closed_symbols=closed_symbols,
+        )
         if equity > ZERO:
             return None
         balance = _snapshot_decimal(snapshot, "balance")
