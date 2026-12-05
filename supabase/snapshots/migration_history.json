@@ -4,7 +4,7 @@
   "region": "ap-southeast-2",
   "postgres_major": 17,
   "snapshot_observed_at": "2026-12-06",
-  "registered_migration_count": 27,
+  "registered_migration_count": 28,
   "migrations": [
     {
       "version": "20261205044443",
@@ -113,6 +113,10 @@
     {
       "version": "20261205210421",
       "name": "supabase_financial_apply_transaction_guard_v1"
+    },
+    {
+      "version": "20261205211011",
+      "name": "supabase_financial_apply_payload_validation_v1"
     }
   ],
   "observed_at": "2026-12-06"
