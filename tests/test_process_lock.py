@@ -5,9 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from fastapi.testclient import TestClient
+import pytest
 
 from trustmoney_engine.api.app import create_app
 from trustmoney_engine.storage.process_lock import ProcessLockError, SQLiteProcessLock
@@ -92,10 +91,12 @@ def test_fastapi_lifespan_rejects_second_engine_and_releases_on_shutdown(
     first_app = create_app(database, "x" * 40)
     second_app = create_app(database, "x" * 40)
 
-    with TestClient(first_app):
-        with pytest.raises(ProcessLockError, match="already_in_use"):
-            with TestClient(second_app):
-                pass
+    with (
+        TestClient(first_app),
+        pytest.raises(ProcessLockError, match="already_in_use"),
+        TestClient(second_app),
+    ):
+        pass
 
     with TestClient(second_app) as client:
         assert client.get("/health").status_code == 200
