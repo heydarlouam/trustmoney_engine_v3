@@ -9,7 +9,7 @@ This section supersedes earlier phase-era statements in the historical log below
 - Supabase bootstrap and financial-event delivery/application, including all six supported event types in the implementation: deposit approval/rejection, withdrawal request/approval/rejection, and balance adjustment.
 - Withdrawal request processing never closes orders. The authenticated request RPC rejects any existing Open/Pending order while holding the account row lock; the Engine additionally checks local-first order-intent timestamps so pre-request orders that have not synced cannot race the request. The Engine applies the debit before admin review. Trading is not frozen after debit. Approval is status-only/balance-neutral. Admin rejection requires zero Open/Pending orders at decision time under the same account lock used by order synchronization; the exact refund is applied once, and orders opened after that decision are preserved.
 - Crash recovery for intake, Outbox, SQLite transactions, and prepared financial completions; same-host single-instance process lock; bounded multi-account concurrency.
-- Current mainline CI after withdrawal-policy Engine changes: 123 tests passed, Ruff passed, Mypy passed on 26 source files (Engine CI run 47517234921). Supabase PostgREST HTTP smoke passed (run 47517234912).
+- Current mainline CI after withdrawal-policy Engine changes: 124 tests passed, Ruff passed, Mypy passed on 26 source files (Engine CI run 47517786961). Supabase PostgREST HTTP smoke passed (run 47517786909).
 - Capacity test at the same checkpoint: 32 accounts, 96 open orders, eight concurrent account worker threads, all account snapshots/version checks and SQLite integrity assertions passed.
 
 ### Findings from this audit
