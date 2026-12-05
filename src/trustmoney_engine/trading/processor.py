@@ -378,12 +378,12 @@ class OrderProcessor:
         )
         result = dict(original)
         result.update({
-            "balance": str(balance),
-            "equity": str(equity),
-            "floating_pnl": str(floating_pnl),
-            "used_margin": str(used_margin),
-            "free_margin": str(free_margin),
-            "pending_margin": str(pending_margin),
-            "margin_level": None if margin_level is None else str(margin_level),
+            "balance": format(balance, "f"),
+            "equity": format(equity, "f"),
+            "floating_pnl": format(floating_pnl, "f"),
+            "used_margin": format(used_margin, "f"),
+            "free_margin": format(free_margin, "f"),
+            "pending_margin": format(pending_margin, "f"),
+            "margin_level": None if margin_level is None else format(margin_level, "f"),
         })
         return result
