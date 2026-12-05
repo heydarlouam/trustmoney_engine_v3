@@ -9,7 +9,7 @@ This section supersedes earlier phase-era statements in the historical log below
 - Supabase bootstrap and financial-event delivery/application, including all six supported event types in the implementation: deposit approval/rejection, withdrawal request/approval/rejection, and balance adjustment.
 - Withdrawal processing closes open orders and cancels pending orders, waits for all resulting Outbox acknowledgements, validates zero active exposure/margins, and then applies the final withdrawal debit.
 - Crash recovery for intake, Outbox, SQLite transactions, and prepared financial completions; same-host single-instance process lock; bounded multi-account concurrency.
-- Current mainline CI after withdrawal-review trading hold coverage: 118 tests passed, Ruff passed, Mypy passed on 26 source files. Supabase PostgREST HTTP smoke passed for bootstrap, order sync, pending fill, liquidation, and idempotent replay.
+- Current mainline CI after cold-bootstrap withdrawal-hold coverage: 119 tests passed, Ruff passed, Mypy passed on 26 source files. Supabase PostgREST HTTP smoke passed for bootstrap, order sync, pending fill, liquidation, and idempotent replay.
 - Capacity test at the same checkpoint: 32 accounts, 96 open orders, eight concurrent account worker threads, all account snapshots/version checks and SQLite integrity assertions passed.
 
 ### Findings from this audit
