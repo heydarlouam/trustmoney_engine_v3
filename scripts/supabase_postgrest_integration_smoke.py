@@ -382,35 +382,140 @@ def main() -> int:
             version=6, idempotent=True, order_id=pending2_id, order_status="pending",
         )
 
+        # Open-order protection changes are synchronized without altering
+        # execution or margin fields.
+        protection_request = str(uuid.uuid4())
+        protected_market_order = dict(market_order)
+        protected_market_order.update({
+            "take_profit": Decimal(2100),
+            "stop_loss": Decimal(1900),
+            "version": 2,
+        })
+        protection_payload = {
+            "request_id": protection_request, "user_id": user_id,
+            "account_id": account_id, "expected_account_version": 6,
+            "event_type": "modify_order", "order": protected_market_order,
+            "account_snapshot": modified_snapshot, "local_version": 7,
+        }
+        protection_ack = api.rpc(
+            "sync_engine_order_result_v1", {"p_sync_payload": protection_payload}
+        )
+        assert_ack(
+            protection_ack, request_id=protection_request, event_type="modify_order",
+            version=7, idempotent=False, order_id=market_id, order_status="open",
+        )
+        protection_replay = api.rpc(
+            "sync_engine_order_result_v1", {"p_sync_payload": protection_payload}
+        )
+        assert_ack(
+            protection_replay, request_id=protection_request, event_type="modify_order",
+            version=7, idempotent=True, order_id=market_id, order_status="open",
+        )
+
+        # A late SL/TP update with a stale order version must lose the race.
+        stale_protection_request = str(uuid.uuid4())
+        stale_order = dict(protected_market_order)
+        stale_order.update({"take_profit": Decimal(2200), "version": 2})
+        stale_payload = {
+            "request_id": stale_protection_request, "user_id": user_id,
+            "account_id": account_id, "expected_account_version": 7,
+            "event_type": "modify_order", "order": stale_order,
+            "account_snapshot": modified_snapshot, "local_version": 8,
+        }
+        try:
+            api.rpc("sync_engine_order_result_v1", {"p_sync_payload": stale_payload})
+            raise SmokeError("Stale protection update unexpectedly applied")
+        except SmokeError as exc:
+            require("Order version conflict" in str(exc), "Stale protection returned an unexpected error")
+
+        # Manual close is distinct from account-wide liquidation and must release
+        # only this order's used margin.
+        manual_close_request = str(uuid.uuid4())
+        manual_close_time = datetime.now(UTC).isoformat()
+        manually_closed_market = dict(protected_market_order)
+        manually_closed_market.update({
+            "status": "closed",
+            "exit_price": Decimal(2001),
+            "pnl": Decimal("1.00000000"),
+            "close_reason": "manual",
+            "version": 3,
+            "closed_at": manual_close_time,
+        })
+        manual_balance = INITIAL_BALANCE - market_commission * 2 + Decimal(1)
+        used_after_manual_close = pending_margin
+        manual_close_snapshot = account_snapshot(
+            manual_balance, used_after_manual_close, modified_margin
+        )
+        manual_close_payload = {
+            "request_id": manual_close_request, "user_id": user_id,
+            "account_id": account_id, "expected_account_version": 7,
+            "event_type": "close_order", "order": manually_closed_market,
+            "account_snapshot": manual_close_snapshot, "local_version": 8,
+        }
+        manual_close_ack = api.rpc(
+            "sync_engine_order_result_v1", {"p_sync_payload": manual_close_payload}
+        )
+        assert_ack(
+            manual_close_ack, request_id=manual_close_request, event_type="close_order",
+            version=8, idempotent=False, order_id=market_id, order_status="closed",
+        )
+        manual_close_replay = api.rpc(
+            "sync_engine_order_result_v1", {"p_sync_payload": manual_close_payload}
+        )
+        assert_ack(
+            manual_close_replay, request_id=manual_close_request, event_type="close_order",
+            version=8, idempotent=True, order_id=market_id, order_status="closed",
+        )
+
+        # Cancel the modified pending order and release its reservation.
+        cancel_request = str(uuid.uuid4())
+        cancelled_pending = dict(modified_pending_order)
+        cancelled_pending.update({
+            "status": "cancelled",
+            "cancel_reason": "user",
+            "version": 3,
+        })
+        cancel_snapshot = account_snapshot(
+            manual_balance, used_after_manual_close, ZERO
+        )
+        cancel_payload = {
+            "request_id": cancel_request, "user_id": user_id,
+            "account_id": account_id, "expected_account_version": 8,
+            "event_type": "cancel_order", "order": cancelled_pending,
+            "account_snapshot": cancel_snapshot, "local_version": 9,
+        }
+        cancel_ack = api.rpc(
+            "sync_engine_order_result_v1", {"p_sync_payload": cancel_payload}
+        )
+        assert_ack(
+            cancel_ack, request_id=cancel_request, event_type="cancel_order",
+            version=9, idempotent=False, order_id=pending2_id, order_status="cancelled",
+        )
+        cancel_replay = api.rpc(
+            "sync_engine_order_result_v1", {"p_sync_payload": cancel_payload}
+        )
+        assert_ack(
+            cancel_replay, request_id=cancel_request, event_type="cancel_order",
+            version=9, idempotent=True, order_id=pending2_id, order_status="cancelled",
+        )
+
+        # The remaining open position is liquidated account-wide.
         liquidation_id = str(uuid.uuid4())
         liquidation_request = str(uuid.uuid4())
-        close_time = datetime.now(UTC).isoformat()
+        liquidation_time = datetime.now(UTC).isoformat()
         exit_price = Decimal(1999)
-        liquidation_orders: list[dict[str, Any]] = []
-        for original, pnl in (
-            (market_order, Decimal("-1.00000000")),
-            (filled_order, Decimal("99.00000000")),
-        ):
-            closed = dict(original)
-            closed.update({
-                "status": "closed",
-                "exit_price": exit_price,
-                "pnl": pnl,
-                "close_reason": "liquidation",
-                "version": int(original["version"]) + 1,
-                "liquidation_id": liquidation_id,
-                "closed_at": close_time,
-            })
-            liquidation_orders.append(closed)
-        cancelled = dict(modified_pending_order)
-        cancelled.update({
-            "status": "cancelled",
-            "cancel_reason": "liquidation",
+        liquidated_filled_order = dict(filled_order)
+        liquidated_filled_order.update({
+            "status": "closed",
+            "exit_price": exit_price,
+            "pnl": Decimal("99.00000000"),
+            "close_reason": "liquidation",
             "version": 3,
             "liquidation_id": liquidation_id,
+            "closed_at": liquidation_time,
         })
-        liquidation_orders.append(cancelled)
-        final_balance = INITIAL_BALANCE - market_commission * 2 + Decimal("98.0")
+        liquidation_orders = [liquidated_filled_order]
+        final_balance = manual_balance + Decimal("99.00000000")
         liquidation_snapshot = {
             "balance": final_balance,
             "equity": final_balance,
@@ -424,7 +529,7 @@ def main() -> int:
             "request_id": liquidation_request,
             "user_id": user_id,
             "account_id": account_id,
-            "expected_account_version": 6,
+            "expected_account_version": 9,
             "liquidation_id": liquidation_id,
             "orders": liquidation_orders,
             "account_snapshot": liquidation_snapshot,
@@ -438,14 +543,48 @@ def main() -> int:
         require(liquidation_ack.get("liquidation_id") == liquidation_id, "Liquidation ACK id mismatch")
         require(liquidation_ack.get("event_type") == "liquidation", "Liquidation ACK event mismatch")
         require(liquidation_ack.get("account_status") == "liquidated", "Liquidation status mismatch")
-        require(liquidation_ack.get("account_version") == 7, "Liquidation account version mismatch")
+        require(liquidation_ack.get("account_version") == 10, "Liquidation account version mismatch")
         require(liquidation_ack.get("idempotent") is False, "Unexpected first liquidation replay flag")
         liquidation_replay = api.rpc(
             "sync_engine_liquidation_result_v1",
             {"p_sync_payload": liquidation_payload},
         )
         require(liquidation_replay.get("idempotent") is True, "Liquidation replay was not idempotent")
-        require(liquidation_replay.get("account_version") == 7, "Liquidation replay changed version")
+        require(liquidation_replay.get("account_version") == 10, "Liquidation replay changed version")
+
+        # Closed/cancelled orders remain queryable as durable order history.
+        history_rows = api.request(
+            "GET",
+            f"/rest/v1/orders?account_id=eq.{quote(account_id)}"
+            "&select=id,status,close_reason,cancel_reason,take_profit,stop_loss",
+        )
+        require(isinstance(history_rows, list) and len(history_rows) == 3, "Order history query did not return three terminal orders")
+        history_by_id = {str(row["id"]): row for row in history_rows}
+        require(
+            history_by_id[market_id]["status"] == "closed"
+            and history_by_id[market_id]["close_reason"] == "manual"
+            and history_by_id[market_id]["take_profit"] == Decimal(2100)
+            and history_by_id[market_id]["stop_loss"] == Decimal(1900),
+            "Manual close/protection history was not preserved",
+        )
+        require(
+            history_by_id[pending2_id]["status"] == "cancelled"
+            and history_by_id[pending2_id]["cancel_reason"] == "user",
+            "Pending cancellation history was not preserved",
+        )
+        require(
+            history_by_id[pending_id]["status"] == "closed"
+            and history_by_id[pending_id]["close_reason"] == "liquidation",
+            "Liquidation order history was not preserved",
+        )
+        order_event_rows = api.request(
+            "GET",
+            f"/rest/v1/order_events?user_id=eq.{quote(user_id)}&select=event_type",
+        )
+        require(
+            isinstance(order_event_rows, list) and len(order_event_rows) == 8,
+            "Order event history is incomplete",
+        )
 
         test_passed = True
         print("PASS: disposable Auth user and account created through real Supabase HTTP APIs.")
@@ -453,8 +592,10 @@ def main() -> int:
         print("PASS: sync_engine_order_result_v1 accepted market and pending orders; exact replay was idempotent.")
         print("PASS: sync_engine_pending_fill_v1 accepted pending fill; exact replay was idempotent.")
         print("PASS: pending order size/price modification recalculated margin and exact replay was idempotent.")
-        print("PASS: sync_engine_liquidation_result_v1 atomically closed two open orders and cancelled one pending order.")
-        print("PASS: liquidation exact replay was idempotent; account version remained 7.")
+        print("PASS: open-order protection modification and stale-version rejection.")
+        print("PASS: manual close, pending cancellation, exact replay, and margin release.")
+        print("PASS: order history query retained manual close, cancellation, and liquidation.")
+        print("PASS: account-wide liquidation exact replay preserved account version 10.")
     except (SmokeError, KeyError, TypeError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
     finally:
