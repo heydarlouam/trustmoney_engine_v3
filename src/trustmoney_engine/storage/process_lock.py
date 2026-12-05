@@ -30,13 +30,15 @@ class SQLiteProcessLock:
             if os.name == "nt":
                 import msvcrt
 
+                lock_file = getattr(msvcrt, "locking")
+                nonblocking_lock = getattr(msvcrt, "LK_NBLCK")
                 handle.seek(0)
                 if handle.read(1) == "":
                     handle.write(" ")
                     handle.flush()
                 handle.seek(0)
                 try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    lock_file(handle.fileno(), nonblocking_lock, 1)
                 except OSError as exc:
                     raise ProcessLockError("engine_database_already_in_use") from exc
             else:
@@ -64,8 +66,10 @@ class SQLiteProcessLock:
             if os.name == "nt":
                 import msvcrt
 
+                lock_file = getattr(msvcrt, "locking")
+                unlock = getattr(msvcrt, "LK_UNLCK")
                 handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                lock_file(handle.fileno(), unlock, 1)
             else:
                 import fcntl
 
