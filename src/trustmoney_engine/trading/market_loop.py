@@ -30,9 +30,13 @@ class AccountMarketProcessor:
         processor: OrderProcessor,
         *,
         max_queue_size: int = 10_000,
+        max_concurrency: int = 16,
     ) -> None:
         if max_queue_size < 1:
             raise ValueError("market_tick_queue_size_must_be_positive")
+        if max_concurrency < 1 or max_concurrency > 32:
+            raise ValueError("market_account_concurrency_invalid")
+        self.max_concurrency = max_concurrency
         self.store = store
         self.runtimes = runtimes
         self.market_state = market_state
@@ -123,200 +127,230 @@ class AccountMarketProcessor:
         now: datetime | None = None,
     ) -> dict[str, int]:
         current_time = now or datetime.now(UTC)
-        committed = 0
-        skipped = 0
-        transitions_count = 0
+        user_ids = self.store.list_users_with_active_orders()
+        semaphore = asyncio.Semaphore(self.max_concurrency)
 
-        for user_id in self.store.list_users_with_active_orders():
-            async with self.runtimes.account_lock(user_id):
-                runtime = self.runtimes.get_or_load(user_id)
-                raw_orders = runtime.active_orders
-                if not raw_orders:
-                    continue
-                orders = tuple(_order_from_dict(item) for item in raw_orders)
-                required_symbols = {order.symbol for order in orders}
-                account_quotes: dict[str, MarketQuote] = {}
-                quotes_ready = True
-                for symbol in required_symbols:
-                    quote = quotes.get(symbol)
-                    if quote is None:
-                        quotes_ready = False
-                        break
-                    try:
-                        validate_quote_freshness(
-                            quote,
-                            self.processor.quote_staleness_seconds,
-                            current_time,
-                        )
-                    except ValueError:
-                        quotes_ready = False
-                        break
-                    account_quotes[symbol] = quote
-                if not quotes_ready:
-                    skipped += 1
-                    continue
-
-                # Equity <= 0 takes precedence over SL/TP and pending fills.
-                provisional_equity = self.processor.current_equity(
-                    snapshot=runtime.account_snapshot,
-                    orders=orders,
-                    quotes=account_quotes,
-                    now=current_time,
-                )
-                if provisional_equity <= 0:
-                    liquidation_quotes: dict[str, MarketQuote] = {}
-                    for symbol in INSTRUMENTS:
-                        quote = quotes.get(symbol)
-                        if quote is None:
-                            quotes_ready = False
-                            break
-                        try:
-                            validate_quote_freshness(
-                                quote, self.processor.quote_staleness_seconds, current_time
-                            )
-                        except ValueError:
-                            quotes_ready = False
-                            break
-                        liquidation_quotes[symbol] = quote
-                    if not quotes_ready:
-                        skipped += 1
-                        continue
-
-                    liquidation_id = str(uuid4())
-                    liquidation_request_id = str(uuid4())
-                    liquidation = self.processor.liquidate_account(
-                        snapshot=runtime.account_snapshot,
-                        orders=orders,
-                        quotes=liquidation_quotes,
-                        liquidation_id=liquidation_id,
-                        now=current_time,
+        async def process_account(user_id: str) -> dict[str, int]:
+            async with semaphore:
+                # The per-account async lock protects the complete snapshot lifecycle.
+                # CPU-bound valuation and synchronous SQLite work run in bounded
+                # worker threads; SQLite still serializes write transactions safely.
+                async with self.runtimes.account_lock(user_id):
+                    return await asyncio.to_thread(
+                        self._process_account_snapshot_locked,
+                        user_id,
+                        quotes,
+                        current_time,
                     )
-                    if liquidation is None:
-                        raise RuntimeError("liquidation_equity_decision_changed")
-                    account_version, local_version = self.store.account_versions(user_id)
-                    changed_orders = [_order_to_dict(order) for order in liquidation.orders]
-                    numeric_snapshot = {
-                        key: (None if value is None else Decimal(str(value)))
-                        for key, value in liquidation.account_snapshot.items()
-                        if key in {
-                            "balance", "equity", "floating_pnl", "used_margin",
-                            "free_margin", "pending_margin", "margin_level",
-                        }
-                    }
-                    sync_payload = {
-                        "request_id": liquidation_request_id,
-                        "user_id": user_id,
-                        "account_id": str(runtime.account_snapshot["id"]),
-                        "expected_account_version": account_version
-                        + self.store.pending_outbox_count(user_id),
-                        "liquidation_id": liquidation_id,
-                        "orders": changed_orders,
-                        "account_snapshot": numeric_snapshot,
-                    }
-                    did_commit = self.store.commit_liquidation(
-                        user_id=user_id,
-                        account_id=str(runtime.account_snapshot["id"]),
-                        account_snapshot=liquidation.account_snapshot,
-                        expected_account_version=account_version,
-                        expected_local_version=local_version,
-                        new_local_version=local_version + 1,
-                        changed_orders=changed_orders,
-                        request_id=liquidation_request_id,
-                        liquidation_id=liquidation_id,
-                        sync_payload=sync_payload,
-                        now=current_time.isoformat(),
-                    )
-                    if did_commit:
-                        self.runtimes.refresh(user_id)
-                        committed += 1
-                        transitions_count += 1
-                    continue
 
-                decision = self.processor.evaluate_quotes(
-                    snapshot=runtime.account_snapshot,
-                    orders=orders,
-                    quotes=account_quotes,
-                    now=current_time,
-                )
-                old_by_id = {order.id: order for order in orders}
-                changed_orders = [
-                    _order_to_dict(order)
-                    for order in decision.orders
-                    if old_by_id[order.id] != order
-                ]
-                if (
-                    decision.account_snapshot == runtime.account_snapshot
-                    and not changed_orders
-                ):
-                    continue
-
-                account_version, local_version = self.store.account_versions(user_id)
-                pending_sync_count = self.store.pending_outbox_count(user_id)
-                sync_events: list[dict[str, Any]] = []
-                for index, transition in enumerate(decision.transitions):
-                    request_id = str(uuid4())
-                    is_pending_fill = transition.reason == "pending_filled"
-                    rpc_event_type = {
-                        "pending_filled": "pending_fill",
-                        "pending_fill_insufficient_margin": "reject_pending_order",
-                        "stop_loss": "close_order",
-                        "take_profit": "close_order",
-                        "manual_close": "close_order",
-                        "manual_cancel": "cancel_order",
-                        "protection_modified": "modify_order",
-                        "market_opened": "place_order",
-                        "pending_accepted": "place_order",
-                    }.get(transition.reason)
-                    if rpc_event_type is None:
-                        raise ValueError("unsupported_market_transition_sync")
-                    event_type = "sync_pending_fill" if is_pending_fill else "sync_order"
-                    order_payload = _order_to_dict(transition.order)
-                    transition_snapshot = transition.account_snapshot or decision.account_snapshot
-                    numeric_snapshot = {
-                        key: (None if value is None else Decimal(str(value)))
-                        for key, value in transition_snapshot.items()
-                        if key in {
-                            "balance", "equity", "floating_pnl", "used_margin",
-                            "free_margin", "pending_margin", "margin_level",
-                        }
-                    }
-                    sync_payload = {
-                        "request_id": request_id,
-                        "event_type": rpc_event_type,
-                        "user_id": user_id,
-                        "account_id": transition.order.account_id,
-                        "expected_account_version": account_version + pending_sync_count + index,
-                        "local_version": local_version + index + 1,
-                        "account_snapshot": numeric_snapshot,
-                        "order": order_payload,
-                        "reason": transition.reason,
-                    }
-                    sync_events.append({
-                        "request_id": request_id,
-                        "event_type": event_type,
-                        "payload": sync_payload,
-                    })
-
-                new_local_version = local_version + max(1, len(sync_events))
-                did_commit = self.store.commit_market_tick(
-                    user_id=user_id,
-                    account_id=str(runtime.account_snapshot["id"]),
-                    account_snapshot=decision.account_snapshot,
-                    expected_account_version=account_version,
-                    expected_local_version=local_version,
-                    new_local_version=new_local_version,
-                    changed_orders=changed_orders,
-                    sync_events=sync_events,
-                    now=current_time.isoformat(),
-                )
-                if did_commit:
-                    self.runtimes.refresh(user_id)
-                    committed += 1
-                    transitions_count += len(sync_events)
-
+        results = await asyncio.gather(*(process_account(user_id) for user_id in user_ids))
+        committed = sum(result["committed_accounts"] for result in results)
+        skipped = sum(result["skipped_accounts"] for result in results)
+        transitions_count = sum(result["committed_transitions"] for result in results)
         self._committed_accounts += committed
         self._skipped_accounts += skipped
         self._committed_transitions += transitions_count
+        return {
+            "committed_accounts": committed,
+            "skipped_accounts": skipped,
+            "committed_transitions": transitions_count,
+        }
+
+    def _process_account_snapshot_locked(
+        self,
+        user_id: str,
+        quotes: dict[str, MarketQuote],
+        current_time: datetime,
+    ) -> dict[str, int]:
+        committed = 0
+        skipped = 0
+        transitions_count = 0
+        runtime = self.runtimes.get_or_load(user_id)
+        raw_orders = runtime.active_orders
+        if not raw_orders:
+                                return {"committed_accounts": 0, "skipped_accounts": 0, "committed_transitions": 0}
+        orders = tuple(_order_from_dict(item) for item in raw_orders)
+        required_symbols = {order.symbol for order in orders}
+        account_quotes: dict[str, MarketQuote] = {}
+        quotes_ready = True
+        for symbol in required_symbols:
+            quote = quotes.get(symbol)
+            if quote is None:
+                quotes_ready = False
+                break
+            try:
+                validate_quote_freshness(
+                    quote,
+                    self.processor.quote_staleness_seconds,
+                    current_time,
+                )
+            except ValueError:
+                quotes_ready = False
+                break
+            account_quotes[symbol] = quote
+        if not quotes_ready:
+            skipped += 1
+                                return {"committed_accounts": committed, "skipped_accounts": skipped, "committed_transitions": transitions_count}
+
+        # Equity <= 0 takes precedence over SL/TP and pending fills.
+        provisional_equity = self.processor.current_equity(
+            snapshot=runtime.account_snapshot,
+            orders=orders,
+            quotes=account_quotes,
+            now=current_time,
+        )
+        if provisional_equity <= 0:
+            liquidation_quotes: dict[str, MarketQuote] = {}
+            for symbol in INSTRUMENTS:
+                quote = quotes.get(symbol)
+                if quote is None:
+                    quotes_ready = False
+                    break
+                try:
+                    validate_quote_freshness(
+                        quote, self.processor.quote_staleness_seconds, current_time
+                    )
+                except ValueError:
+                    quotes_ready = False
+                    break
+                liquidation_quotes[symbol] = quote
+            if not quotes_ready:
+                skipped += 1
+                                        return {"committed_accounts": committed, "skipped_accounts": skipped, "committed_transitions": transitions_count}
+
+            liquidation_id = str(uuid4())
+            liquidation_request_id = str(uuid4())
+            liquidation = self.processor.liquidate_account(
+                snapshot=runtime.account_snapshot,
+                orders=orders,
+                quotes=liquidation_quotes,
+                liquidation_id=liquidation_id,
+                now=current_time,
+            )
+            if liquidation is None:
+                raise RuntimeError("liquidation_equity_decision_changed")
+            account_version, local_version = self.store.account_versions(user_id)
+            changed_orders = [_order_to_dict(order) for order in liquidation.orders]
+            numeric_snapshot = {
+                key: (None if value is None else Decimal(str(value)))
+                for key, value in liquidation.account_snapshot.items()
+                if key in {
+                    "balance", "equity", "floating_pnl", "used_margin",
+                    "free_margin", "pending_margin", "margin_level",
+                }
+            }
+            sync_payload = {
+                "request_id": liquidation_request_id,
+                "user_id": user_id,
+                "account_id": str(runtime.account_snapshot["id"]),
+                "expected_account_version": account_version
+                + self.store.pending_outbox_count(user_id),
+                "liquidation_id": liquidation_id,
+                "orders": changed_orders,
+                "account_snapshot": numeric_snapshot,
+            }
+            did_commit = self.store.commit_liquidation(
+                user_id=user_id,
+                account_id=str(runtime.account_snapshot["id"]),
+                account_snapshot=liquidation.account_snapshot,
+                expected_account_version=account_version,
+                expected_local_version=local_version,
+                new_local_version=local_version + 1,
+                changed_orders=changed_orders,
+                request_id=liquidation_request_id,
+                liquidation_id=liquidation_id,
+                sync_payload=sync_payload,
+                now=current_time.isoformat(),
+            )
+            if did_commit:
+                self.runtimes.refresh(user_id)
+                committed += 1
+                transitions_count += 1
+                                return {"committed_accounts": committed, "skipped_accounts": skipped, "committed_transitions": transitions_count}
+
+        decision = self.processor.evaluate_quotes(
+            snapshot=runtime.account_snapshot,
+            orders=orders,
+            quotes=account_quotes,
+            now=current_time,
+        )
+        old_by_id = {order.id: order for order in orders}
+        changed_orders = [
+            _order_to_dict(order)
+            for order in decision.orders
+            if old_by_id[order.id] != order
+        ]
+        if (
+            decision.account_snapshot == runtime.account_snapshot
+            and not changed_orders
+        ):
+                                return {"committed_accounts": committed, "skipped_accounts": skipped, "committed_transitions": transitions_count}
+
+        account_version, local_version = self.store.account_versions(user_id)
+        pending_sync_count = self.store.pending_outbox_count(user_id)
+        sync_events: list[dict[str, Any]] = []
+        for index, transition in enumerate(decision.transitions):
+            request_id = str(uuid4())
+            is_pending_fill = transition.reason == "pending_filled"
+            rpc_event_type = {
+                "pending_filled": "pending_fill",
+                "pending_fill_insufficient_margin": "reject_pending_order",
+                "stop_loss": "close_order",
+                "take_profit": "close_order",
+                "manual_close": "close_order",
+                "manual_cancel": "cancel_order",
+                "protection_modified": "modify_order",
+                "market_opened": "place_order",
+                "pending_accepted": "place_order",
+            }.get(transition.reason)
+            if rpc_event_type is None:
+                raise ValueError("unsupported_market_transition_sync")
+            event_type = "sync_pending_fill" if is_pending_fill else "sync_order"
+            order_payload = _order_to_dict(transition.order)
+            transition_snapshot = transition.account_snapshot or decision.account_snapshot
+            numeric_snapshot = {
+                key: (None if value is None else Decimal(str(value)))
+                for key, value in transition_snapshot.items()
+                if key in {
+                    "balance", "equity", "floating_pnl", "used_margin",
+                    "free_margin", "pending_margin", "margin_level",
+                }
+            }
+            sync_payload = {
+                "request_id": request_id,
+                "event_type": rpc_event_type,
+                "user_id": user_id,
+                "account_id": transition.order.account_id,
+                "expected_account_version": account_version + pending_sync_count + index,
+                "local_version": local_version + index + 1,
+                "account_snapshot": numeric_snapshot,
+                "order": order_payload,
+                "reason": transition.reason,
+            }
+            sync_events.append({
+                "request_id": request_id,
+                "event_type": event_type,
+                "payload": sync_payload,
+            })
+
+        new_local_version = local_version + max(1, len(sync_events))
+        did_commit = self.store.commit_market_tick(
+            user_id=user_id,
+            account_id=str(runtime.account_snapshot["id"]),
+            account_snapshot=decision.account_snapshot,
+            expected_account_version=account_version,
+            expected_local_version=local_version,
+            new_local_version=new_local_version,
+            changed_orders=changed_orders,
+            sync_events=sync_events,
+            now=current_time.isoformat(),
+        )
+        if did_commit:
+            self.runtimes.refresh(user_id)
+            committed += 1
+            transitions_count += len(sync_events)
+
+
         return {
             "committed_accounts": committed,
             "skipped_accounts": skipped,
