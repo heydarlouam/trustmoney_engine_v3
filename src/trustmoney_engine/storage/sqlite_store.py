@@ -489,7 +489,9 @@ class SQLiteStore:
             )
             confirmed_version = result.get("account_version")
             if confirmed_version is not None:
-                confirmed_version_int = int(confirmed_version)
+                if isinstance(confirmed_version, bool) or not isinstance(confirmed_version, int):
+                    raise ValueError("invalid_confirmed_account_version")
+                confirmed_version_int = confirmed_version
                 if confirmed_version_int < 1:
                     raise ValueError("invalid_confirmed_account_version")
                 db.execute(
