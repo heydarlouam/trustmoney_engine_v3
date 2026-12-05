@@ -18,7 +18,7 @@ The following is present in the current source tree:
 - **Conditional account bootstrap:** local active-order check, unresolved-work checks, Supabase bootstrap call, and basic trading-eligibility checks in `runtime/bootstrap.py`.
 - **Supabase RPC adapter:** server-side HTTP RPC methods for bootstrap, order/pending-fill/liquidation sync, and financial-event operations in `integrations/supabase.py`.
 - **Market data integration:** reconnecting BiQuote WebSocket client, strict JSON tick parsing, worker handshake validation, Engine-local freshness, out-of-order protection, and seven-symbol readiness in `marketdata/price_feed.py`, `marketdata/state.py`, and `marketdata/readiness.py`.
-- **Live Worker verification:** deployed Worker health and the actual Engine PriceFeedClient WebSocket handshake verified; 87 BTCUSD and 27 ETHUSD ticks accepted in the 30-second observation. Five symbols had no fresh tick, so global seven-symbol readiness remains false.
+- **Live Worker verification:** deployed Worker health and the actual Engine PriceFeedClient WebSocket handshake verified; 109 BTCUSD and 31 ETHUSD ticks accepted in the 30-second observation. Five symbols had no fresh tick, so global seven-symbol readiness remains false.
 - **Quote-driven account processing:** ordered bounded tick queue, per-account fresh-symbol gating, shared account mutation locks, and atomic SQLite account/order/outbox commits in `trading/market_loop.py`. Floating-PnL-only ticks do not create Supabase writes.
 
 The implementation status checklist is maintained in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). That file is the source of truth for completed versus outstanding engine work.
