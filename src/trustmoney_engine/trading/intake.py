@@ -119,6 +119,7 @@ class OrderIntakeWorker:
         self.max_concurrency = max_concurrency
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
+        self._wake_event = asyncio.Event()
 
     @property
     def is_running(self) -> bool:
@@ -133,6 +134,10 @@ class OrderIntakeWorker:
         self._task = asyncio.create_task(
             self.run(poll_interval_seconds), name="trustmoney-order-intake"
         )
+
+    def notify_new_work(self) -> None:
+        """Wake the intake loop after an API request is durably accepted."""
+        self._wake_event.set()
 
     async def stop(self) -> None:
         self._stopping = True
@@ -151,9 +156,16 @@ class OrderIntakeWorker:
             if self.readiness is not None and not self.readiness():
                 await asyncio.sleep(poll_interval_seconds)
                 continue
+            self._wake_event.clear()
             result = await self.process_batch(batch_size=self.max_concurrency)
             if result["claimed"] == 0:
-                await asyncio.sleep(poll_interval_seconds)
+                try:
+                    await asyncio.wait_for(
+                        self._wake_event.wait(),
+                        timeout=poll_interval_seconds,
+                    )
+                except TimeoutError:
+                    pass
 
     async def process_batch(self, batch_size: int = 10) -> dict[str, int]:
         if batch_size < 1 or batch_size > 50:
