@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Protocol
+
+from trustmoney_engine.domain import Instrument, MarketQuote, Order, OrderType, Side
+from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
+from trustmoney_engine.runtime.manager import RuntimeManager
+from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.trading.processor import OrderProcessor, ProcessingResult
+
+
+class QuoteSource(Protocol):
+    def get_fresh(self, symbol: str, now: datetime | None = None) -> MarketQuote: ...
+
+
+def _decimal(value: Any, field: str, *, optional: bool = False) -> Decimal | None:
+    if value is None and optional:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
+        raise ValueError(f"{field}_invalid")
+    try:
+        result = Decimal(str(value))
+    except Exception as exc:
+        raise ValueError(f"{field}_invalid") from exc
+    if not result.is_finite():
+        raise ValueError(f"{field}_invalid")
+    return result
+
+
+def _order_from_dict(raw: dict[str, Any]) -> Order:
+    return Order(
+        id=str(raw["id"]),
+        user_id=str(raw["user_id"]),
+        account_id=str(raw["account_id"]),
+        symbol=str(raw["symbol"]),
+        side=raw["side"],
+        order_type=raw["order_type"],
+        size=_decimal(raw["size"], "size"),  # type: ignore[arg-type]
+        status=raw["status"],
+        leverage=int(raw["leverage"]),
+        margin=_decimal(raw["margin"], "margin"),  # type: ignore[arg-type]
+        commission=_decimal(raw.get("commission", "0"), "commission"),  # type: ignore[arg-type]
+        pnl=_decimal(raw.get("pnl", "0"), "pnl"),  # type: ignore[arg-type]
+        pending_price=_decimal(raw.get("pending_price"), "pending_price", optional=True),
+        entry_price=_decimal(raw.get("entry_price"), "entry_price", optional=True),
+        exit_price=_decimal(raw.get("exit_price"), "exit_price", optional=True),
+        stop_loss=_decimal(raw.get("stop_loss"), "stop_loss", optional=True),
+        take_profit=_decimal(raw.get("take_profit"), "take_profit", optional=True),
+        version=int(raw.get("version", 1)),
+    )
+
+
+def _order_to_dict(order: Order) -> dict[str, Any]:
+    return {
+        "id": order.id,
+        "user_id": order.user_id,
+        "account_id": order.account_id,
+        "symbol": order.symbol,
+        "side": order.side,
+        "order_type": order.order_type,
+        "size": format(order.size, "f"),
+        "status": order.status,
+        "leverage": order.leverage,
+        "margin": format(order.margin, "f"),
+        "commission": format(order.commission, "f"),
+        "pnl": format(order.pnl, "f"),
+        "pending_price": None if order.pending_price is None else format(order.pending_price, "f"),
+        "entry_price": None if order.entry_price is None else format(order.entry_price, "f"),
+        "exit_price": None if order.exit_price is None else format(order.exit_price, "f"),
+        "stop_loss": None if order.stop_loss is None else format(order.stop_loss, "f"),
+        "take_profit": None if order.take_profit is None else format(order.take_profit, "f"),
+        "version": order.version,
+    }
+
+
+class OrderIntakeWorker:
+    """Applies durable order intents and commits each decision before returning."""
+
+    def __init__(
+        self,
+        store: SQLiteStore,
+        runtimes: RuntimeManager,
+        bootstrap: AccountBootstrapService,
+        processor: OrderProcessor,
+        quotes: QuoteSource,
+        instruments: dict[str, Instrument],
+    ) -> None:
+        self.store = store
+        self.runtimes = runtimes
+        self.bootstrap = bootstrap
+        self.processor = processor
+        self.quotes = quotes
+        self.instruments = dict(instruments)
+
+    async def process_batch(self, batch_size: int = 10) -> dict[str, int]:
+        claimed = self.store.claim_intake(batch_size=batch_size)
+        completed = 0
+        retried = 0
+        for item in claimed:
+            try:
+                await self._process_item(item)
+                completed += 1
+            except Exception as exc:
+                self.store.fail_intake(item["request_id"], f"{type(exc).__name__}: {exc}")
+                retried += 1
+        return {"claimed": len(claimed), "completed": completed, "retried": retried}
+
+    async def _process_item(self, item: dict[str, Any]) -> None:
+        payload = item["payload"]
+        operation = item["operation"]
+        user_id = item["user_id"]
+        request_id = item["request_id"]
+        now = datetime.now(UTC)
+        if str(payload.get("user_id")) != user_id:
+            raise ValueError("request_user_identity_mismatch")
+
+        if operation == "place_order":
+            runtime = await self.bootstrap.prepare_new_order(user_id)
+            account_id = str(payload.get("account_id"))
+            if account_id != str(runtime.account_snapshot.get("id")):
+                raise ValueError("request_account_identity_mismatch")
+            symbol = str(payload["symbol"])
+            instrument = self.instruments.get(symbol)
+            if instrument is None or not instrument.enabled:
+                raise ValueError("instrument_unavailable")
+            quote = self.quotes.get_fresh(symbol, now)
+            decision = self.processor.place_order(
+                request_id=request_id,
+                user_id=user_id,
+                account_id=account_id,
+                snapshot=runtime.account_snapshot,
+                symbol=symbol,
+                side=payload["side"],
+                order_type=payload["order_type"],
+                size=_decimal(payload["size"], "size"),  # type: ignore[arg-type]
+                quote=quote,
+                now=now,
+                pending_price=_decimal(payload.get("pending_price"), "pending_price", optional=True),
+                stop_loss=_decimal(payload.get("stop_loss"), "stop_loss", optional=True),
+                take_profit=_decimal(payload.get("take_profit"), "take_profit", optional=True),
+            )
+        else:
+            runtime = self.runtimes.get_or_load(user_id)
+            account_id = str(payload.get("account_id"))
+            if account_id != str(runtime.account_snapshot.get("id")):
+                raise ValueError("request_account_identity_mismatch")
+            order_id = str(payload["order_id"])
+            raw_order = next(
+                (value for value in runtime.active_orders if str(value.get("id")) == order_id),
+                None,
+            )
+            if raw_order is None:
+                raise ValueError("active_order_not_found")
+            order = _order_from_dict(raw_order)
+            if order.user_id != user_id or order.account_id != account_id:
+                raise ValueError("order_identity_mismatch")
+            if operation == "cancel_order":
+                decision = self.processor.cancel_order(snapshot=runtime.account_snapshot, order=order)
+            elif operation == "close_order":
+                quote = self.quotes.get_fresh(order.symbol, now)
+                decision = self.processor.close_order(
+                    snapshot=runtime.account_snapshot, order=order, quote=quote, now=now
+                )
+            elif operation == "modify_order":
+                decision = self.processor.modify_protection(
+                    snapshot=runtime.account_snapshot,
+                    order=order,
+                    stop_loss=_decimal(payload.get("stop_loss"), "stop_loss", optional=True),
+                    take_profit=_decimal(payload.get("take_profit"), "take_profit", optional=True),
+                )
+            else:
+                raise ValueError("unsupported_order_operation")
+
+        changed_order = decision.orders[0]
+        account_version, previous_local_version = self.store.account_versions(user_id)
+        next_local_version = previous_local_version + 1
+        order_data = _order_to_dict(changed_order)
+        sync_payload = {
+            "request_id": request_id,
+            "operation": operation,
+            "user_id": user_id,
+            "account_id": account_id,
+            "expected_account_version": account_version,
+            "local_version": next_local_version,
+            "account_snapshot": decision.account_snapshot,
+            "order": order_data,
+            "reason": decision.transitions[0].reason,
+        }
+        self.store.commit_local_result(
+            request_id=request_id,
+            user_id=user_id,
+            operation=operation,
+            event_type="sync_order",
+            account_id=account_id,
+            account_snapshot=decision.account_snapshot,
+            supabase_version=account_version,
+            local_version=next_local_version,
+            order=order_data,
+            sync_payload=sync_payload,
+            now=now.isoformat(),
+        )
+        self.runtimes.refresh(user_id)
