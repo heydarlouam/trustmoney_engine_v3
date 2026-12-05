@@ -194,6 +194,8 @@ def create_app(
     ) -> dict[str, str]:
         if x_worker_token is None or not hmac.compare_digest(x_worker_token, worker_token):
             raise HTTPException(status_code=401, detail="unauthorized_worker")
+        if intake_worker is None:
+            raise HTTPException(status_code=503, detail="order_intake_unavailable")
         now = datetime.now(UTC).isoformat()
         payload = intent.model_dump(mode="json")
         try:
