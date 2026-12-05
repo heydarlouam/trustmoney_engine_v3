@@ -20,17 +20,15 @@
 - Worker-token protected FastAPI intake endpoint.
 - Supabase RPC adapter matching the applied database contract.
 
-## Not implemented yet — do not connect to live trading
+## Remaining work — do not connect to live trading
 
-1. Atomic local liquidation decision and liquidation event creation.
-2. Outbox dispatcher and ambiguous Supabase ACK recovery loop.
-3. Financial-event application processor and local financial-event completion state transitions.
-4. Startup recovery/reconciliation orchestration across SQLite and Supabase.
-5. Multi-thread/process fencing and complete crash/concurrency integration suite.
-6. Cloudflare Order Worker implementation and end-to-end authentication contract.
-7. Automatic startup/lifecycle integration for the durable order-intake worker and Supabase bootstrap service.
+1. Financial-event application processor and durable local completion transitions.
+2. Successful PostgREST HTTP integration using the deployment's service-role secret, including valid success-path payloads for every sync RPC. The secret is intentionally not stored in this repository or this chat.
+3. Multi-thread/process fencing and full crash/concurrency integration suite.
+4. Cloudflare Order Worker implementation and end-to-end authentication/authorization contract.
+5. Production deployment controls, observability, and recovery drills.
 
-This package is the clean starting codebase for iterative development, not a production trading engine.
+This package remains an in-progress demo engine, not a production trading system.
 
 ## Foundation quality gate — 2026-12-05
 
@@ -109,3 +107,40 @@ The worker is currently an explicitly callable processing service; it is not yet
 - Ruff: passed.
 - Mypy: no issues in 23 source files.
 - No Supabase schema, Supabase data, or Cloudflare Worker was changed.
+
+
+## Account liquidation, synchronization dispatch, and startup recovery — Phase 5 (implementation in progress)
+
+### Atomic account liquidation
+
+- AccountMarketProcessor calculates mark-to-market equity from the latest accepted quotes before normal SL/TP and pending-fill processing.
+- Equity at or below zero triggers liquidation. The Engine requires fresh quotes for all seven configured instruments before any liquidation mutation; if one is missing or stale, the whole account is skipped without partial changes.
+- Every open order closes using the correct close-side bid/ask quote and records realized PnL, close_reason=liquidation, closed_at, and a shared liquidation UUID. Every pending order is cancelled with cancel_reason=liquidation.
+- Historical order margin and original order terms are preserved; account used and pending margin are released to zero. A negative resulting balance is permitted only in this liquidation path.
+- SQLite commits the final account snapshot, all terminal order states, and exactly one sync_liquidation Outbox event in one BEGIN IMMEDIATE transaction. No ordinary per-order sync events are emitted for liquidation.
+- Terminal local order rows are retained until the liquidation RPC returns a matching account-level ACK; only then are all rows carrying that liquidation UUID deleted. Account snapshot and idempotency metadata remain durable.
+
+### Outbox Dispatcher
+
+- trading/outbox.py claims SQLite Outbox work in per-user FIFO order and dispatches sync_order, sync_pending_fill, and sync_liquidation through the existing server-side Supabase RPC adapter.
+- ACK validation checks request ID, exact next account version, RPC event type, order/account identity, and expected terminal state before calling SQLite acknowledgement.
+- Network timeout or ambiguous response retries the exact stored request ID and payload. The Supabase receipt functions provide idempotency for an RPC that committed but whose response was lost.
+- Decimal account snapshot fields are encoded as exact JSON numeric tokens; they are not quoted strings and are not routed through binary float conversion.
+- Dead-letter events remain FIFO barriers until explicit retry; they are not silently skipped.
+
+### Automatic intake and restart recovery
+
+- FastAPI creates the Supabase client, bootstrap service, Outbox Dispatcher, and OrderIntakeWorker only when both TM_SUPABASE_URL and TM_SUPABASE_SERVICE_ROLE_KEY are configured.
+- Startup warms Runtime only for accounts with active local orders or unresolved durable work. Idle account snapshots remain in SQLite and are not eagerly loaded into RAM.
+- Startup starts Outbox dispatch before order intake, so unresolved sync work is drained before later requests can mutate that account.
+- The durable intake worker is now started and stopped by the FastAPI lifespan. Expired intake and Outbox leases are reclaimed by their existing claim transactions after restart.
+- A request whose prior Outbox event is unresolved remains blocked; the Engine does not bootstrap over locally active positions or discard an ambiguous sync.
+
+### Supabase contract update and database verification
+
+- Applied migration support_rejected_pending_order_sync_v1 to the target project. It extends sync_engine_order_result_v1 to accept reject_pending_order; no new table was created.
+- Verified all eight Engine RPC signatures exist and grant EXECUTE to service_role while denying it to authenticated.
+- Executed rollback-safe SQL contract smoke calls: bootstrap for a nonexistent UUID, empty financial-event claim, malformed order/pending-fill/liquidation payload rejection, and unknown financial-event renew/fail/complete rejection. All produced the expected outcomes.
+- Verified business tables remained empty after the smoke calls: profiles, trading_accounts, orders, order_events, liquidation_events, financial_events, and transactions each contain zero rows.
+- This was database-side function execution and ACL validation, not a successful PostgREST HTTP round trip with the service-role key. That final valid HTTP success-path test remains a release gate.
+

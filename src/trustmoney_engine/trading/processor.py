@@ -187,7 +187,7 @@ class OrderProcessor:
                 if available < required_margin + fee:
                     rejected = self._replace_order(
                         order, status="rejected", version=order.version + 1,
-                        margin=ZERO, commission=ZERO, pending_price=None,
+                        reject_reason="insufficient_margin",
                     )
                     updated_orders.append(rejected)
                     transitions.append(OrderTransition(

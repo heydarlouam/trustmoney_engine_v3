@@ -390,3 +390,47 @@ def test_critical_equity_waits_for_all_seven_fresh_quotes_before_liquidation(
     assert store.list_active_orders("u1")[0]["status"] == "open"
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+
+def test_pending_fill_insufficient_margin_syncs_rejection_without_rewriting_order_terms(
+    tmp_path: Path,
+) -> None:
+    pending = _open_order(
+        status="pending", order_type="limit", margin="66.66666667",
+        commission="0", pending_price="2001", entry_price=None,
+    )
+    account = _snapshot()
+    account.update({
+        "balance": "10.00000000",
+        "equity": "10.00000000",
+        "used_margin": "0.00000000",
+        "pending_margin": "66.66666667",
+        "free_margin": "-56.66666667",
+        "margin_level": None,
+    })
+    store, _, state, market_processor = _setup(
+        tmp_path, order=pending, snapshot=account
+    )
+    now = datetime.now(UTC)
+    state.update(_quote(now, "2000", "2000.5"), local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_transitions"] == 1
+    saved = store.list_active_orders("u1")
+    assert saved == []
+    with store.reader() as db:
+        order = db.execute(
+            "SELECT status,order_json FROM orders WHERE order_id='o1'"
+        ).fetchone()
+        event = db.execute(
+            "SELECT event_type,payload_json FROM outbox"
+        ).fetchone()
+    order_data = json.loads(order["order_json"])
+    payload = json.loads(event["payload_json"])
+    assert order["status"] == "rejected"
+    assert order_data["reject_reason"] == "insufficient_margin"
+    assert order_data["margin"] == "66.66666667"
+    assert order_data["pending_price"] == "2001"
+    assert payload["event_type"] == "reject_pending_order"
+    assert payload["account_snapshot"]["pending_margin"] == 0
