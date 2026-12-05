@@ -74,7 +74,8 @@ transaction status, increments account version only for a balance mutation, and
 stores an idempotent result in one transaction. The authoritative snapshot is
 returned to Engine for SQLite reconciliation.
 
-The new RPC is applied as migration `20261205205746`, SECURITY DEFINER with an
+The new RPC is applied as migrations `20261205205746`, `20261205210421`, and
+`20261205211011`, SECURITY DEFINER with an
 empty search_path, and executable only by `service_role`. The legacy
 `engine_complete_financial_event_v1` remains temporarily for rollback and older
 deployed instances; the current adapter uses only the new RPC.
@@ -117,9 +118,9 @@ current Engine branch until the Worker sends the handshake `marketStates` map,
 
 ## Applied migrations and live tests
 
-Live Supabase has 27 registered migrations. Migrations 22–23 fix financial
+Live Supabase has 28 registered migrations. Migrations 22–23 fix financial
 completion request-id references; migrations 24–25 enable pending-order
-size/entry-price modification; migrations 26–27 add and harden the
+size/entry-price modification; migrations 26–28 add and harden the
 Supabase-owned financial apply RPC. Their SQL sources are committed under `supabase/migrations`.
 No new tables or columns were added.
 
