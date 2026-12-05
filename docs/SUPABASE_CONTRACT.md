@@ -125,15 +125,19 @@ Supabase-owned financial apply RPC. Their SQL sources are committed under `supab
 No new tables or columns were added.
 
 Latest verification:
-- Engine CI: 138 tests passed, Ruff passed, Mypy passed (run 47569172005).
-- PostgREST HTTP smoke using `engine_apply_financial_event_v1`: financial
-  lifecycle, retry, idempotency, and cleanup passed (run 47569102742).
-  Expanded insufficient-balance, local-first rejection, and orphan-transaction
-guards passed in run 47569102742.
-- The latest completed smoke run cleaned its disposable records. Multiple older
-  smoke runs were still executing during the most recent count; final zero-row
-  verification will be repeated after the serialized workflow drains.
-
+- Engine CI: 138 tests passed, Ruff passed, Mypy passed (run `47570217298`).
+- PostgREST HTTP integration: order and financial lifecycle, pending size/price
+  modification, protection modification, stale-version rejection, manual close,
+  cancel, liquidation, exact replay, history query, financial retries, payload
+  validation, and cleanup passed (run `47570217331`).
+- Live Supabase has 28 registered migrations; repository contains 12 migration
+  SQL sources and 16 original historical sources remain missing.
+- Post-test row counts: profiles 0, accounts 0, orders 0, transactions 0,
+  financial_events 0, order_events 0, liquidation_events 0, balance_history 0,
+  wallets 0; instruments remains 7.
+- Latest Supabase warning-threshold scan returned no Warning-level issues.
+- The full schema-only DDL export awaits the GitHub repository secret
+  `SUPABASE_DB_URL`.
 ## Ownership rules
 
 - Order ingress: Flutter → future Cloudflare Order Worker → Engine HTTP API → SQLite.
