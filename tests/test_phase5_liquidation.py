@@ -13,7 +13,7 @@ from trustmoney_engine.trading.processor import OrderProcessor
 
 def _processor() -> OrderProcessor:
     instrument = Instrument(
-        "XAUUSD", Decimal("100"), Decimal("0.01"), Decimal("1.00"),
+        "XAUUSD", Decimal(100), Decimal("0.01"), Decimal("1.00"),
         Decimal("0.01"), 2,
     )
     return OrderProcessor({"XAUUSD": instrument}, quote_staleness_seconds=5)
@@ -37,8 +37,8 @@ def test_exact_zero_equity_liquidates_with_correct_close_side(
     order = Order(
         id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
         side=side, order_type="market", size=Decimal("0.10"), status="open",
-        leverage=300, margin=Decimal("66.66666667"), commission=Decimal("4"),
-        entry_price=Decimal("2000"), version=1,
+        leverage=300, margin=Decimal("66.66666667"), commission=Decimal(4),
+        entry_price=Decimal(2000), version=1,
     )
     quote = MarketQuote(
         "XAUUSD", Decimal(bid), Decimal(ask), now, now,
