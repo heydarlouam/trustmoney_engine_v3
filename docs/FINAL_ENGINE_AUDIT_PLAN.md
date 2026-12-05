@@ -93,7 +93,7 @@ and live Supabase integration evidence, not production-readiness approval.
 
 ### B. Financial balance ownership transfer — implemented
 
-- Applied migration `20261205205746_supabase_owned_financial_balance_apply_v1`.
+- Applied migrations `20261205205746_supabase_owned_financial_balance_apply_v1` and `20261205210421_supabase_financial_apply_transaction_guard_v1`.
 - Added service_role-only `engine_apply_financial_event_v1`; Supabase now computes
   and atomically persists balance, account metrics, transaction state, balance
   history, event result, and account version.
