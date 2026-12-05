@@ -1,0 +1,30 @@
+name: Live Price Worker Smoke Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/price_feed_smoke.py"
+      - ".github/workflows/price-feed-live-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-price-feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+      - name: Verify deployed Worker and all seven live symbols
+        run: python scripts/price_feed_smoke.py
