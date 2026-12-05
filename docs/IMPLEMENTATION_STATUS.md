@@ -206,3 +206,13 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - Subprocess tests cover concurrent exclusion, hard process termination/reacquisition, independent database paths, normal release/reacquisition, and FastAPI lifespan enforcement.
 - This is a same-host/local-filesystem single-instance guard. It is not a distributed lease or fencing token and does not protect against multiple hosts using separate local copies or filesystems with unsupported advisory-lock semantics. Distributed multi-host fencing remains out of scope until an approved shared coordination mechanism is selected.
 - No Supabase schema, migration, Cloudflare Worker, or new database table is introduced.
+
+
+## Financial-event delivery hardening — 2026-12-05
+
+- The Engine's Supabase financial-event consumer now claims one event per poll instead of leasing a batch that it processes serially. This avoids consuming the lease of later events while an earlier event waits for fresh quotes or durable order-sync acknowledgements.
+- Lease renewal responses are checked for the exact request ID, worker ID, and a returned lease expiry before the worker continues waiting.
+- Financial completion ACK validation now compares the complete returned account snapshot with the exact snapshot durably prepared in SQLite, in addition to checking request ID, event type, outcome, and account version. A mismatched remote snapshot cannot be silently accepted into local state.
+- Added regression coverage for one-at-a-time claims and rejection of a mismatched financial completion snapshot.
+- Live Supabase inspection found a remaining crash-recovery gap in `engine_claim_financial_events_v1`: an event whose final allowed attempt expires while still in `processing` is excluded by `attempts < max_attempts` but is not transitioned to `failed`. It can therefore remain stranded and cannot be picked up by the normal claim RPC. This requires a narrowly scoped Supabase function migration; no database change has been applied as part of this Engine commit.
+- Existing financial-event processing still uses the durable local `financial_event_receipts` ledger and the already-applied Supabase financial RPC contract. No new Supabase tables or Cloudflare changes are introduced by this hardening.
