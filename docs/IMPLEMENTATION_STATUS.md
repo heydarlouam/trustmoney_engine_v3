@@ -19,15 +19,14 @@
 
 ## Not implemented yet — do not connect to live trading
 
-1. Full trading processor and account valuation loop.
-2. Pending order trigger engine, SL/TP ordering and execution-price handling.
-3. Atomic local liquidation decision and liquidation event creation.
-4. Price Worker WebSocket client, handshake, reconnect and seven-symbol readiness.
-5. Outbox dispatcher and ambiguous Supabase ACK recovery loop.
-6. Financial-event application processor and local financial-event completion state transitions.
-7. Startup recovery/reconciliation orchestration across SQLite and Supabase.
-8. Multi-thread/process fencing and complete crash/concurrency integration suite.
-9. Cloudflare Order Worker implementation and end-to-end authentication contract.
+1. Full quote-driven account valuation loop and atomic multi-order SQLite tick commit.
+2. Atomic local liquidation decision and liquidation event creation.
+3. Price Worker WebSocket client, handshake, reconnect and seven-symbol readiness.
+4. Outbox dispatcher and ambiguous Supabase ACK recovery loop.
+5. Financial-event application processor and local financial-event completion state transitions.
+6. Startup recovery/reconciliation orchestration across SQLite and Supabase.
+7. Multi-thread/process fencing and complete crash/concurrency integration suite.
+8. Cloudflare Order Worker implementation and end-to-end authentication contract.
 
 This package is the clean starting codebase for iterative development, not a production trading engine.
 
@@ -51,5 +50,17 @@ Implemented as a deterministic decision layer in `trading/processor.py`:
 - Stop Loss is evaluated before Take Profit.
 - Manual close, pending cancellation and protection-level modification decisions are represented as version-incrementing order transitions.
 - Every active order symbol requires a fresh quote before multi-symbol valuation.
+- OrderIntakeWorker claims durable requests from intake_queue, applies place/modify/cancel/close decisions, and uses the existing bootstrap, Runtime, and MarketState interfaces.
+- Each accepted intent commits its account snapshot, changed order, completed intake row, completed request receipt, and one sync_order Outbox row through the existing SQLite transaction.
+- Runtime cache refresh occurs only after the SQLite commit. The worker retries transient failures without losing the accepted request.
+- Bootstrap ignores only the currently claimed request when checking unresolved work; prior unresolved Outbox syncs continue to block later user requests.
 
-Tests cover the above decision paths. This is **not yet the complete processing pipeline**: the decision layer is not wired to the intake worker or an atomic multi-order SQLite tick commit. Durable application of a batch of order transitions, request-to-order mutation orchestration, integration with Runtime/API, liquidation, and recovery remain outstanding. Do not enable trading based on this partial phase.
+The worker is currently an explicitly callable processing service; it is not yet started by the FastAPI application lifecycle. The Supabase Outbox dispatcher and its exact live RPC payload/ACK integration are not implemented or verified here. Quote-driven multi-order tick commits, liquidation, financial-event processing, startup recovery and process fencing remain outstanding. Do not enable trading based on this partial phase.
+
+### Intake integration quality gate — 2026-12-05
+
+- GitHub Actions run 47494306807 passed.
+- pytest: 36 passed, 2 third-party deprecation warnings.
+- Ruff: passed.
+- Mypy: passed with no issues in 19 source files.
+- No Supabase schema, Cloudflare Worker, or external account data was changed.
