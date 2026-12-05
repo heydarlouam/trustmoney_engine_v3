@@ -101,7 +101,9 @@ BEGIN
 
     CASE v_event.event_type
       WHEN 'deposit_approval' THEN
-        IF v_tx.type <> 'deposit' OR v_tx.status <> 'pending'
+        IF v_event.transaction_id IS NULL
+           OR v_tx.type IS DISTINCT FROM 'deposit'
+           OR v_tx.status IS DISTINCT FROM 'pending'
            OR v_amount <= 0 OR p_reject_reason IS NOT NULL THEN
             RAISE EXCEPTION 'Deposit approval state is invalid';
         END IF;
@@ -115,7 +117,9 @@ BEGIN
         END IF;
 
       WHEN 'withdrawal_request' THEN
-        IF v_tx.type <> 'withdraw' OR v_tx.status <> 'pending'
+        IF v_event.transaction_id IS NULL
+           OR v_tx.type IS DISTINCT FROM 'withdraw'
+           OR v_tx.status IS DISTINCT FROM 'pending'
            OR v_tx.applied_at IS NOT NULL OR v_amount <= 0 THEN
             RAISE EXCEPTION 'Withdrawal request state is invalid';
         END IF;
@@ -140,7 +144,9 @@ BEGIN
         END IF;
 
       WHEN 'withdrawal_approval' THEN
-        IF v_tx.type <> 'withdraw' OR v_tx.status <> 'pending'
+        IF v_event.transaction_id IS NULL
+           OR v_tx.type IS DISTINCT FROM 'withdraw'
+           OR v_tx.status IS DISTINCT FROM 'pending'
            OR v_tx.applied_at IS NULL OR v_amount <= 0
            OR p_reject_reason IS NOT NULL THEN
             RAISE EXCEPTION 'Withdrawal approval state is invalid';
@@ -148,7 +154,9 @@ BEGIN
         -- Approval is status-only: no second debit and no account-version bump.
 
       WHEN 'withdrawal_rejection' THEN
-        IF v_tx.type <> 'withdraw' OR v_tx.status <> 'pending'
+        IF v_event.transaction_id IS NULL
+           OR v_tx.type IS DISTINCT FROM 'withdraw'
+           OR v_tx.status IS DISTINCT FROM 'pending'
            OR v_tx.applied_at IS NULL OR v_tx.refunded_at IS NOT NULL
            OR v_amount <= 0 OR p_reject_reason IS NOT NULL THEN
             RAISE EXCEPTION 'Withdrawal rejection state is invalid';
