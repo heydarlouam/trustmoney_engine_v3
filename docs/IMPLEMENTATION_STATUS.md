@@ -30,3 +30,11 @@
 9. Cloudflare Order Worker implementation and end-to-end authentication contract.
 
 This package is the clean starting codebase for iterative development, not a production trading engine.
+
+## Foundation quality gate — 2026-12-05
+
+- GitHub Actions verified the existing test suite successfully.
+- Ruff reported 50 safe autofixable findings; the fixes were applied and the subsequent Ruff check passed.
+- Mypy strict check passed on `src`.
+- The CI workflow was restored to read-only permissions and normal verification commands after applying the one-time formatting fixes.
+- This records a quality-gate result only. It does not mark the trading processor, liquidation, market-data client, financial-event processor, or recovery work as complete.
