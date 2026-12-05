@@ -93,7 +93,7 @@ and live Supabase integration evidence, not production-readiness approval.
 
 ### B. Financial balance ownership transfer — implemented
 
-- Applied migrations `20261205205746_supabase_owned_financial_balance_apply_v1` and `20261205210421_supabase_financial_apply_transaction_guard_v1`.
+- Applied migrations `20261205205746_supabase_owned_financial_balance_apply_v1`, `20261205210421_supabase_financial_apply_transaction_guard_v1`, and `20261205211011_supabase_financial_apply_payload_validation_v1`.
 - Added service_role-only `engine_apply_financial_event_v1`; Supabase now computes
   and atomically persists balance, account metrics, transaction state, balance
   history, event result, and account version.
@@ -134,9 +134,8 @@ RPC in a separate reviewed migration.
 
 - Full code-level review of authentication boundaries, service credentials,
   authorization checks, and all SECURITY DEFINER functions.
-- A fresh Supabase warning-threshold scan found one warning:
-  Auth leaked-password protection is disabled. Review the impact and obtain
-  approval before changing this Auth setting.
+- The latest Supabase warning-threshold scan after migrations 26–28 returned no
+  Warning-level issues; no Auth configuration was changed.
 - Re-run Supabase security/performance/health advisors after migrations 22–27.
 - Recover the 16 missing original SQL migration sources verbatim from the original
   development checkout, backups, Time Machine, archives, or authoritative CI
