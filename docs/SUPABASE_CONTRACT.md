@@ -44,7 +44,7 @@ Direct authenticated writes to accounts, orders, financial events, and transacti
 - Admin approval is status-only and balance-neutral. It is allowed even if the user has opened new orders after the withdrawal request.
 - Admin rejection is allowed only when no Open or Pending order exists at the instant of the admin decision. The admin RPC checks this under the account row lock. If a local-first order accepted before that decision has not synchronized yet, the Engine detects its earlier intake timestamp and refuses that rejection event rather than refunding under a false flat-account assumption.
 - An order accepted after the admin rejection decision does not invalidate the queued rejection. The Engine refunds the exact debited amount once and preserves any later positions and their margins; it never closes orders during approval/rejection.
-- Financial completion is idempotent by the financial-event receipt. A completed review event cannot apply a second refund.
+- Financial completion is idempotent by the financial-event receipt. A completed review event cannot apply a second refund. Retrying a failed withdrawal rejection rechecks flatness under the account lock and resets the event decision timestamp, so a retry is a new flat-account decision rather than replaying the stale original check.
 
 The function-only migration 20261205115000_withdrawal_review_policy_v2.sql contains these Supabase-side changes. It adds no tables and has passed a rollback-only SQL application/syntax check. It is committed but not yet applied to the live project.
 
