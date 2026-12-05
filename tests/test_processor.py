@@ -225,3 +225,102 @@ def test_pending_fill_rejection_preserves_original_reservation_terms(
     assert rejected.margin == pending.margin
     assert rejected.pending_price == pending.pending_price
     assert result.account_snapshot["pending_margin"] == "0.00000000"
+
+
+def test_pending_order_modification_updates_size_price_and_margin(
+    processor: OrderProcessor,
+) -> None:
+    pending = Order(
+        id="pending-1", user_id="u1", account_id="a1", symbol="XAUUSD",
+        side="buy", order_type="limit", size=D("0.10"), status="pending",
+        leverage=300, margin=D("66.66666667"), commission=D(0),
+        pending_price=D(2000), stop_loss=D(1900), take_profit=D(2100), version=1,
+    )
+    result = processor.modify_pending_order(
+        snapshot=account(
+            pending_margin="66.66666667", free_margin="933.33333333",
+        ),
+        order=pending,
+        size=D("0.20"),
+        pending_price=D(1900),
+        stop_loss=pending.stop_loss,
+        take_profit=pending.take_profit,
+    )
+
+    modified = result.orders[0]
+    assert modified.version == 2
+    assert modified.size == D("0.20")
+    assert modified.pending_price == D(1900)
+    assert modified.margin == D("126.66666667")
+    assert modified.stop_loss == D(1900)
+    assert modified.take_profit == D(2100)
+    assert result.account_snapshot["pending_margin"] == "126.66666667"
+    assert result.account_snapshot["free_margin"] == "873.33333333"
+    assert result.transitions[0].reason == "pending_order_modified"
+
+
+def test_pending_order_modification_rejects_insufficient_free_margin(
+    processor: OrderProcessor,
+) -> None:
+    pending = Order(
+        id="pending-1", user_id="u1", account_id="a1", symbol="XAUUSD",
+        side="buy", order_type="limit", size=D("0.10"), status="pending",
+        leverage=300, margin=D("66.66666667"), commission=D(0),
+        pending_price=D(2000), version=1,
+    )
+    with pytest.raises(ValueError, match="insufficient_free_margin"):
+        processor.modify_pending_order(
+            snapshot=account(
+                balance="10", equity="10", pending_margin="66.66666667",
+                free_margin="-56.66666667",
+            ),
+            order=pending,
+            size=D("0.20"),
+            pending_price=D(2000),
+            stop_loss=None,
+            take_profit=None,
+        )
+
+
+def test_pending_order_modification_validates_size_step_and_price_precision(
+    processor: OrderProcessor,
+) -> None:
+    pending = Order(
+        id="pending-1", user_id="u1", account_id="a1", symbol="XAUUSD",
+        side="buy", order_type="limit", size=D("0.10"), status="pending",
+        leverage=300, margin=D("66.66666667"), commission=D(0),
+        pending_price=D(2000), version=1,
+    )
+    with pytest.raises(ValueError, match="size_step_invalid"):
+        processor.modify_pending_order(
+            snapshot=account(
+                pending_margin="66.66666667", free_margin="933.33333333",
+            ),
+            order=pending, size=D("0.105"), pending_price=D(2000),
+            stop_loss=None, take_profit=None,
+        )
+    with pytest.raises(ValueError, match="pending_price_precision_invalid"):
+        processor.modify_pending_order(
+            snapshot=account(
+                pending_margin="66.66666667", free_margin="933.33333333",
+            ),
+            order=pending, size=None, pending_price=D("2000.001"),
+            stop_loss=None, take_profit=None,
+        )
+
+
+def test_pending_order_modification_rejects_open_orders(
+    processor: OrderProcessor,
+) -> None:
+    opened = Order(
+        id="open-1", user_id="u1", account_id="a1", symbol="XAUUSD",
+        side="buy", order_type="market", size=D("0.10"), status="open",
+        leverage=300, margin=D("66.66666667"), commission=D(0),
+        entry_price=D(2000), version=1,
+    )
+    with pytest.raises(ValueError, match="only_pending_orders_can_be_modified"):
+        processor.modify_pending_order(
+            snapshot=account(used_margin="66.66666667", free_margin="933.33333333"),
+            order=opened, size=D("0.20"), pending_price=D(1900),
+            stop_loss=None, take_profit=None,
+        )
