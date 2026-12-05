@@ -160,3 +160,60 @@ def test_dispatcher_rejects_mismatched_ack_and_keeps_event_pending(
         assert db.execute(
             "SELECT status FROM outbox WHERE request_id='r1'"
         ).fetchone()["status"] == "pending"
+
+
+def test_liquidation_ack_refreshes_and_evicts_idle_runtime_after_terminal_cleanup(
+    tmp_path: Path,
+) -> None:
+    from trustmoney_engine.runtime.manager import RuntimeManager
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    store.save_account(
+        "u1", "a1",
+        {
+            "balance": "-10", "equity": "-10", "floating_pnl": "0",
+            "used_margin": "0", "free_margin": "-10", "pending_margin": "0",
+            "margin_level": None, "liquidation_status": "liquidated",
+        },
+        1, now,
+    )
+    store.save_order(
+        "o1", "u1", "a1", "closed", 2,
+        {"id": "o1", "status": "closed", "liquidation_id": "l1"}, now,
+    )
+    _insert_outbox(store, "r1", "u1", "sync_liquidation", {
+        "request_id": "r1", "expected_account_version": 1,
+        "account_id": "a1", "liquidation_id": "l1",
+    })
+    runtimes = RuntimeManager(store)
+    runtimes.get_or_load("u1")
+    fake = FakeSupabase()
+
+    result = asyncio.run(OutboxDispatcher(store, fake, runtimes).process_batch())
+
+    assert result == {"claimed": 1, "delivered": 1, "failed": 0}
+    assert runtimes.cached_user_ids() == set()
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM orders").fetchone()[0] == 0
+
+
+def test_outbox_claim_preserves_decimal_json_numbers_exactly(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    with store.transaction() as db:
+        db.execute(
+            """INSERT INTO outbox(
+                   request_id,user_id,event_type,payload_json,status,next_attempt_at,created_at
+               ) VALUES(?,?,?,?,?,?,?)""",
+            (
+                "r-decimal", "u-decimal", "sync_order",
+                '{"request_id":"r-decimal","amount":123456789.12345678}',
+                "pending", now, now,
+            ),
+        )
+
+    claimed = store.claim_outbox()
+
+    assert claimed[0]["payload"]["amount"] == Decimal("123456789.12345678")
+    assert isinstance(claimed[0]["payload"]["amount"], Decimal)
