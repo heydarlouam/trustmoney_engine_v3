@@ -27,14 +27,14 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
     }
     unconfigured_db = tmp_path / "unconfigured.sqlite3"
     unconfigured_app = create_app(unconfigured_db, token)
-    with TestClient(unconfigured_app) as client:
-        assert client.post("/internal/v1/order-intents", json=body).status_code == 401
-        unavailable = client.post(
-            "/internal/v1/order-intents", json=body,
-            headers={"X-Worker-Token": token},
-        )
-        assert unavailable.status_code == 503
-        assert unavailable.json()["detail"] == "order_intake_unavailable"
+    unconfigured_client = TestClient(unconfigured_app)
+    assert unconfigured_client.post("/internal/v1/order-intents", json=body).status_code == 401
+    unavailable = unconfigured_client.post(
+        "/internal/v1/order-intents", json=body,
+        headers={"X-Worker-Token": token},
+    )
+    assert unavailable.status_code == 503
+    assert unavailable.json()["detail"] == "order_intake_unavailable"
     unconfigured_store = SQLiteStore(unconfigured_db)
     with unconfigured_store.reader() as db:
         assert db.execute("select count(*) from request_receipts").fetchone()[0] == 0
@@ -46,11 +46,11 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
         supabase_url="https://example.supabase.co",
         supabase_service_role_key="test-service-role-key",
     )
-    with TestClient(configured_app) as client:
-        response = client.post(
-            "/internal/v1/order-intents", json=body,
-            headers={"X-Worker-Token": token},
-        )
+    configured_client = TestClient(configured_app)
+    response = configured_client.post(
+        "/internal/v1/order-intents", json=body,
+        headers={"X-Worker-Token": token},
+    )
     assert response.status_code == 202
     assert response.json()["state"] == "accepted_for_processing"
     configured_store = SQLiteStore(configured_db)
