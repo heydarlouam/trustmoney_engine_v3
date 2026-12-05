@@ -58,9 +58,12 @@ def create_app(
     price_feed_url: str = "",
     price_staleness_seconds: float = 5.0,
     price_startup_timeout_seconds: float = 15.0,
+    max_concurrent_accounts: int = 16,
     supabase_url: str = "",
     supabase_service_role_key: str = "",
 ) -> FastAPI:
+    if max_concurrent_accounts < 1 or max_concurrent_accounts > 256:
+        raise ValueError("max_concurrent_accounts_invalid")
     store = SQLiteStore(database_path)
     market_state = MarketState(price_staleness_seconds)
     runtimes = RuntimeManager(store)
@@ -93,18 +96,23 @@ def create_app(
                 price_client is not None
                 and market_readiness(market_state, price_client)["ready"] is True
             ),
+            max_concurrency=max_concurrent_accounts,
         )
         if bootstrap is not None
         else None
     )
     outbox_dispatcher = (
-        OutboxDispatcher(store, supabase_client, runtimes)
+        OutboxDispatcher(
+            store, supabase_client, runtimes,
+            max_concurrency=max_concurrent_accounts,
+        )
         if supabase_client is not None
         else None
     )
     financial_worker = (
         FinancialEventWorker(
             store, runtimes, supabase_client, market_state, order_processor,
+            max_concurrency=max_concurrent_accounts,
         )
         if supabase_client is not None
         else None
