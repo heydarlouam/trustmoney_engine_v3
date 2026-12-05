@@ -9,7 +9,10 @@ from typing import Any
 
 import pytest
 
-from trustmoney_engine.runtime.bootstrap import AccountBootstrapService, AccountReconciliationPending
+from trustmoney_engine.runtime.bootstrap import (
+    AccountBootstrapService,
+    AccountReconciliationPending,
+)
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 
