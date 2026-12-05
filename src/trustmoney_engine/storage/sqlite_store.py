@@ -1,0 +1,521 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS account_snapshots (
+    user_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL UNIQUE,
+    snapshot_json TEXT NOT NULL,
+    account_version INTEGER NOT NULL CHECK(account_version > 0),
+    local_version INTEGER NOT NULL DEFAULT 1 CHECK(local_version > 0),
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS orders (
+    order_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','open','closed','cancelled','rejected')),
+    version INTEGER NOT NULL CHECK(version > 0),
+    order_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS orders_user_status_idx ON orders(user_id,status);
+CREATE TABLE IF NOT EXISTS request_receipts (
+    request_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('accepted','processing','completed','rejected')),
+    response_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS intake_queue (
+    request_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('accepted','processing','completed','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 10,
+    next_attempt_at TEXT NOT NULL,
+    lease_expires_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS intake_user_status_idx ON intake_queue(user_id,status,next_attempt_at,created_at);
+CREATE TABLE IF NOT EXISTS outbox (
+    outbox_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','processing','delivered','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 10,
+    next_attempt_at TEXT NOT NULL,
+    lease_expires_at TEXT,
+    created_at TEXT NOT NULL,
+    acknowledged_at TEXT,
+    last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS outbox_user_status_idx ON outbox(user_id,status,next_attempt_at);
+CREATE TABLE IF NOT EXISTS financial_event_receipts (
+    request_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('received','applied','completed','failed')),
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS engine_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+class SQLiteStore:
+    """SQLite durability boundary. Account snapshots survive Runtime eviction."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA busy_timeout=10000")
+        return connection
+
+    def _initialize(self) -> None:
+        connection = self._connect()
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.executescript(SCHEMA)
+        finally:
+            connection.close()
+
+    @contextmanager
+    def reader(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def save_account(self, user_id: str, account_id: str, snapshot: dict[str, Any],
+                     version: int, now: str, local_version: int | None = None) -> None:
+        encoded = json.dumps(snapshot, separators=(",", ":"))
+        with self.transaction() as db:
+            existing = db.execute(
+                "SELECT account_id,account_version,local_version FROM account_snapshots WHERE user_id=?",
+                (user_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing["account_id"] != account_id:
+                    raise ValueError("account_identity_is_immutable")
+                if version < existing["account_version"]:
+                    raise ValueError("supabase_account_version_regression")
+                if local_version is None:
+                    local_version = int(existing["local_version"])
+                if local_version < existing["local_version"]:
+                    raise ValueError("local_account_version_regression")
+            elif local_version is None:
+                local_version = 1
+            db.execute(
+                """INSERT INTO account_snapshots(
+                       user_id,account_id,snapshot_json,account_version,local_version,updated_at
+                   ) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+                   snapshot_json=excluded.snapshot_json,
+                   account_version=excluded.account_version,
+                   local_version=excluded.local_version,updated_at=excluded.updated_at""",
+                (user_id, account_id, encoded, version, local_version, now),
+            )
+
+    def load_account(self, user_id: str) -> dict[str, Any] | None:
+        with self.reader() as db:
+            row = db.execute("SELECT snapshot_json FROM account_snapshots WHERE user_id=?", (user_id,)).fetchone()
+            return None if row is None else json.loads(row["snapshot_json"])
+
+    def save_order(self, order_id: str, user_id: str, account_id: str, status: str,
+                   version: int, order: dict[str, Any], now: str) -> None:
+        with self.transaction() as db:
+            encoded_order = json.dumps(order,separators=(",",":"))
+            previous = db.execute(
+                "SELECT user_id,account_id,version,order_json FROM orders WHERE order_id=?", (order_id,)
+            ).fetchone()
+            if previous is not None:
+                if previous["user_id"] != user_id or previous["account_id"] != account_id:
+                    raise ValueError("order_identity_is_immutable")
+                if version < previous["version"]:
+                    raise ValueError("order_version_regression")
+                if version == previous["version"] and encoded_order != previous["order_json"]:
+                    raise ValueError("order_version_payload_conflict")
+            db.execute(
+                """INSERT INTO orders(order_id,user_id,account_id,status,version,order_json,updated_at)
+                   VALUES(?,?,?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET
+                   status=excluded.status,version=excluded.version,order_json=excluded.order_json,
+                   updated_at=excluded.updated_at""",
+                (order_id,user_id,account_id,status,version,encoded_order,now),
+            )
+
+    def list_active_orders(self, user_id: str) -> list[dict[str, Any]]:
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT order_json FROM orders WHERE user_id=? AND status IN ('open','pending') ORDER BY updated_at,order_id",
+                (user_id,),
+            ).fetchall()
+            return [json.loads(row["order_json"]) for row in rows]
+
+    def accept_request(self, request_id: str, user_id: str, operation: str,
+                       payload: dict[str, Any], now: str) -> dict[str, Any]:
+        """Durably accepts an intent into the local intake queue; it does not create an outbox sync yet."""
+        response = {"request_id": request_id, "state": "accepted_for_processing"}
+        encoded_response = json.dumps(response, separators=(",", ":"))
+        encoded_payload = json.dumps(payload, separators=(",", ":"))
+        with self.transaction() as db:
+            existing = db.execute(
+                """SELECT r.user_id,r.operation,r.response_json,q.payload_json
+                   FROM request_receipts AS r
+                   LEFT JOIN intake_queue AS q ON q.request_id=r.request_id
+                   WHERE r.request_id=?""",
+                (request_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing["user_id"] != user_id or existing["operation"] != operation:
+                    raise ValueError("request_id_reused_with_different_identity")
+                previous_payload = json.loads(existing["payload_json"] or "{}")
+                if previous_payload != payload:
+                    raise ValueError("request_id_reused_with_different_payload")
+                return json.loads(existing["response_json"])
+            db.execute(
+                "INSERT INTO request_receipts VALUES(?,?,?,?,?,?,?)",
+                (request_id,user_id,operation,"accepted",encoded_response,now,now),
+            )
+            db.execute(
+                """INSERT INTO intake_queue(
+                       request_id,user_id,operation,payload_json,status,next_attempt_at,created_at,updated_at
+                   ) VALUES(?,?,?,?,?,?,?,?)""",
+                (request_id,user_id,operation,encoded_payload,"accepted",now,now,now),
+            )
+        return response
+
+    def claim_intake(self, batch_size: int = 1, lease_seconds: int = 30) -> list[dict[str, Any]]:
+        from datetime import datetime, timedelta, timezone
+
+        if batch_size < 1 or batch_size > 50 or lease_seconds < 5 or lease_seconds > 300:
+            raise ValueError("invalid_intake_claim_parameters")
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        lease_until = (now + timedelta(seconds=lease_seconds)).isoformat()
+        claimed: list[dict[str, Any]] = []
+        with self.transaction() as db:
+            db.execute(
+                """UPDATE intake_queue SET status='failed',lease_expires_at=NULL,
+                   last_error=COALESCE(last_error,'lease expired after maximum attempts'),updated_at=?
+                   WHERE status='processing' AND lease_expires_at <= ? AND attempts >= max_attempts""",
+                (now_text,now_text),
+            )
+            rows = db.execute(
+                """SELECT q.request_id,q.user_id,q.operation,q.payload_json
+                   FROM intake_queue AS q
+                   WHERE q.attempts < q.max_attempts
+                     AND q.next_attempt_at <= ?
+                     AND (q.status='accepted' OR
+                          (q.status='processing' AND q.lease_expires_at <= ?))
+                     AND NOT EXISTS (
+                       SELECT 1 FROM intake_queue AS earlier
+                       WHERE earlier.user_id=q.user_id
+                         AND (earlier.created_at,earlier.request_id) < (q.created_at,q.request_id)
+                         AND earlier.status <> 'completed'
+                     )
+                   ORDER BY q.created_at,q.request_id
+                   LIMIT ?""",
+                (now_text,now_text,batch_size),
+            ).fetchall()
+            for row in rows:
+                db.execute(
+                    """UPDATE intake_queue SET status='processing',attempts=attempts+1,
+                       lease_expires_at=?,updated_at=? WHERE request_id=?""",
+                    (lease_until,now_text,row["request_id"]),
+                )
+                claimed.append({
+                    "request_id": row["request_id"],
+                    "user_id": row["user_id"],
+                    "operation": row["operation"],
+                    "payload": json.loads(row["payload_json"]),
+                })
+        return claimed
+
+    def fail_intake(self, request_id: str, error: str, retry_delay_seconds: int = 5) -> str:
+        from datetime import datetime, timedelta, timezone
+
+        if retry_delay_seconds < 1 or retry_delay_seconds > 3600:
+            raise ValueError("invalid_intake_retry_delay")
+        now = datetime.now(timezone.utc)
+        retry_at = (now + timedelta(seconds=min(retry_delay_seconds,300))).isoformat()
+        with self.transaction() as db:
+            row = db.execute(
+                "SELECT attempts,max_attempts,status FROM intake_queue WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if row is None or row["status"] != "processing":
+                raise ValueError("intake_request_not_processing")
+            state = "failed" if row["attempts"] >= row["max_attempts"] else "accepted"
+            db.execute(
+                """UPDATE intake_queue SET status=?,lease_expires_at=NULL,next_attempt_at=?,
+                   last_error=?,updated_at=? WHERE request_id=?""",
+                (state,retry_at,error[:2000],now.isoformat(),request_id),
+            )
+            return state
+
+    def claim_outbox(self, batch_size: int = 10, lease_seconds: int = 30) -> list[dict[str, Any]]:
+        from datetime import datetime, timedelta, timezone
+
+        if batch_size < 1 or batch_size > 50 or lease_seconds < 5 or lease_seconds > 300:
+            raise ValueError("invalid_outbox_claim_parameters")
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        lease_until = (now + timedelta(seconds=lease_seconds)).isoformat()
+        claimed: list[dict[str, Any]] = []
+        with self.transaction() as db:
+            db.execute(
+                """UPDATE outbox SET status='failed',lease_expires_at=NULL,
+                   last_error=COALESCE(last_error,'lease expired after maximum attempts')
+                   WHERE status='processing' AND lease_expires_at <= ? AND attempts >= max_attempts""",
+                (now_text,),
+            )
+            rows = db.execute(
+                """SELECT o.outbox_id,o.request_id,o.user_id,o.event_type,o.payload_json
+                   FROM outbox AS o
+                   WHERE o.attempts < o.max_attempts AND o.next_attempt_at <= ?
+                     AND (o.status='pending' OR (o.status='processing' AND o.lease_expires_at <= ?))
+                     AND NOT EXISTS (
+                       SELECT 1 FROM outbox AS earlier
+                       WHERE earlier.user_id=o.user_id
+                         AND earlier.outbox_id < o.outbox_id
+                         AND earlier.status <> 'delivered'
+                     )
+                   ORDER BY o.outbox_id LIMIT ?""",
+                (now_text,now_text,batch_size),
+            ).fetchall()
+            for row in rows:
+                db.execute(
+                    """UPDATE outbox SET status='processing',attempts=attempts+1,
+                       lease_expires_at=? WHERE outbox_id=?""",
+                    (lease_until,row["outbox_id"]),
+                )
+                claimed.append({
+                    "request_id": row["request_id"],
+                    "user_id": row["user_id"],
+                    "event_type": row["event_type"],
+                    "payload": json.loads(row["payload_json"]),
+                })
+        return claimed
+
+    def fail_outbox(self, request_id: str, error: str, retry_delay_seconds: int = 5) -> str:
+        from datetime import datetime, timedelta, timezone
+
+        if retry_delay_seconds < 1 or retry_delay_seconds > 3600:
+            raise ValueError("invalid_outbox_retry_delay")
+        now = datetime.now(timezone.utc)
+        retry_at = (now + timedelta(seconds=min(retry_delay_seconds,300))).isoformat()
+        with self.transaction() as db:
+            row = db.execute(
+                "SELECT attempts,max_attempts,status FROM outbox WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if row is None or row["status"] != "processing":
+                raise ValueError("outbox_request_not_processing")
+            state = "failed" if row["attempts"] >= row["max_attempts"] else "pending"
+            db.execute(
+                """UPDATE outbox SET status=?,lease_expires_at=NULL,next_attempt_at=?,
+                   last_error=? WHERE request_id=?""",
+                (state,retry_at,error[:2000],request_id),
+            )
+            return state
+
+    def retry_failed_intake(self, request_id: str) -> None:
+        from datetime import datetime, timezone
+
+        with self.transaction() as db:
+            cursor = db.execute(
+                """UPDATE intake_queue SET status='accepted',attempts=0,lease_expires_at=NULL,
+                   next_attempt_at=?,last_error=NULL,updated_at=?
+                   WHERE request_id=? AND status='failed'""",
+                (datetime.now(timezone.utc).isoformat(),datetime.now(timezone.utc).isoformat(),request_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("failed_intake_request_not_found")
+
+    def retry_failed_outbox(self, request_id: str) -> None:
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat()
+        with self.transaction() as db:
+            cursor = db.execute(
+                """UPDATE outbox SET status='pending',attempts=0,lease_expires_at=NULL,
+                   next_attempt_at=?,last_error=NULL WHERE request_id=? AND status='failed'""",
+                (now,request_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("failed_outbox_request_not_found")
+
+    def commit_local_result(
+        self, request_id: str, user_id: str, operation: str, event_type: str,
+        account_id: str, account_snapshot: dict[str, Any], supabase_version: int,
+        local_version: int, order: dict[str, Any] | None, sync_payload: dict[str, Any], now: str,
+    ) -> None:
+        """Atomically commits local decision, account/order state, intake completion and sync outbox."""
+        encoded_snapshot = json.dumps(account_snapshot, separators=(",", ":"))
+        encoded_payload = json.dumps(sync_payload, separators=(",", ":"))
+        with self.transaction() as db:
+            existing_outbox = db.execute(
+                "SELECT payload_json FROM outbox WHERE request_id=?", (request_id,)
+            ).fetchone()
+            if existing_outbox is not None:
+                if existing_outbox["payload_json"] != encoded_payload:
+                    raise ValueError("outbox_request_id_payload_conflict")
+                return
+
+            intake = db.execute(
+                "SELECT user_id,status FROM intake_queue WHERE request_id=?", (request_id,)
+            ).fetchone()
+            if intake is None or intake["user_id"] != user_id or intake["status"] != "processing":
+                raise ValueError("intake_request_is_not_owned_and_processing")
+
+            account = db.execute(
+                "SELECT account_id,account_version,local_version FROM account_snapshots WHERE user_id=?",
+                (user_id,),
+            ).fetchone()
+            if account is not None:
+                if account["account_id"] != account_id:
+                    raise ValueError("account_identity_is_immutable")
+                if supabase_version != account["account_version"]:
+                    raise ValueError("supabase_account_version_conflict")
+                if local_version <= account["local_version"]:
+                    raise ValueError("local_account_version_must_increase")
+            db.execute(
+                """INSERT INTO account_snapshots(
+                       user_id,account_id,snapshot_json,account_version,local_version,updated_at
+                   ) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+                   snapshot_json=excluded.snapshot_json,account_version=excluded.account_version,
+                   local_version=excluded.local_version,updated_at=excluded.updated_at""",
+                (user_id,account_id,encoded_snapshot,supabase_version,local_version,now),
+            )
+            if order is not None:
+                order_id = str(order["id"])
+                status = str(order["status"])
+                version = int(order["version"])
+                previous = db.execute(
+                    "SELECT user_id,account_id,version FROM orders WHERE order_id=?", (order_id,)
+                ).fetchone()
+                if previous is not None:
+                    if previous["user_id"] != user_id or previous["account_id"] != account_id:
+                        raise ValueError("order_identity_is_immutable")
+                    if version <= previous["version"]:
+                        raise ValueError("order_version_must_increase")
+                db.execute(
+                    """INSERT INTO orders(order_id,user_id,account_id,status,version,order_json,updated_at)
+                       VALUES(?,?,?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET
+                       status=excluded.status,version=excluded.version,order_json=excluded.order_json,
+                       updated_at=excluded.updated_at""",
+                    (order_id,user_id,account_id,status,version,
+                     json.dumps(order,separators=(",",":")),now),
+                )
+            db.execute(
+                """UPDATE intake_queue SET status='completed',lease_expires_at=NULL,
+                   updated_at=?,last_error=NULL WHERE request_id=? AND user_id=?""",
+                (now,request_id,user_id),
+            )
+            db.execute(
+                "UPDATE request_receipts SET state='completed',updated_at=? WHERE request_id=? AND user_id=?",
+                (now,request_id,user_id),
+            )
+            db.execute(
+                """INSERT INTO outbox(request_id,user_id,event_type,payload_json,status,next_attempt_at,created_at)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (request_id,user_id,event_type,encoded_payload,"pending",now,now),
+            )
+
+    def acknowledge_outbox(self, request_id: str, now: str,
+                           synced_result: dict[str, Any] | None = None) -> None:
+        """Call only after the exact outbox payload has received a Supabase ACK."""
+        with self.transaction() as db:
+            row = db.execute(
+                "SELECT user_id,payload_json FROM outbox WHERE request_id=?", (request_id,)
+            ).fetchone()
+            if row is None:
+                return
+            payload = json.loads(row["payload_json"])
+            result = synced_result or {}
+            terminal_status = result.get("status", result.get("order_status", payload.get("result_status")))
+            order_id = result.get("order_id", payload.get("order_id"))
+            db.execute(
+                """UPDATE outbox SET status='delivered',lease_expires_at=NULL,
+                   acknowledged_at=?,last_error=NULL WHERE request_id=?""",
+                (now,request_id),
+            )
+            confirmed_version = result.get("account_version")
+            if confirmed_version is not None:
+                db.execute(
+                    "UPDATE account_snapshots SET account_version=?,updated_at=? WHERE user_id=?",
+                    (int(confirmed_version),now,row["user_id"]),
+                )
+            if terminal_status in {"closed","cancelled","rejected"} and order_id:
+                db.execute(
+                    "DELETE FROM orders WHERE order_id=? AND user_id=?",
+                    (str(order_id),row["user_id"]),
+                )
+
+    def has_pending_financial_events(self, user_id: str) -> bool:
+        with self.reader() as db:
+            row = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM financial_event_receipts WHERE user_id=? AND state<>'completed') AS pending",
+                (user_id,),
+            ).fetchone()
+            return bool(row["pending"])
+
+    def has_unresolved_work(self, user_id: str) -> bool:
+        with self.reader() as db:
+            row = db.execute(
+                """SELECT EXISTS(SELECT 1 FROM intake_queue WHERE user_id=? AND status<>'completed')
+                   OR EXISTS(SELECT 1 FROM outbox WHERE user_id=? AND status<>'delivered')
+                   OR EXISTS(SELECT 1 FROM financial_event_receipts WHERE user_id=? AND state NOT IN ('completed')) AS busy""",
+                (user_id,user_id,user_id),
+            ).fetchone()
+            return bool(row["busy"])
+
+    def record_financial_event(self, request_id: str, user_id: str, event_type: str,
+                               payload: dict[str, Any], now: str) -> bool:
+        with self.transaction() as db:
+            cursor = db.execute(
+                """INSERT OR IGNORE INTO financial_event_receipts
+                   (request_id,user_id,event_type,state,payload_json,updated_at)
+                   VALUES(?,?,?,'received',?,?)""",
+                (request_id,user_id,event_type,json.dumps(payload,separators=(",",":")),now),
+            )
+            return cursor.rowcount == 1

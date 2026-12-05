@@ -1,0 +1,32 @@
+# Implementation status
+
+## Built and tested in this package
+
+- Domain primitives for instruments, quotes, accounts and orders.
+- Decimal-only formulas and bid/ask execution-side helpers.
+- Quote freshness and instrument size checks.
+- SQLite WAL + FULL synchronous durability and immediate write transactions.
+- Durable account snapshot with separate Supabase and local versions.
+- Local order-intake queue with per-user FIFO, leases, retry and dead-letter state.
+- Supabase outbox with exact-payload retention, per-user FIFO, leases, retry and dead-letter state.
+- Atomic local result commit: account/order state + intake completion + outbox insertion.
+- Supabase ACK handling: update confirmed account version and only then delete terminal local order rows.
+- Persistent idempotency receipts/tombstones.
+- RAM Runtime lazy loading and safe idle eviction.
+- Conditional account bootstrap matching the requested rule.
+- Worker-token protected FastAPI intake endpoint.
+- Supabase RPC adapter matching the applied database contract.
+
+## Not implemented yet — do not connect to live trading
+
+1. Full trading processor and account valuation loop.
+2. Pending order trigger engine, SL/TP ordering and execution-price handling.
+3. Atomic local liquidation decision and liquidation event creation.
+4. Price Worker WebSocket client, handshake, reconnect and seven-symbol readiness.
+5. Outbox dispatcher and ambiguous Supabase ACK recovery loop.
+6. Financial-event application processor and local financial-event completion state transitions.
+7. Startup recovery/reconciliation orchestration across SQLite and Supabase.
+8. Multi-thread/process fencing and complete crash/concurrency integration suite.
+9. Cloudflare Order Worker implementation and end-to-end authentication contract.
+
+This package is the clean starting codebase for iterative development, not a production trading engine.

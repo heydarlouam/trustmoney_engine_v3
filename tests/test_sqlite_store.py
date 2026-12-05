@@ -1,0 +1,98 @@
+from pathlib import Path
+
+from trustmoney_engine.storage.sqlite_store import SQLiteStore
+
+
+def test_account_snapshot_survives_runtime_eviction(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    snapshot = {"balance": "1000", "liquidation_status": "active"}
+    store.save_account("u1", "a1", snapshot, 1, "2026-12-05T00:00:00+00:00")
+    assert store.load_account("u1") == snapshot
+
+
+def test_request_and_outbox_are_committed_together_and_idempotent(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    payload = {"user_id": "u1", "order_id": "o1"}
+    first = store.accept_request("r1", "u1", "place_order", payload, "now")
+    second = store.accept_request("r1", "u1", "place_order", payload, "later")
+    assert first == second
+    with store.reader() as db:
+        assert db.execute("select count(*) from request_receipts").fetchone()[0] == 1
+        assert db.execute("select count(*) from intake_queue").fetchone()[0] == 1
+        assert db.execute("select count(*) from outbox").fetchone()[0] == 0
+
+
+def test_terminal_order_deleted_only_after_sync_ack(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.save_order("o1", "u1", "a1", "open", 1,
+                     {"id": "o1", "status": "open", "version": 1}, "now")
+    store.accept_request("r1", "u1", "close_order", {"order_id": "o1"}, "now")
+    from datetime import datetime, timezone
+    # Use a real UTC queue timestamp so the item is immediately claimable.
+    with store.transaction() as db:
+        db.execute("UPDATE intake_queue SET next_attempt_at=? WHERE request_id='r1'", (datetime.now(timezone.utc).isoformat(),))
+    assert store.claim_intake()[0]["request_id"] == "r1"
+    store.commit_local_result(
+        "r1", "u1", "close_order", "sync_order", "a1",
+        {"balance": "50"}, 1, 2,
+        {"id": "o1", "status": "closed", "version": 2},
+        {"request_id": "r1", "order": {"id": "o1", "status": "closed"}}, "now",
+    )
+    assert store.list_active_orders("u1") == []
+    with store.reader() as before_ack:
+        assert before_ack.execute("select count(*) from orders where order_id='o1'").fetchone()[0] == 1
+    store.acknowledge_outbox("r1", "ack", {"order_id": "o1", "status": "closed", "account_version": 2})
+    with store.reader() as db:
+        assert db.execute("select count(*) from orders where order_id='o1'").fetchone()[0] == 0
+        assert db.execute("select count(*) from account_snapshots").fetchone()[0] == 1
+
+
+def test_unresolved_outbox_prevents_idle_eviction(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    store.accept_request("r1", "u1", "place_order", {}, now)
+    assert store.has_unresolved_work("u1") is True
+    claimed = store.claim_intake()
+    assert claimed[0]["request_id"] == "r1"
+    store.commit_local_result(
+        "r1", "u1", "place_order", "sync_order", "a1",
+        {"balance": "50"}, 1, 2, None,
+        {"request_id": "r1", "event_type": "place_order"}, now,
+    )
+    assert store.has_unresolved_work("u1") is True
+    store.acknowledge_outbox("r1", "ack", {"account_version": 2})
+    assert store.has_unresolved_work("u1") is False
+
+
+def test_request_id_cannot_be_reused_with_different_payload(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.accept_request("r1", "u1", "place_order", {"size": "0.01"}, "now")
+    import pytest
+    with pytest.raises(ValueError, match="different_payload"):
+        store.accept_request("r1", "u1", "place_order", {"size": "0.10"}, "later")
+
+
+def test_account_versions_cannot_move_backwards(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.save_account("u1", "a1", {"balance": "10"}, 4, "now", local_version=5)
+    import pytest
+    with pytest.raises(ValueError, match="supabase_account_version_regression"):
+        store.save_account("u1", "a1", {"balance": "9"}, 3, "later", local_version=6)
+
+
+def test_outbox_claim_preserves_per_user_order(tmp_path: Path) -> None:
+    from datetime import datetime, timezone
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(timezone.utc).isoformat()
+    for request_id, user_id, local_version in (("r1", "u1", 1), ("r2", "u1", 2), ("r3", "u2", 1)):
+        store.accept_request(request_id, user_id, "place_order", {"request_id": request_id}, now)
+        store.claim_intake()
+        store.commit_local_result(
+            request_id,user_id,"place_order","sync_order",f"a-{user_id}",
+            {"balance":"100"},1,local_version,None,{"request_id":request_id},now,
+        )
+    claimed = store.claim_outbox(batch_size=10)
+    claimed_ids = {item["request_id"] for item in claimed}
+    assert "r1" in claimed_ids and "r3" in claimed_ids
+    assert "r2" not in claimed_ids

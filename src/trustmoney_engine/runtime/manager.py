@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from threading import RLock
+from typing import Any
+
+from trustmoney_engine.storage.sqlite_store import SQLiteStore
+
+
+@dataclass(slots=True)
+class AccountRuntime:
+    user_id: str
+    account_snapshot: dict[str, Any]
+    active_orders: list[dict[str, Any]]
+
+
+class RuntimeManager:
+    """RAM cache only. Durable account rows are never deleted by eviction."""
+
+    def __init__(self, store: SQLiteStore) -> None:
+        self.store = store
+        self._runtimes: dict[str, AccountRuntime] = {}
+        self._lock = RLock()
+
+    def get_or_load(self, user_id: str) -> AccountRuntime:
+        with self._lock:
+            runtime = self._runtimes.get(user_id)
+            if runtime is not None:
+                return runtime
+            account = self.store.load_account(user_id)
+            if account is None:
+                raise KeyError("account_snapshot_not_found")
+            runtime = AccountRuntime(
+                user_id=user_id,
+                account_snapshot=account,
+                active_orders=self.store.list_active_orders(user_id),
+            )
+            self._runtimes[user_id] = runtime
+            return runtime
+
+    def evict_if_idle(self, user_id: str) -> bool:
+        with self._lock:
+            runtime = self._runtimes.get(user_id)
+            if runtime is None:
+                return True
+            if runtime.active_orders or self.store.list_active_orders(user_id):
+                return False
+            if self.store.has_unresolved_work(user_id):
+                return False
+            self._runtimes.pop(user_id, None)
+            return True
+
+    def cached_user_ids(self) -> set[str]:
+        with self._lock:
+            return set(self._runtimes)

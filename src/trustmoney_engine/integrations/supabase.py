@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+
+class SupabaseEngineClient:
+    """Server-side Supabase RPC adapter. Never import this in Flutter or Worker code."""
+
+    def __init__(self, project_url: str, service_role_key: str, timeout_seconds: float = 10.0) -> None:
+        if not project_url or not service_role_key:
+            raise ValueError("Supabase server credentials are required")
+        self.base_url = project_url.rstrip("/")
+        self.key = service_role_key
+        self.timeout = timeout_seconds
+
+    async def rpc(self, function_name: str, payload: dict[str, Any]) -> Any:
+        headers = {
+            "apikey": self.key,
+            "Authorization": f"Bearer {self.key}",
+            "Content-Type": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            response = await client.post(
+                f"{self.base_url}/rest/v1/rpc/{function_name}",
+                headers=headers,
+                json=payload,
+            )
+            response.raise_for_status()
+            return response.json()
+
+    async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
+        result = await self.rpc("engine_bootstrap_account_v1", {"p_user_id": user_id})
+        if not isinstance(result, dict):
+            raise ValueError("invalid_engine_bootstrap_response")
+        return result
+
+    async def sync_order(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self.rpc("sync_engine_order_result_v1", {"p_sync_payload": payload})
+
+    async def sync_pending_fill(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self.rpc("sync_engine_pending_fill_v1", {"p_sync_payload": payload})
+
+    async def sync_liquidation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self.rpc("sync_engine_liquidation_result_v1", {"p_sync_payload": payload})
+
+    async def claim_financial_events(self, worker_id: str, batch_size: int = 10,
+                                     lease_seconds: int = 60) -> Any:
+        return await self.rpc("engine_claim_financial_events_v1", {
+            "p_worker_id": worker_id,
+            "p_batch_size": batch_size,
+            "p_lease_seconds": lease_seconds,
+        })
+
+    async def complete_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self.rpc("engine_complete_financial_event_v1", payload)
