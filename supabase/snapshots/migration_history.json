@@ -4,7 +4,7 @@
   "region": "ap-southeast-2",
   "postgres_major": 17,
   "snapshot_observed_at": "2026-12-06",
-  "registered_migration_count": 25,
+  "registered_migration_count": 26,
   "migrations": [
     {
       "version": "20261205044443",
@@ -105,6 +105,10 @@
     {
       "version": "20261205202251",
       "name": "allow_pending_order_size_transition_v1"
+    },
+    {
+      "version": "20261205205746",
+      "name": "supabase_owned_financial_balance_apply_v1"
     }
   ]
 }
