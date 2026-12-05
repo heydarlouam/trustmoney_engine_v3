@@ -19,7 +19,7 @@ def _decimal(value: Any, field: str, *, optional: bool = False) -> Decimal | Non
     if value is None and optional:
         return None
     if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-        raise ValueError(f"{field}_invalid")
+        raise TypeError(f"{field}_invalid")
     try:
         result = Decimal(str(value))
     except Exception as exc:
@@ -102,7 +102,7 @@ class OrderIntakeWorker:
             try:
                 await self._process_item(item)
                 completed += 1
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - preserve the durable queue on every processing failure
                 self.store.fail_intake(item["request_id"], f"{type(exc).__name__}: {exc}")
                 retried += 1
         return {"claimed": len(claimed), "completed": completed, "retried": retried}
