@@ -48,6 +48,15 @@ class OrderIntent(BaseModel):
                 raise ValueError("place_order_requires_symbol_side_type_and_size")
         elif self.order_id is None:
             raise ValueError("order_id_required_for_order_mutation")
+        elif self.operation == "modify_order":
+            modifiable_fields = {"size", "pending_price", "stop_loss", "take_profit"}
+            if not (self.model_fields_set & modifiable_fields):
+                raise ValueError("modify_order_requires_modifiable_fields")
+            if (
+                ("size" in self.model_fields_set and self.size is None)
+                or ("pending_price" in self.model_fields_set and self.pending_price is None)
+            ):
+                raise ValueError("pending_order_terms_cannot_be_null")
         return self
 
 
@@ -197,7 +206,7 @@ def create_app(
         if intake_worker is None or not intake_worker.is_running:
             raise HTTPException(status_code=503, detail="order_intake_unavailable")
         now = datetime.now(UTC).isoformat()
-        payload = intent.model_dump(mode="json")
+        payload = intent.model_dump(mode="json", exclude_unset=True)
         try:
             result = store.accept_request(
                 request_id=str(intent.request_id),
