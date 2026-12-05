@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 from trustmoney_engine.domain import Instrument, MarketQuote, Order
 from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
