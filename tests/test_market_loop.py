@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal as D
+from pathlib import Path
+
+from trustmoney_engine.domain import Instrument, MarketQuote
+from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.runtime.manager import RuntimeManager
+from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.trading.market_loop import AccountMarketProcessor
+from trustmoney_engine.trading.processor import OrderProcessor
+
+
+def _snapshot() -> dict[str, object]:
+    return {
+        "id": "a1",
+        "balance": "1000",
+        "equity": "1000",
+        "floating_pnl": "0",
+        "used_margin": "66.66666667",
+        "free_margin": "933.33333333",
+        "pending_margin": "0",
+        "margin_level": "1500",
+        "leverage": 300,
+        "account_version": 1,
+        "liquidation_status": "active",
+        "is_active": True,
+        "profile_active": True,
+    }
+
+
+def _open_order(**changes: object) -> dict[str, object]:
+    order: dict[str, object] = {
+        "id": "o1",
+        "user_id": "u1",
+        "account_id": "a1",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "market",
+        "size": "0.10",
+        "status": "open",
+        "leverage": 300,
+        "margin": "66.66666667",
+        "commission": "4.00000000",
+        "pnl": "0",
+        "pending_price": None,
+        "entry_price": "2000",
+        "exit_price": None,
+        "stop_loss": None,
+        "take_profit": None,
+        "version": 1,
+    }
+    order.update(changes)
+    return order
+
+
+def _quote(now: datetime, bid: str = "2009", ask: str = "2009.5") -> MarketQuote:
+    return MarketQuote(
+        "XAUUSD",
+        D(bid),
+        D(ask),
+        now,
+        now,
+        mid=(D(bid) + D(ask)) / D(2),
+    )
+
+
+def _setup(
+    tmp_path: Path,
+    order: dict[str, object] | None = None,
+    snapshot: dict[str, object] | None = None,
+) -> tuple[SQLiteStore, RuntimeManager, MarketState, AccountMarketProcessor]:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    account = snapshot or _snapshot()
+    store.save_account("u1", "a1", account, 1, datetime.now(UTC).isoformat())
+    active_order = order or _open_order()
+    store.save_order(
+        str(active_order["id"]),
+        "u1",
+        "a1",
+        str(active_order["status"]),
+        int(active_order["version"]),
+        active_order,
+        datetime.now(UTC).isoformat(),
+    )
+    runtimes = RuntimeManager(store)
+    runtimes.get_or_load("u1")
+    instrument = Instrument("XAUUSD", D(100), D("0.01"), D("1.00"), D("0.01"), 2)
+    state = MarketState(5)
+    market_processor = AccountMarketProcessor(
+        store, runtimes, state, OrderProcessor({"XAUUSD": instrument}, 5)
+    )
+    return store, runtimes, state, market_processor
+
+
+def test_live_tick_updates_account_metrics_in_one_local_commit(tmp_path: Path) -> None:
+    store, runtimes, state, market_processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    quote = _quote(now)
+    assert state.update(quote, local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result == {
+        "committed_accounts": 1,
+        "skipped_accounts": 0,
+        "committed_transitions": 0,
+    }
+    account = store.load_account("u1")
+    assert account is not None
+    assert account["floating_pnl"] == "90.00000000"
+    assert account["equity"] == "1090.00000000"
+    assert account["free_margin"] == "1023.33333333"
+    assert store.account_versions("u1") == (1, 2)
+    assert runtimes.get_or_load("u1").account_snapshot == account
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+
+def test_missing_quote_skips_whole_account_without_partial_valuation(tmp_path: Path) -> None:
+    store, runtimes, state, market_processor = _setup(tmp_path)
+    btc = {
+        **_open_order(id="o2", symbol="BTCUSD", entry_price="44000", margin="14.66666667"),
+    }
+    store.save_order("o2", "u1", "a1", "open", 1, btc, datetime.now(UTC).isoformat())
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    state.update(_quote(now), local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_accounts"] == 0
+    assert result["skipped_accounts"] == 1
+    assert store.load_account("u1") == _snapshot()
+    assert store.account_versions("u1") == (1, 1)
+
+
+def test_stale_quote_skips_account_even_when_worker_received_at_is_new(tmp_path: Path) -> None:
+    store, _, state, market_processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    old_local = now - timedelta(seconds=10)
+    state.update(_quote(now), local_received_at=old_local)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_accounts"] == 0
+    assert result["skipped_accounts"] == 1
+    assert store.account_versions("u1") == (1, 1)
+
+
+def test_stop_loss_transition_and_snapshot_are_committed_with_outbox_atomically(
+    tmp_path: Path,
+) -> None:
+    order = _open_order(stop_loss="1990", take_profit="2010")
+    store, runtimes, state, market_processor = _setup(tmp_path, order=order)
+    now = datetime.now(UTC)
+    quote = _quote(now, "1989", "1989.5")
+    state.update(quote, local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result == {
+        "committed_accounts": 1,
+        "skipped_accounts": 0,
+        "committed_transitions": 1,
+    }
+    account = store.load_account("u1")
+    assert account is not None
+    assert account["balance"] == "890.00000000"
+    assert account["used_margin"] == "0.00000000"
+    assert account["floating_pnl"] == "0.00000000"
+    assert store.account_versions("u1") == (1, 2)
+    assert runtimes.get_or_load("u1").active_orders == []
+    with store.reader() as db:
+        saved_order = db.execute(
+            "SELECT status,version FROM orders WHERE order_id='o1'"
+        ).fetchone()
+        outbox = db.execute(
+            "SELECT event_type,status,payload_json FROM outbox"
+        ).fetchone()
+    assert tuple(saved_order) == ("closed", 2)
+    assert tuple(outbox[:2]) == ("sync_order", "pending")
+    assert '"reason":"stop_loss"' in outbox["payload_json"]
+
+
+def test_pending_fill_transition_uses_pending_fill_sync_receipt(tmp_path: Path) -> None:
+    pending = _open_order(
+        status="pending",
+        order_type="limit",
+        margin="66.66666667",
+        commission="0",
+        pending_price="2001",
+        entry_price=None,
+    )
+    account = _snapshot()
+    account["used_margin"] = "0"
+    account["pending_margin"] = "66.66666667"
+    account["free_margin"] = "933.33333333"
+    store, _, state, market_processor = _setup(tmp_path, order=pending, snapshot=account)
+    now = datetime.now(UTC)
+    state.update(_quote(now, "2000", "2000.5"), local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_transitions"] == 1
+    saved = store.list_active_orders("u1")
+    assert saved[0]["status"] == "open"
+    assert saved[0]["entry_price"] == "2000.5"
+    updated = store.load_account("u1")
+    assert updated is not None
+    assert updated["pending_margin"] == "0.00000000"
+    assert updated["used_margin"] == "66.68333333"
+    with store.reader() as db:
+        event = db.execute("SELECT event_type,payload_json FROM outbox").fetchone()
+    assert event["event_type"] == "sync_pending_fill"
+    assert '"reason":"pending_filled"' in event["payload_json"]
+
+
+def test_queue_overflow_marks_market_processor_degraded(tmp_path: Path) -> None:
+    store, runtimes, state, _ = _setup(tmp_path)
+    instrument = Instrument("XAUUSD", D(100), D("0.01"), D("1.00"), D("0.01"), 2)
+    processor = AccountMarketProcessor(
+        store, runtimes, state, OrderProcessor({"XAUUSD": instrument}), max_queue_size=1
+    )
+    now = datetime.now(UTC)
+    quote = _quote(now)
+    state.update(quote, local_received_at=now)
+    processor.notify_quote(quote)
+    processor.notify_quote(quote)
+
+    assert processor.queue_depth == 1
+    assert processor.fatal_error == "market_tick_queue_overflow"
