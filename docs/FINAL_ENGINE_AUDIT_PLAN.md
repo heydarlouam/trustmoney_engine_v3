@@ -140,6 +140,9 @@ cannot satisfy these requirements and the user approves the change.
 
 - Full code-level review of authentication boundaries, service credentials,
   authorization checks, and all SECURITY DEFINER functions.
+- A fresh Supabase warning-threshold scan found one warning:
+  Auth leaked-password protection is disabled. Review the impact and obtain
+  approval before changing this Auth setting.
 - Re-run Supabase security/performance/health advisors after migrations 22–25.
 - Recover the 16 missing original SQL migration sources verbatim from the original
   development checkout, backups, Time Machine, archives, or authoritative CI
