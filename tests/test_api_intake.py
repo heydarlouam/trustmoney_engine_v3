@@ -55,6 +55,9 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
     try:
         with TestClient(configured_app) as configured_client:
             assert configured_app.state.order_intake_worker.is_running
+            configured_app.state.market_state.set_market_state(
+                "XAUUSD", "open", checked_at=datetime.now(UTC)
+            )
             response = configured_client.post(
                 "/internal/v1/order-intents", json=body,
                 headers={"X-Worker-Token": token},
