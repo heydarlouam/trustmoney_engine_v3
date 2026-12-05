@@ -1,3 +1,42 @@
+## Current audited status — 2026-12-05
+
+This section supersedes earlier phase-era statements in the historical log below. The earlier sections intentionally preserve what was true at each checkpoint; do not read their old 'remaining work' bullets as the current status.
+
+### Implemented in source and covered by current automated tests
+
+- Decimal-only trading calculations and Market/Limit/Stop order lifecycle, including protection modification, manual close/cancel, pending fills/rejections, SL-before-TP, quote freshness, and account metrics.
+- Quote-driven multi-order account processing, atomic account-level liquidation, durable SQLite account/order state, Outbox sync, exact-payload retry/idempotency, and terminal-order deletion only after confirmed ACK.
+- Supabase bootstrap and financial-event delivery/application, including all six supported event types in the implementation: deposit approval/rejection, withdrawal request/approval/rejection, and balance adjustment.
+- Withdrawal processing closes open orders and cancels pending orders, waits for all resulting Outbox acknowledgements, validates zero active exposure/margins, and then applies the final withdrawal debit.
+- Crash recovery for intake, Outbox, SQLite transactions, and prepared financial completions; same-host single-instance process lock; bounded multi-account concurrency.
+- Current mainline CI at commit `1139c0c23e73d03eb36f81b9aca2cd7bec900da4`: 104 tests passed, Ruff passed, Mypy passed on 26 source files. Supabase PostgREST HTTP smoke passed for bootstrap, order sync, pending fill, liquidation, and idempotent replay.
+- Capacity test at the same checkpoint: 32 accounts, 96 open orders, eight concurrent account worker threads, all account snapshots/version checks and SQLite integrity assertions passed.
+
+### Findings from this audit
+
+- README and earlier status bullets were stale and contradicted current code; README has now been rewritten and this section is the current checklist.
+- The order-intent endpoint previously returned HTTP 202 even when Supabase was not configured, meaning no OrderIntakeWorker existed to process the durable request. The endpoint now returns HTTP 503 `order_intake_unavailable` in that configuration and does not persist/acknowledge the request. A regression test covers both the unavailable and configured paths.
+- Live Supabase project `trustmoney_tm` (`jjzrgbbobhpjjduegeal`) is `ACTIVE_HEALTHY`, Postgres 17.12, with 20 registered migrations (7 core + 13 Engine/contract migrations).
+- Read-only row-count verification returned zero rows in profiles, trading_accounts, orders, order_events, liquidation_events, financial_events, transactions, balance_history, and wallets; instruments contains seven rows. No data was modified by this audit.
+- Supabase issue scan returned no issues at warning-or-higher threshold; security, performance, and health checks were marked complete.
+- Public Engine RPCs were verified service_role-executable and authenticated-inaccessible; public user/admin financial wrappers were authenticated-executable. Private financial implementation functions are SECURITY DEFINER and are invoked by authenticated SECURITY INVOKER wrappers, so their internal authorization checks and private-schema non-exposure remain important. The actual Data API exposed-schema configuration still needs explicit verification.
+
+### Remaining Engine release gates (before Cloudflare Order Worker)
+
+1. Expand deterministic financial-event unit/integration coverage across every event type, malformed payloads, duplicate delivery, insufficient funds, withdrawal wait/retry, and crash/lease recovery.
+2. Add real PostgREST HTTP success-path and idempotency coverage for the complete financial lifecycle (deposit request/review, withdrawal request/review, admin adjustment/retry, Engine claim/renew/complete). Existing HTTP smoke covers bootstrap, order, pending-fill, and liquidation—not the complete financial lifecycle.
+3. Verify Supabase Data API exposed schemas and effective privileges, specifically that `private` is not exposed; retain authorization checks inside every SECURITY DEFINER implementation.
+4. Obtain sustained live Price Worker evidence that all seven supported instruments emit fresh ticks. The prior short live observation confirmed handshake and BTCUSD/ETHUSD ticks only; /ready correctly remained unavailable without all seven.
+5. Complete deployment-level recovery drills, metrics/alerts, queue-age visibility, resource limits, operational runbooks, and a final end-to-end Engine acceptance test.
+6. Re-run all CI, Supabase HTTP smoke, and capacity/recovery checks after the above changes.
+
+Cloudflare Order Worker work remains explicitly deferred until these Engine gates are closed and separately approved.
+
+### API intake readiness correction — 2026-12-05
+
+- `POST /internal/v1/order-intents` now checks that the Supabase-backed OrderIntakeWorker exists before accepting work. A valid worker token without configured Supabase processing receives HTTP 503; no request receipt or intake row is written. When configured, the request remains durably accepted in SQLite before HTTP 202.
+
+---
 # Implementation status
 
 ## Built and tested in this package
