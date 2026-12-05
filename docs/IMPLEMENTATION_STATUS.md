@@ -27,10 +27,11 @@ This section supersedes earlier phase-era statements in the historical log below
 1. Expand deterministic financial-event unit/integration coverage across every event type, malformed payloads, duplicate delivery, insufficient funds, withdrawal wait/retry, and crash/lease recovery.
 2. Add real PostgREST HTTP success-path and idempotency coverage for the complete financial lifecycle (deposit request/review, withdrawal request/review, admin adjustment/retry, Engine claim/renew/complete). Existing HTTP smoke covers bootstrap, order, pending-fill, and liquidation—not the complete financial lifecycle.
 3. Restore the 16 missing SQL migration source files: the live project has 20 registered migrations, but the repository currently contains only the four newest migration files. Do not invent replacements; recover the exact applied SQL from the original migration sources or an authoritative schema export before claiming reproducible deployment.
-4. Verify Supabase Data API exposed schemas and effective privileges, specifically that `private` is not exposed; retain authorization checks inside every SECURITY DEFINER implementation.
-5. Obtain sustained live Price Worker evidence that all seven supported instruments emit fresh ticks. The prior short live observation confirmed handshake and BTCUSD/ETHUSD ticks only; /ready correctly remained unavailable without all seven.
-6. Complete deployment-level recovery drills, metrics/alerts, queue-age visibility, resource limits, operational runbooks, and a final end-to-end Engine acceptance test.
-7. Re-run all CI, Supabase HTTP smoke, and capacity/recovery checks after the above changes.
+4. Apply the required no-new-table migration to `engine_bootstrap_account_v1` so cold bootstrap returns `withdrawal_review_pending` and sets `can_trade=false` while a withdrawal transaction is pending after Engine debit. This is not yet applied; the live RPC currently does not return this field, so SQLite-local recovery is covered but a cold bootstrap after loss of local Engine state is not fully protected. Obtain explicit approval before applying it.
+5. Verify Supabase Data API exposed schemas and effective privileges, specifically that `private` is not exposed; retain authorization checks inside every SECURITY DEFINER implementation.
+6. Obtain sustained live Price Worker evidence that all seven supported instruments emit fresh ticks. The prior short live observation confirmed handshake and BTCUSD/ETHUSD ticks only; /ready correctly remained unavailable without all seven.
+7. Complete deployment-level recovery drills, metrics/alerts, queue-age visibility, resource limits, operational runbooks, and a final end-to-end Engine acceptance test.
+8. Re-run all CI, Supabase HTTP smoke, and capacity/recovery checks after the above changes.
 
 Cloudflare Order Worker work remains explicitly deferred until these Engine gates are closed and separately approved.
 
