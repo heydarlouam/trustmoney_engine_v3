@@ -61,6 +61,11 @@ class RuntimeManager:
             self._runtimes[user_id] = runtime
             return runtime
 
+    def invalidate(self, user_id: str) -> None:
+        """Drop a potentially stale RAM view; the durable SQLite snapshot is untouched."""
+        with self._lock:
+            self._runtimes.pop(user_id, None)
+
     def evict_if_idle(self, user_id: str) -> bool:
         with self._lock:
             runtime = self._runtimes.get(user_id)
