@@ -3,48 +3,62 @@
 Project ref: `jjzrgbbobhpjjduegeal`  
 Region: `ap-southeast-2`  
 Postgres: `17.12`  
-Status at audit: `ACTIVE_HEALTHY`
+Live status checked 2026-12-05: `ACTIVE_HEALTHY`
 
 ## Applied migrations
 
-The original seven core migrations were retained. The following Engine-first migrations were applied afterward:
+Live `list_migrations` verification returned 20 registered migrations:
 
-1. `engine_first_bootstrap_contract_v1`
-2. `engine_pending_fill_sync_v1`
-3. `engine_atomic_liquidation_sync_v1`
-4. `financial_events_engine_delivery_v1`
-5. `financial_event_delivery_hardening_v1`
-6. `financial_completion_invariant_hardening_v1`
-7. `financial_event_retry_and_request_hardening_v1`
-8. `enforce_engine_sync_receipt_tables_v1`
-9. `isolate_authenticated_financial_definers_v1`
+### Core (7)
+1. `20261205044443_core_schema_local_first`
+2. `20261205044520_secure_default_function_and_index_foreign_keys`
+3. `20261205044724_sync_engine_order_result_v1`
+4. `20261205045343_consolidate_transactions_select_policy`
+5. `20261205045508_harden_sync_engine_order_result`
+6. `20261205045552_financial_consistency_and_event_indexes`
+7. `20261205050234_validate_local_first_order_transitions`
+
+### Engine and contract (13)
+8. `20261205055250_engine_first_bootstrap_contract_v1`
+9. `20261205055348_engine_pending_fill_sync_v1`
+10. `20261205055453_engine_atomic_liquidation_sync_v1`
+11. `20261205055702_financial_events_engine_delivery_v1`
+12. `20261205055752_financial_event_delivery_hardening_v1`
+13. `20261205055822_financial_completion_invariant_hardening_v1`
+14. `20261205055849_financial_event_retry_and_request_hardening_v1`
+15. `20261205060013_enforce_engine_sync_receipt_tables_v1`
+16. `20261205061020_isolate_authenticated_financial_definers_v1`
+17. `20261205081613_support_rejected_pending_order_sync_v1`
+18. `20261205082523_support_pending_order_rejection_transition_v1`
+19. `20261205082554_allow_rejected_pending_order_receipt_v1`
+20. `20261205102112_financial_event_exhausted_lease_recovery_v1`
 
 ## Current contract
 
-- `engine_bootstrap_account_v1` provides one-snapshot profile/account/open-orders/unresolved-financial-events bootstrap.
-- Existing `sync_engine_order_result_v1` remains the Engine-to-Supabase sync path for market placement, modify, cancel and close.
-- `sync_engine_pending_fill_v1` handles pending-to-open fill.
-- `sync_engine_liquidation_result_v1` atomically persists all liquidation order transitions and final account state.
-- `order_events` and `liquidation_events` are constrained to completed sync receipts; they are not work queues.
-- `financial_events` is the only Supabase-to-Engine work queue, reserved for deposit/withdrawal/admin balance events.
-- User financial requests and admin decisions use authenticated public invoker wrappers. Their checked SECURITY DEFINER implementations live in the non-public `private` schema.
-- Engine RPCs are restricted to `service_role`.
+- `engine_bootstrap_account_v1` returns profile/account/open-orders/unresolved-financial-events bootstrap and trading eligibility.
+- `sync_engine_order_result_v1` synchronizes market placement, modify, cancel, close, and pending-order rejection.
+- `sync_engine_pending_fill_v1` synchronizes pending-to-open fills.
+- `sync_engine_liquidation_result_v1` atomically persists account-level liquidation.
+- `order_events` and `liquidation_events` are completed Engine-to-Supabase sync receipts, not inbound queues.
+- `financial_events` is the only Supabase-to-Engine queue and supports deposit approval/rejection, withdrawal request/approval/rejection, and balance adjustment.
+- User/admin financial operations use authenticated public SECURITY INVOKER wrappers. Their private SECURITY DEFINER implementations retain authorization checks. Engine delivery/sync RPCs are service_role-only.
 
-## Verification performed
+## Live verification — 2026-12-05
 
-- Project is active and healthy.
-- All 16 migrations are registered (7 original + 9 Engine-first).
-- Bootstrap smoke test for a nonexistent user returned no account/profile, no orders, and `can_trade=false`.
-- Financial event claim smoke test as `service_role` returned zero rows on the empty queue.
-- Unauthenticated user/admin financial RPC smoke tests were rejected.
-- ACL inspection confirmed Engine functions are service-role-only and financial user/admin wrappers are authenticated-only; `anon` has no execute permission.
-- Supabase security issue scan reported zero critical and zero warning findings after moving the checked definers into `private`.
-- Informational RLS-without-policy findings on `financial_events`, `order_events`, and `liquidation_events` are intentional: these are Engine-only/service-role tables.
+- Project status: `ACTIVE_HEALTHY`; Postgres 17.12.
+- `list_migrations`: 20 registered migrations, listed above.
+- Read-only row counts: profiles 0; trading_accounts 0; orders 0; order_events 0; liquidation_events 0; financial_events 0; transactions 0; balance_history 0; wallets 0; instruments 7.
+- Supabase issue scan at warning threshold returned no issues; security, performance, and health checks were marked complete.
+- Public Engine RPC privilege checks: `service_role` can execute; `authenticated` cannot.
+- Public user/admin financial wrappers: `authenticated` can execute; `anon` cannot.
+- Private implementation functions are SECURITY DEFINER and authenticated-executable because the SECURITY INVOKER public wrappers call them; authorization checks inside those functions are required. The actual Data API exposed-schema configuration for `private` has not yet been independently verified and remains an Engine release gate.
+- No data was modified by this audit.
 
-## Empty data baseline
+## Remaining verification
 
-At the last row-count check: profiles 0, trading_accounts 0, orders 0, order receipts 0, liquidation receipts 0, financial events 0, transactions 0, wallets 0, instruments 7. No user or trading test data was inserted by these migrations or smoke tests.
+1. Run complete real PostgREST HTTP success-path and idempotency tests for deposit, withdrawal, admin balance adjustment, failed-event retry, and Engine financial claim/renew/complete—not just order/pending-fill/liquidation.
+2. Explicitly verify that `private` is not included in the Supabase Data API exposed-schema allowlist.
+3. Re-run security/performance/health checks after any future schema/function change.
+4. Preserve empty disposable test data after every HTTP integration run; test cleanup must be confirmed, not assumed.
 
-## Important remaining validation
-
-DDL and no-data smoke tests do not replace transactional integration tests with temporary auth users/accounts/orders. Before live use, run rollback-only integration tests for order sync, pending fill, liquidation, financial lifecycle, duplicate requests, concurrent leases and ambiguous acknowledgements. Also verify the Supabase Data API exposed-schema list does not include `private`.
+Do not create new tables or modify the schema for Engine work unless a concrete contract gap is demonstrated and the user approves it.
