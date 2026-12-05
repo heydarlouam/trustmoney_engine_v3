@@ -33,8 +33,8 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 
 ## Verification evidence
 
-- Engine CI run `47570217298`: **138 tests passed**; Ruff and Mypy passed.
-- Real PostgREST HTTP integration run `47570217331`: order lifecycle, financial
+- Engine CI run `47570828507`: **138 tests passed**; Ruff and Mypy passed.
+- Real PostgREST HTTP integration run `47570828448`: order lifecycle, financial
   lifecycle, retry, idempotency, invalid payload guards, and cleanup passed.
 - Live Supabase project `trustmoney_tm`: **28 registered migrations**.
 - Repository contains **12 applied SQL migration files**; 16 original historical
