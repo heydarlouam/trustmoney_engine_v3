@@ -35,6 +35,8 @@ Implemented:
 - Tests for pending transitions, multiple transitions in one tick, exact-payload retry, and idempotent ACK.
 
 Remaining:
+- The current `close_order` closes the full position only; partial close is not implemented.
+- The current `modify_order` intent changes Stop Loss/Take Profit only; changing a pending order's entry price or size is not implemented.
 - Full live PostgREST tests for place/modify/cancel/close/fill and history persistence/replay.
 - Explicit verification that terminal history remains queryable after local operational cleanup.
 - Race matrix for cancel/modify/close versus pending fill and SL/TP.
@@ -49,7 +51,7 @@ Implemented:
 - Admin balance adjustment.
 - Claim, lease renewal, failure, retry, completion, idempotency receipts, and prepared-completion recovery.
 - Withdrawal request rejects any existing Open or Pending order; Engine never closes orders for a withdrawal.
-- Withdrawal debit is applied before admin review. Trading is allowed after the debit.
+- The authenticated withdrawal RPC durably creates the request and financial event; the Engine worker then applies the debit before admin review. This is queue-driven (normally near-immediate while the Engine is online), not a balance mutation inside the user's request RPC. Admin review is blocked until Engine completion marks the transaction applied. Trading is allowed after the debit.
 - Approval is status-only and balance-neutral.
 - Rejection requires a flat account at the decision point, refunds exactly once, and preserves orders opened after the decision.
 - The function-only migration `20261205115000_withdrawal_review_policy_v2.sql` is applied as live migration 21. It adds no tables or indexes.
