@@ -36,6 +36,12 @@ Migrations support_rejected_pending_order_sync_v1, support_pending_order_rejecti
 
 Direct authenticated writes to accounts, orders, financial events, and transactions are not part of this contract.
 
+## Withdrawal review trading hold — pending bootstrap RPC migration
+
+- `withdrawal_request` is processed by the Engine only after all existing open orders are closed and pending orders are cancelled, and their Outbox acknowledgements are confirmed.
+- If the Engine applies the withdrawal debit, it persists `withdrawal_review_pending=true` in its durable SQLite account snapshot. New order intake is blocked until the subsequent `withdrawal_approval` or `withdrawal_rejection` event is completed.
+- Approval leaves balance unchanged; rejection refunds the withdrawn amount. Both review events require the account to remain flat, matching the current `engine_complete_financial_event_v1` invariant.
+- The current live `engine_bootstrap_account_v1` does not yet return `withdrawal_review_pending`. A narrowly scoped function-only migration is required so a cold Engine bootstrap after loss of local SQLite state can detect `transactions.type='withdraw' AND status='pending' AND applied_at IS NOT NULL`, return the flag, and set `can_trade=false`. This migration is pending explicit approval and is not yet applied.
 ## Ownership rules
 
 - Order ingress: Flutter -> Cloudflare Order Worker -> Engine HTTP API -> SQLite.
