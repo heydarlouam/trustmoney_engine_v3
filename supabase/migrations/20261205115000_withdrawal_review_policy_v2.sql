@@ -214,7 +214,7 @@ BEGIN
     IF v_event.event_type='withdrawal_rejection' THEN
         SELECT * INTO v_tx FROM public.transactions
         WHERE id=v_event.transaction_id;
-        IF NOT FOUND OR v_tx.status <> 'pending' OR v_tx.applied_at IS NULL THEN
+        IF NOT FOUND OR v_tx.type <> 'withdraw' OR v_tx.status <> 'pending' OR v_tx.applied_at IS NULL THEN
             RAISE EXCEPTION 'Withdrawal transaction is not awaiting rejection';
         END IF;
 
