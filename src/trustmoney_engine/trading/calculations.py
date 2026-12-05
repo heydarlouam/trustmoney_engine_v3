@@ -68,7 +68,7 @@ def validate_size(size: Decimal, instrument: Instrument) -> None:
 
 def validate_quote_freshness(quote: MarketQuote, max_age_seconds: float, now: datetime | None = None) -> None:
     current = now or datetime.now(UTC)
-    received = quote.received_at
+    received = quote.engine_received_at or quote.received_at
     if received.tzinfo is None or current.tzinfo is None:
         raise ValueError("quote timestamps must be timezone-aware")
     age = (current - received).total_seconds()
