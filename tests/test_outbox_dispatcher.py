@@ -149,7 +149,6 @@ def test_dispatcher_rejects_mismatched_ack_and_keeps_event_pending(
             return result
 
     store = SQLiteStore(tmp_path / "engine.sqlite3")
-    now = datetime.now(UTC).isoformat()
     _insert_outbox(store, "r1", "u1", "sync_order", {
         "request_id": "r1", "event_type": "place_order",
         "expected_account_version": 1, "order": {"id": "o1", "status": "open"},

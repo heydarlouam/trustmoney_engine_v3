@@ -11,10 +11,10 @@ from uuid import UUID
 from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, Field, model_validator
 
+from trustmoney_engine.integrations.supabase import SupabaseEngineClient
 from trustmoney_engine.marketdata.price_feed import PriceFeedClient
 from trustmoney_engine.marketdata.readiness import market_readiness
 from trustmoney_engine.marketdata.state import MarketState
-from trustmoney_engine.integrations.supabase import SupabaseEngineClient
 from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore

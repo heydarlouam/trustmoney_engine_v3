@@ -111,7 +111,7 @@ class OutboxDispatcher:
         event_type: str, payload: dict[str, Any], result: dict[str, Any]
     ) -> None:
         if not isinstance(result, dict):
-            raise ValueError("supabase_ack_must_be_object")
+            raise TypeError("supabase_ack_must_be_object")
         if result.get("request_id") != payload.get("request_id"):
             raise ValueError("supabase_ack_request_id_mismatch")
         version = result.get("account_version")
@@ -144,10 +144,9 @@ class OutboxDispatcher:
                 or result.get("event_type") != "pending_fill"
             ):
                 raise ValueError("supabase_pending_fill_ack_mismatch")
-        elif event_type == "sync_liquidation":
-            if (
-                result.get("account_id") != payload.get("account_id")
-                or result.get("liquidation_id") != payload.get("liquidation_id")
-                or result.get("account_status") != "liquidated"
-            ):
-                raise ValueError("supabase_liquidation_ack_mismatch")
+        elif event_type == "sync_liquidation" and (
+            result.get("account_id") != payload.get("account_id")
+            or result.get("liquidation_id") != payload.get("liquidation_id")
+            or result.get("account_status") != "liquidated"
+        ):
+            raise ValueError("supabase_liquidation_ack_mismatch")
