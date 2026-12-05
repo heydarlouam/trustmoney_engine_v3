@@ -15,8 +15,8 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_service_role_key: str = ""
     price_feed_ws_url: str = ""
-    price_staleness_seconds: float = 5.0
-    price_startup_timeout_seconds: float = 15.0
+    price_staleness_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    price_startup_timeout_seconds: float = Field(default=15.0, gt=0, allow_inf_nan=False)
     http_host: str = "127.0.0.1"
     http_port: int = 8080
 
