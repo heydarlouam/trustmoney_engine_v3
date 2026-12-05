@@ -12,6 +12,7 @@ from trustmoney_engine.trading.calculations import (
     close_execution_price,
     commission,
     margin,
+    money,
     market_execution_price,
     realized_pnl,
     unrealized_pnl,
@@ -373,6 +374,10 @@ class OrderProcessor:
         used_margin: Decimal,
         pending_margin: Decimal,
     ) -> dict[str, Any]:
+        balance = money(balance)
+        floating_pnl = money(floating_pnl)
+        used_margin = money(used_margin)
+        pending_margin = money(pending_margin)
         equity, free_margin, margin_level = account_metrics(
             balance, floating_pnl, used_margin, pending_margin
         )
