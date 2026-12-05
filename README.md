@@ -81,8 +81,8 @@ Supabase engine_apply_financial_event_v1 -> SQLite authoritative snapshot
 
 ## Current verification
 
-- Engine CI run `47570217298`: 138 tests passed, Ruff passed, Mypy passed.
-- PostgREST HTTP integration run `47570217331`: order and financial lifecycle,
+- Engine CI run `47570828507`: 138 tests passed, Ruff passed, Mypy passed.
+- PostgREST HTTP integration run `47570828448`: order and financial lifecycle,
   protection modification, manual close, cancel, liquidation, history query,
   retries, payload validation, idempotency, and cleanup passed.
 - Supabase live project `trustmoney_tm`: 28 registered migrations.
