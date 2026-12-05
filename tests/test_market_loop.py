@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
@@ -434,3 +435,37 @@ def test_pending_fill_insufficient_margin_syncs_rejection_without_rewriting_orde
     assert order_data["pending_price"] == "2001"
     assert payload["event_type"] == "reject_pending_order"
     assert payload["account_snapshot"]["pending_margin"] == 0
+
+
+def test_market_tick_processes_independent_accounts_in_parallel_threads(
+    tmp_path: Path,
+    monkeypatch: object,
+) -> None:
+    store, _, _, processor = _setup(tmp_path)
+    processor.max_concurrency = 2
+    monkeypatch.setattr(store, "list_users_with_active_orders", lambda: ["u1", "u2"])
+    barrier = threading.Barrier(2)
+    thread_ids: set[int] = set()
+
+    def process_account(
+        user_id: str,
+        quotes: dict[str, MarketQuote],
+        current_time: datetime,
+    ) -> dict[str, int]:
+        thread_ids.add(threading.get_ident())
+        barrier.wait(timeout=2)
+        return {
+            "committed_accounts": 1,
+            "skipped_accounts": 0,
+            "committed_transitions": 0,
+        }
+
+    monkeypatch.setattr(processor, "_process_account_snapshot_locked", process_account)
+    result = asyncio.run(processor.process_snapshot({}, now=datetime.now(UTC)))
+
+    assert result == {
+        "committed_accounts": 2,
+        "skipped_accounts": 0,
+        "committed_transitions": 0,
+    }
+    assert len(thread_ids) == 2
