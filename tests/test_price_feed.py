@@ -6,7 +6,11 @@ from decimal import Decimal
 
 import pytest
 
-from trustmoney_engine.marketdata.price_feed import PriceFeedClient, PriceFeedPayloadError, parse_tick_payload
+from trustmoney_engine.marketdata.price_feed import (
+    PriceFeedClient,
+    PriceFeedPayloadError,
+    parse_tick_payload,
+)
 from trustmoney_engine.marketdata.readiness import market_readiness
 from trustmoney_engine.marketdata.state import MarketState
 
