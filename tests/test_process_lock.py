@@ -3,11 +3,13 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
 
+from fastapi.testclient import TestClient
+
+from trustmoney_engine.api.app import create_app
 from trustmoney_engine.storage.process_lock import ProcessLockError, SQLiteProcessLock
 
 
@@ -80,3 +82,20 @@ def test_lock_is_released_and_reacquirable(tmp_path: Path) -> None:
     second = SQLiteProcessLock(database)
     second.acquire()
     second.release()
+
+
+
+def test_fastapi_lifespan_rejects_second_engine_and_releases_on_shutdown(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "engine.sqlite3"
+    first_app = create_app(database, "x" * 40)
+    second_app = create_app(database, "x" * 40)
+
+    with TestClient(first_app):
+        with pytest.raises(ProcessLockError, match="already_in_use"):
+            with TestClient(second_app):
+                pass
+
+    with TestClient(second_app) as client:
+        assert client.get("/health").status_code == 200
