@@ -62,13 +62,16 @@ def create_app(
     supabase_url: str = "",
     supabase_service_role_key: str = "",
 ) -> FastAPI:
-    if max_concurrent_accounts < 1 or max_concurrent_accounts > 256:
+    if max_concurrent_accounts < 1 or max_concurrent_accounts > 32:
         raise ValueError("max_concurrent_accounts_invalid")
     store = SQLiteStore(database_path)
     market_state = MarketState(price_staleness_seconds)
     runtimes = RuntimeManager(store)
     order_processor = OrderProcessor(INSTRUMENTS, price_staleness_seconds)
-    market_processor = AccountMarketProcessor(store, runtimes, market_state, order_processor)
+    market_processor = AccountMarketProcessor(
+        store, runtimes, market_state, order_processor,
+        max_concurrency=max_concurrent_accounts,
+    )
     supabase_client = (
         SupabaseEngineClient(supabase_url, supabase_service_role_key)
         if supabase_url.strip() and supabase_service_role_key.strip()
