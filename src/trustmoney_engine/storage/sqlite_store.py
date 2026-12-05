@@ -523,13 +523,37 @@ class SQLiteStore:
             ).fetchone()
             return bool(row["pending"])
 
-    def has_unresolved_work(self, user_id: str) -> bool:
+    def has_unresolved_outbox(
+        self, user_id: str, excluding_request_id: str | None = None
+    ) -> bool:
         with self.reader() as db:
             row = db.execute(
-                """SELECT EXISTS(SELECT 1 FROM intake_queue WHERE user_id=? AND status<>'completed')
+                """SELECT EXISTS(
+                       SELECT 1 FROM outbox
+                       WHERE user_id=? AND status<>'delivered'
+                         AND (? IS NULL OR request_id<>?)
+                   ) AS pending""",
+                (user_id, excluding_request_id, excluding_request_id),
+            ).fetchone()
+            return bool(row["pending"])
+
+    def has_unresolved_work(
+        self, user_id: str, excluding_intake_request_id: str | None = None
+    ) -> bool:
+        with self.reader() as db:
+            row = db.execute(
+                """SELECT EXISTS(
+                       SELECT 1 FROM intake_queue
+                       WHERE user_id=? AND status<>'completed'
+                         AND (? IS NULL OR request_id<>?)
+                   )
                    OR EXISTS(SELECT 1 FROM outbox WHERE user_id=? AND status<>'delivered')
-                   OR EXISTS(SELECT 1 FROM financial_event_receipts WHERE user_id=? AND state NOT IN ('completed')) AS busy""",
-                (user_id,user_id,user_id),
+                   OR EXISTS(SELECT 1 FROM financial_event_receipts
+                             WHERE user_id=? AND state NOT IN ('completed')) AS busy""",
+                (
+                    user_id, excluding_intake_request_id, excluding_intake_request_id,
+                    user_id, user_id,
+                ),
             ).fetchone()
             return bool(row["busy"])
 
