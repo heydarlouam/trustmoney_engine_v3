@@ -79,6 +79,8 @@ def test_market_readiness_is_unavailable_without_configured_feed(tmp_path: Path)
         "status": "disconnected",
         "missing_symbols": [],
         "stale_symbols": [],
+        "closed_symbols": [],
+        "unknown_market_state_symbols": [],
     }
 
 
@@ -134,3 +136,100 @@ def test_fastapi_lifespan_restores_durable_work_and_manages_workers(
 
     assert not intake.is_running
     assert not outbox.is_running
+
+
+def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "x" * 40
+    database = tmp_path / "engine.sqlite3"
+    store = SQLiteStore(database)
+    now = datetime.now(UTC).isoformat()
+    store.save_account(
+        "u1", "a1",
+        {
+            "id": "a1", "balance": "1000", "equity": "1000",
+            "floating_pnl": "0", "used_margin": "66.66666667",
+            "free_margin": "933.33333333", "pending_margin": "0",
+            "margin_level": "1500", "leverage": 300,
+            "account_version": 1, "is_active": True,
+            "profile_active": True, "liquidation_status": "active",
+        },
+        1, now,
+    )
+    order = {
+        "id": "o1", "user_id": "u1", "account_id": "a1",
+        "symbol": "XAUUSD", "side": "buy", "order_type": "market",
+        "size": "0.10", "status": "open", "leverage": 300,
+        "margin": "66.66666667", "commission": "4", "pnl": "0",
+        "pending_price": None, "entry_price": "2000", "exit_price": None,
+        "stop_loss": None, "take_profit": None, "version": 1,
+    }
+    store.save_order("o1", "u1", "a1", "open", 1, order, now)
+
+    class IdleSupabase:
+        async def claim_financial_events(
+            self, *_args: object, **_kwargs: object
+        ) -> list[dict[str, object]]:
+            return []
+
+        async def claim_outbox(
+            self, *_args: object, **_kwargs: object
+        ) -> list[dict[str, object]]:
+            return []
+
+    class ConnectedFeed:
+        def __init__(self, _url: str, _state: object, **_kwargs: object) -> None:
+            self.is_connected = False
+            self.is_handshaken = False
+
+        async def start(self) -> None:
+            self.is_connected = True
+            self.is_handshaken = True
+
+        async def stop(self) -> None:
+            self.is_connected = False
+            self.is_handshaken = False
+
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient",
+        lambda *_args, **_kwargs: IdleSupabase(),
+    )
+    monkeypatch.setattr(app_module, "PriceFeedClient", ConnectedFeed)
+    app = create_app(
+        database, token,
+        price_feed_url="wss://example.invalid/ws",
+        price_startup_timeout_seconds=0.01,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+
+    with TestClient(app) as client:
+        app.state.market_state.set_market_state(
+            "XAUUSD", "closed", checked_at=datetime.now(UTC)
+        )
+        close_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": str(uuid4()), "user_id": "u1", "account_id": "a1",
+                "operation": "close_order", "order_id": "o1",
+            },
+            headers={"X-Worker-Token": token},
+        )
+        market_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": str(uuid4()), "user_id": "u1", "account_id": "a1",
+                "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+                "order_type": "market", "size": "0.01",
+            },
+            headers={"X-Worker-Token": token},
+        )
+        assert close_response.status_code == 409
+        assert close_response.json()["detail"] == "market_closed_manual_close_not_allowed"
+        assert market_response.status_code == 409
+        assert market_response.json()["detail"] == "market_closed"
+
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0
