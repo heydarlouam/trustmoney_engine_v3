@@ -111,6 +111,8 @@ Available source files:
 7. `20261205201740_fix_financial_completion_remaining_request_id_v1.sql`
 8. `20261205202039_allow_pending_order_size_modification_v1.sql`
 9. `20261205202251_allow_pending_order_size_transition_v1.sql`
+10. `20261205205746_supabase_owned_financial_balance_apply_v1.sql`
+11. `20261205210421_supabase_financial_apply_transaction_guard_v1.sql`
 
 The 16 missing original sources are:
 
