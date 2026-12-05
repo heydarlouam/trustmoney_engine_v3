@@ -5,8 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
 
 from trustmoney_engine.api.app import create_app
 from trustmoney_engine.storage.process_lock import ProcessLockError, SQLiteProcessLock
