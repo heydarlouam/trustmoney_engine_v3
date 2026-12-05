@@ -112,9 +112,10 @@ Remaining:
 **Status: Pending sustained live evidence.**
 
 - Engine requires fresh quotes for all seven symbols: XAUUSD, XAGUSD, BTCUSD, ETHUSD, UKOIL, USOIL, and US30.
-- Previous 30-second observation saw BTCUSD and ETHUSD only; readiness correctly remained false.
-- The live smoke script has now been strengthened to observe for 180 seconds, require all seven symbols to be fresh simultaneously for at least 30 continuous seconds, and require the WebSocket to remain connected and handshaken at the final checkpoint.
-- The latest live workflow run must finish successfully before this gate can be marked complete.
+- The strict 180-second live run on Saturday 2026-12-05 connected and completed the Worker handshake. Worker health reported seven cached symbols, but the Engine received only BTCUSD (1,006 ticks) and ETHUSD (316 ticks); XAUUSD, XAGUSD, UKOIL, USOIL, and US30 had no live ticks. All-symbol freshness was never achieved, so the gate correctly failed.
+- BiQuote documentation states that forex/CFD markets close from Friday night to Sunday night and that a closed-market REST response contains the last known quote rather than a live tick. Because this run was on Saturday, the missing non-crypto symbols are consistent with a closed market session; this is not yet evidence of a Worker subscription defect.
+- The smoke script now preflights each symbol's upstream `marketState`, `stale`, and `quoteAgeSeconds`, then observes for 180 seconds, requires all seven symbols fresh simultaneously for at least 30 continuous seconds, and requires the WebSocket to remain connected and handshaken at the final checkpoint.
+- Live verification is now scheduled for weekdays at 14:30 UTC and remains available by manual workflow dispatch. The gate remains pending until a weekday run passes.
 
 ## 8. Supabase migration source recovery
 
