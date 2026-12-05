@@ -47,7 +47,7 @@ class OutboxDispatcher:
         return self._last_error
 
     async def start(
-        self, *, poll_interval_seconds: float = 0.5, batch_size: int = 10
+        self, *, poll_interval_seconds: float = 0.5, batch_size: int = 50
     ) -> None:
         if poll_interval_seconds <= 0:
             raise ValueError("outbox_poll_interval_must_be_positive")
