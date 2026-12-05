@@ -4,19 +4,18 @@ import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
 from trustmoney_engine.domain import MarketQuote
+from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.financial import FinancialEventWorker
 from trustmoney_engine.trading.instruments import INSTRUMENTS
-from trustmoney_engine.trading.market_loop import AccountMarketProcessor
 from trustmoney_engine.trading.outbox import OutboxDispatcher
 from trustmoney_engine.trading.processor import OrderProcessor
-from trustmoney_engine.marketdata.state import MarketState
 
 
 def _account() -> dict[str, Any]:
@@ -99,7 +98,7 @@ class FakeFinancialSupabase:
     async def sync_liquidation(self, payload: dict[str, Any]) -> dict[str, Any]:
         raise AssertionError("not expected")
 
-    event_types: dict[str, str] = {}
+    event_types: ClassVar[dict[str, str]] = {}
 
 
 def _event(
@@ -153,7 +152,7 @@ def test_withdrawal_request_is_rejected_without_negative_balance(tmp_path: Path)
     store.save_account("u1", "a1", _account(), 1, datetime.now(UTC).isoformat())
     runtimes = RuntimeManager(store)
     supabase = FakeFinancialSupabase([
-        _event("f2", "withdrawal_request", {"amount": Decimal("1001")})
+        _event("f2", "withdrawal_request", {"amount": Decimal(1001)})
     ])
 
     asyncio.run(_worker(store, runtimes, supabase).run_once())
@@ -249,7 +248,7 @@ def test_withdrawal_closes_open_and_cancels_pending_before_completion(
     )
     market_state = MarketState(5)
     market_state.update(quote)
-    event = _event("f4", "withdrawal_request", {"amount": Decimal("100")})
+    event = _event("f4", "withdrawal_request", {"amount": Decimal(100)})
     supabase = FakeFinancialSupabase([event])
     dispatcher = OutboxDispatcher(store, supabase, runtimes)
     worker = _worker(store, runtimes, supabase, market_state)
