@@ -30,8 +30,8 @@ class SQLiteProcessLock:
             if os.name == "nt":
                 import msvcrt
 
-                lock_file = getattr(msvcrt, "locking")
-                nonblocking_lock = getattr(msvcrt, "LK_NBLCK")
+                lock_file = msvcrt.locking  # type: ignore[attr-defined]
+                nonblocking_lock = msvcrt.LK_NBLCK  # type: ignore[attr-defined]
                 handle.seek(0)
                 if handle.read(1) == "":
                     handle.write(" ")
@@ -66,8 +66,8 @@ class SQLiteProcessLock:
             if os.name == "nt":
                 import msvcrt
 
-                lock_file = getattr(msvcrt, "locking")
-                unlock = getattr(msvcrt, "LK_UNLCK")
+                lock_file = msvcrt.locking  # type: ignore[attr-defined]
+                unlock = msvcrt.LK_UNLCK  # type: ignore[attr-defined]
                 handle.seek(0)
                 lock_file(handle.fileno(), unlock, 1)
             else:
