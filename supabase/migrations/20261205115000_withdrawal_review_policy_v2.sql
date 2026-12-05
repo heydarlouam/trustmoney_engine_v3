@@ -53,11 +53,11 @@ BEGIN
         WHERE account_id=v_account.id AND user_id=v_user_id
           AND status IN ('open','pending')
     ) THEN
-        RAISE EXCEPTION 'withdrawal_requires_no_active_orders';
+        RAISE EXCEPTION 'اول تمام پوزیشن‌ها و سفارش‌های در انتظار باید بسته شوند؛ سپس می‌توانید درخواست برداشت ثبت کنید.';
     END IF;
     IF v_account.used_margin <> 0 OR v_account.pending_margin <> 0
        OR v_account.floating_pnl <> 0 THEN
-        RAISE EXCEPTION 'withdrawal_account_not_flat';
+        RAISE EXCEPTION 'برای ثبت درخواست برداشت، حساب باید بدون پوزیشن و سفارش در انتظار باشد.';
     END IF;
 
     IF p_amount > v_account.balance THEN
@@ -148,7 +148,7 @@ BEGIN
         WHERE account_id=v_account.id AND user_id=v_tx.user_id
           AND status IN ('open','pending')
     ) THEN
-        RAISE EXCEPTION 'withdrawal_rejection_requires_no_active_orders';
+        RAISE EXCEPTION 'برای رد برداشت، حساب کاربر نباید هیچ سفارش باز یا در انتظاری داشته باشد.';
     END IF;
 
     IF v_tx.type='deposit' THEN
@@ -417,7 +417,12 @@ BEGIN
             WHERE id=v_tx.id;
         ELSIF v_event.event_type='withdrawal_request' AND p_outcome='rejected' THEN
             UPDATE public.transactions SET
-                status='rejected',admin_note=COALESCE(p_reason,'engine_rejected_withdrawal')
+                status='rejected',
+                admin_note=CASE
+                    WHEN p_reason='withdrawal_active_orders'
+                    THEN 'اول تمام پوزیشن‌ها و سفارش‌های در انتظار باید بسته شوند؛ سپس می‌توانید درخواست برداشت ثبت کنید.'
+                    ELSE COALESCE(p_reason,'engine_rejected_withdrawal')
+                END
             WHERE id=v_tx.id;
         ELSIF v_event.event_type='withdrawal_approval' THEN
             UPDATE public.transactions SET
