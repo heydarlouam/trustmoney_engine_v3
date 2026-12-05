@@ -3,7 +3,13 @@ name: Supabase PostgREST HTTP Integration Smoke Test
 on:
   workflow_dispatch:
   push:
-    branches: ["**"]
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+concurrency:
+  group: supabase-postgrest-smoke
+  cancel-in-progress: false
 
 permissions:
   contents: read
