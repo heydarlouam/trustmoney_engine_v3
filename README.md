@@ -2,14 +2,16 @@
 
 TrustMoney Engine V3 is an **in-progress Python demo-trading engine foundation**. The intended boundary is that the Engine owns trading decisions and financial calculations, while the backend provides account/bootstrap data and receives durable result synchronization.
 
-> **Status: foundation only — not ready for live or demo-user trading.** The repository contains persistence, intake, bootstrap, API, market-state, calculation, and Supabase adapter foundations. The full order processor, price-feed connection, synchronization dispatcher, financial-event processor, and recovery/fencing work are not complete.
+> **Status: foundation only — not ready for live or demo-user trading.** The repository contains persistence, intake, bootstrap, API, market-state, calculation, a partial order decision processor, and a callable durable-intake worker. The application lifecycle, price-feed connection, synchronization dispatcher, financial-event processor, and recovery/fencing work are not complete.
 
 ## Implemented foundation
 
 The following is present in the current source tree:
 
 - **Domain model:** instrument, quote, account snapshot, order, and lifecycle status types in `src/trustmoney_engine/domain.py`.
-- **Financial calculations:** Decimal-based commission, margin, realized/unrealized PnL, bid/ask execution-side helpers, account metrics, size checks, and quote freshness checks in `trading/calculations.py`.\n- **Trading decision layer (partial):** deterministic Market/Pending order decisions, quote-driven valuation, SL/TP ordering, and manual order mutation decisions in `trading/processor.py`; it is not yet wired to durable intake/tick orchestration.
+- **Financial calculations:** Decimal-based commission, margin, realized/unrealized PnL, bid/ask execution-side helpers, account metrics, size checks, and quote freshness checks in `trading/calculations.py`.
+- **Trading decision layer (partial):** deterministic Market/Pending order decisions, quote-driven valuation, SL/TP ordering, and manual order mutation decisions in `trading/processor.py`.
+- **Durable intake worker (callable, not auto-started):** claims accepted requests, applies place/modify/cancel/close decisions, and atomically commits the local account snapshot, changed order, request completion, and Supabase Outbox intent in `trading/intake.py`.
 - **SQLite durability:** WAL journal mode, FULL synchronous setting, immediate write transactions, account snapshots, local orders, request receipts, intake queue, outbox, financial-event receipts, and engine metadata in `storage/sqlite_store.py`.
 - **Request intake API:** FastAPI health endpoint and worker-token-protected order-intent intake endpoint in `api/app.py`. Accepted requests are durably recorded in SQLite; this endpoint does not itself execute trades.
 - **Runtime cache:** lazy account runtime loading and guarded idle eviction in `runtime/manager.py`.
@@ -38,7 +40,7 @@ Supabase financial events
   -> Python Engine financial-event processing
 ```
 
-This diagram describes the target architecture, **not a claim that every arrow is implemented**. In particular, the Price Worker WebSocket client, Cloudflare Order Worker, full trading processor, outbox dispatcher, and financial-event application processor remain outstanding.
+This diagram describes the target architecture, **not a claim that every arrow is implemented**. In particular, the Price Worker WebSocket client, Cloudflare Order Worker, FastAPI-managed worker lifecycle, quote-driven multi-order tick commits, outbox dispatcher, and financial-event application processor remain outstanding.
 
 SQLite is designed to preserve local account snapshots and operational work across runtime-cache eviction. Supabase integration is represented by an RPC adapter and bootstrap contract; end-to-end synchronization and recovery still require implementation and integration testing.
 
@@ -123,8 +125,8 @@ The API currently exposes:
 
 As tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), outstanding work includes:
 
-1. Wire the partial trading decision layer to the intake worker and atomic SQLite order/tick commits; complete the full trading processor and account valuation loop.
-2. Market, limit, and stop order execution lifecycle, pending triggers, and SL/TP processing.
+1. FastAPI-managed startup/shutdown lifecycle for the callable order-intake worker.
+2. Quote-driven multi-order account valuation loop and atomic SQLite tick commits.
 3. Atomic local liquidation decisions and liquidation event creation.
 4. Price Worker WebSocket client, handshake, reconnect, and seven-symbol readiness integration.
 5. Outbox dispatcher and safe recovery from ambiguous Supabase acknowledgements.
