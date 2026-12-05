@@ -18,7 +18,8 @@ The following is present in the current source tree:
 - **Conditional account bootstrap:** local active-order check, unresolved-work checks, Supabase bootstrap call, and basic trading-eligibility checks in `runtime/bootstrap.py`.
 - **Supabase RPC adapter:** server-side HTTP RPC methods for bootstrap, order/pending-fill/liquidation sync, and financial-event operations in `integrations/supabase.py`.
 - **Market data integration:** reconnecting BiQuote WebSocket client, strict JSON tick parsing, worker handshake validation, Engine-local freshness, out-of-order protection, and seven-symbol readiness in `marketdata/price_feed.py`, `marketdata/state.py`, and `marketdata/readiness.py`.
-- **Market readiness lifecycle:** FastAPI starts/stops the feed client, performs a bounded startup readiness wait, and exposes `GET /ready`; socket connection alone does not mean market readiness. Unit/CI coverage passes; a live smoke test against the deployed Worker is still pending.
+- **Live Worker verification:** deployed Worker health and WebSocket handshake verified; live BTCUSD and ETHUSD ticks received. Five symbols had no fresh tick during the 30-second observation, so global seven-symbol readiness remains false.
+- **Quote-driven account processing:** ordered bounded tick queue, per-account fresh-symbol gating, shared account mutation locks, and atomic SQLite account/order/outbox commits in `trading/market_loop.py`. Floating-PnL-only ticks do not create Supabase writes.
 
 The implementation status checklist is maintained in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). That file is the source of truth for completed versus outstanding engine work.
 
@@ -127,17 +128,19 @@ The API currently exposes:
 
 As tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), outstanding work includes:
 
-1. Quote-driven multi-order account valuation loop and atomic SQLite tick commits.
-2. Atomic local liquidation decisions and liquidation event creation.
-3. Outbox dispatcher and safe recovery from ambiguous Supabase acknowledgements.
-4. Financial-event application and local completion state transitions.
-5. Startup recovery and reconciliation orchestration.
-6. Multi-thread/process fencing and complete crash/concurrency integration tests.
-7. Cloudflare Order Worker and end-to-end authentication/authorization contract.
-8. FastAPI-managed startup/shutdown lifecycle for the callable durable order-intake worker.
+1. Atomic local liquidation decisions and liquidation event creation.
+2. Outbox dispatcher and safe recovery from ambiguous Supabase acknowledgements.
+3. Financial-event application and local completion state transitions.
+4. Startup recovery and reconciliation orchestration.
+5. Multi-thread/process fencing and complete crash/concurrency integration tests.
+6. Cloudflare Order Worker and end-to-end authentication/authorization contract.
+7. FastAPI-managed startup/shutdown lifecycle for the callable durable order-intake worker.
 
 Do not connect this foundation to real-money trading or present it as a complete trading engine.
 
 ## Documentation maintenance
 
 Update this README and the implementation status document whenever implementation changes. Security and architecture claims must be supported by the actual source code and tests; planned components must remain clearly labeled as planned until implemented and verified.
+
+
+Latest verification (2026-12-05): live Worker smoke passed; Engine CI passed with 57 tests, Ruff, and strict Mypy. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for the observed per-symbol live feed state and remaining integration gates.
