@@ -164,48 +164,56 @@ def finish_event(
     event_type: str,
     delta: Decimal,
     worker_id: str,
+    reject_reason: str | None = None,
 ) -> dict[str, Any]:
     prepare_event(api, request_id, worker_id)
     current = account(api, user_id)
-    balance = Decimal(str(current["balance"]))
-    expected_balance = balance + delta
-    used = Decimal(str(current["used_margin"]))
-    pending = Decimal(str(current["pending_margin"]))
-    floating = Decimal(str(current["floating_pnl"]))
-    equity = expected_balance + floating
-    snapshot = {
-        "balance": expected_balance,
-        "equity": equity,
-        "floating_pnl": floating,
-        "used_margin": used,
-        "free_margin": equity - used - pending,
-        "pending_margin": pending,
-        "margin_level": (
-            None if used == ZERO
-            else (equity / used * Decimal(100)).quantize(Decimal("0.00000001"))
-        ),
-    }
+    expected_version = int(current["account_version"])
+    before_balance = Decimal(str(current["balance"]))
+    expected_balance = before_balance + delta
     payload = {
         "p_request_id": request_id,
         "p_worker_id": worker_id,
-        "p_outcome": "applied",
-        "p_reason": None,
-        "p_expected_account_version": int(current["account_version"]),
-        "p_account_snapshot": snapshot,
+        "p_expected_account_version": expected_version,
+        "p_reject_reason": reject_reason,
     }
-    result = api.rpc("engine_complete_financial_event_v1", payload)
-    require(result.get("request_id") == request_id, "Financial completion request mismatch")
-    require(result.get("event_type") == event_type, "Financial completion event mismatch")
-    require(result.get("idempotent") is False, "First financial completion was marked replay")
-    replay = api.rpc("engine_complete_financial_event_v1", payload)
-    require(replay.get("idempotent") is True, "Financial completion replay was not idempotent")
+    result = api.rpc("engine_apply_financial_event_v1", payload)
+    require(result.get("request_id") == request_id, "Financial apply request mismatch")
+    require(result.get("event_type") == event_type, "Financial apply event mismatch")
+    require(result.get("idempotent") is False, "First financial apply was marked replay")
+    expected_version_after = expected_version + int(delta != ZERO)
+    require(
+        result.get("account_version") == expected_version_after,
+        f"Account version mismatch after {event_type}",
+    )
+    remote_snapshot = result.get("account_snapshot")
+    require(isinstance(remote_snapshot, dict), "Financial apply omitted account snapshot")
+    require(
+        Decimal(str(remote_snapshot.get("balance"))) == expected_balance,
+        f"Supabase-computed balance mismatch after {event_type}",
+    )
+
+    replay = api.rpc("engine_apply_financial_event_v1", payload)
+    require(replay.get("idempotent") is True, "Financial apply replay was not idempotent")
+    require(
+        replay.get("account_version") == expected_version_after
+        and replay.get("account_snapshot") == remote_snapshot,
+        "Financial apply replay changed the stored result",
+    )
     updated = account(api, user_id)
     require(
         Decimal(str(updated["balance"])) == expected_balance,
-        f"Balance mismatch after {event_type}",
+        f"Persisted balance mismatch after {event_type}",
+    )
+    history = rows(
+        api, "balance_history",
+        f"request_id=eq.{quote(request_id)}&select=id",
+    )
+    require(
+        len(history) == int(delta != ZERO),
+        f"Balance history was not exactly-once for {event_type}",
     )
     return result
-
 
 def review(
     api: SupabaseHTTP,
