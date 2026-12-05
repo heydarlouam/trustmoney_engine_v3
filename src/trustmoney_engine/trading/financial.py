@@ -7,12 +7,10 @@ from decimal import Decimal
 from typing import Any, Protocol
 from uuid import uuid4
 
-from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.calculations import account_metrics, money, validate_quote_freshness
-from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.intake import _order_from_dict, _order_to_dict
 from trustmoney_engine.trading.processor import OrderProcessor
 
@@ -177,7 +175,7 @@ class FinancialEventWorker:
         event_type = self._required_text(event, "event_type")
         payload = event.get("payload")
         if not isinstance(payload, dict):
-            raise ValueError("financial_event_payload_invalid")
+            raise TypeError("financial_event_payload_invalid")
         self.store.record_financial_event(
             request_id, user_id, event_type, payload, datetime.now(UTC).isoformat(),
         )
@@ -252,7 +250,7 @@ class FinancialEventWorker:
         profile = bootstrap.get("profile") or {}
         account = bootstrap.get("account") or {}
         if not isinstance(profile, dict) or not isinstance(account, dict):
-            raise ValueError("financial_event_bootstrap_invalid")
+            raise TypeError("financial_event_bootstrap_invalid")
         snapshot = dict(account)
         snapshot["profile_active"] = bool(profile.get("is_active", False))
         snapshot["profile_role"] = profile.get("role")
@@ -472,7 +470,7 @@ class FinancialEventWorker:
     def _decimal(snapshot: dict[str, Any], field: str) -> Decimal:
         value = snapshot.get(field)
         if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-            raise ValueError(f"financial_account_{field}_invalid")
+            raise TypeError(f"financial_account_{field}_invalid")
         result = Decimal(str(value))
         if not result.is_finite():
             raise ValueError(f"financial_account_{field}_invalid")
@@ -484,7 +482,7 @@ class FinancialEventWorker:
     ) -> Decimal:
         value = payload.get(field, default)
         if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-            raise ValueError(f"financial_event_{field}_invalid")
+            raise TypeError(f"financial_event_{field}_invalid")
         result = Decimal(str(value))
         if not result.is_finite():
             raise ValueError(f"financial_event_{field}_invalid")
@@ -499,7 +497,7 @@ class FinancialEventWorker:
                 result[field] = None
                 continue
             if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-                raise ValueError(f"financial_snapshot_{field}_invalid")
+                raise TypeError(f"financial_snapshot_{field}_invalid")
             number = Decimal(str(value))
             if not number.is_finite():
                 raise ValueError(f"financial_snapshot_{field}_invalid")
