@@ -235,80 +235,98 @@ def test_prepared_completion_recovers_after_remote_commit_response_loss(
     assert supabase.completed[0]["p_worker_id"] == "previous-worker"
 
 
-def test_withdrawal_closes_open_and_cancels_pending_before_completion(
+@pytest.mark.parametrize(
+    ("status", "used_margin", "pending_margin", "floating_pnl"),
+    [
+        ("open", Decimal("20"), Decimal("0"), Decimal("10")),
+        ("pending", Decimal("0"), Decimal("20"), Decimal("0")),
+    ],
+)
+def test_withdrawal_request_rejects_active_orders_without_closing_them(
     tmp_path: Path,
+    status: str,
+    used_margin: Decimal,
+    pending_margin: Decimal,
+    floating_pnl: Decimal,
 ) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     now = datetime.now(UTC)
     snapshot = _account()
     snapshot.update({
-        "balance": Decimal("1000.00000000"),
-        "equity": Decimal("1001.00000000"),
-        "floating_pnl": Decimal("1.00000000"),
-        "used_margin": Decimal("6.66666667"),
-        "pending_margin": Decimal("7.00000000"),
-        "free_margin": Decimal("987.33333333"),
-        "margin_level": Decimal("15015.00000000"),
+        "floating_pnl": floating_pnl,
+        "used_margin": used_margin,
+        "pending_margin": pending_margin,
+        "equity": Decimal("1000") + floating_pnl,
+        "free_margin": Decimal("1000") + floating_pnl - used_margin - pending_margin,
+        "margin_level": (
+            None if used_margin == 0 else
+            (Decimal("1000") + floating_pnl) / used_margin * 100
+        ),
     })
     store.save_account("u1", "a1", snapshot, 1, now.isoformat())
     store.save_order(
-        "open-1", "u1", "a1", "open", 1,
+        f"{status}-1", "u1", "a1", status, 1,
         {
-            "id": "open-1", "user_id": "u1", "account_id": "a1",
-            "symbol": "XAUUSD", "side": "buy", "order_type": "market",
-            "size": "0.01", "status": "open", "leverage": 300,
-            "margin": "6.66666667", "commission": "0.04", "pnl": "1.00",
-            "entry_price": "2000.00", "version": 1,
-        }, now.isoformat(),
-    )
-    store.save_order(
-        "pending-1", "u1", "a1", "pending", 1,
-        {
-            "id": "pending-1", "user_id": "u1", "account_id": "a1",
-            "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
-            "size": "0.01", "status": "pending", "leverage": 300,
-            "margin": "7.00", "commission": "0", "pnl": "0",
-            "pending_price": "1900.00", "version": 1,
-        }, now.isoformat(),
+            "id": f"{status}-1", "user_id": "u1", "account_id": "a1",
+            "symbol": "XAUUSD", "side": "buy",
+            "order_type": "market" if status == "open" else "limit",
+            "size": "0.01", "status": status, "leverage": 300,
+            "margin": str(used_margin or pending_margin),
+            "commission": "0.04" if status == "open" else "0",
+            "pnl": str(floating_pnl), "entry_price": "2000.00" if status == "open" else None,
+            "pending_price": "1900.00" if status == "pending" else None,
+            "version": 1,
+        },
+        now.isoformat(),
     )
     runtimes = RuntimeManager(store)
     runtimes.refresh("u1")
-    quote = MarketQuote(
-        "XAUUSD", Decimal("2001.00"), Decimal("2001.50"),
-        now, now, engine_received_at=now,
-    )
-    market_state = MarketState(5)
-    market_state.update(quote)
-    event = _event("f4", "withdrawal_request", {"amount": Decimal(100)})
-    supabase = FakeFinancialSupabase([event])
-    dispatcher = OutboxDispatcher(store, supabase, runtimes)
-    worker = _worker(store, runtimes, supabase, market_state)
+    supabase = FakeFinancialSupabase([
+        _event("withdrawal-with-orders", "withdrawal_request", {"amount": Decimal(100)}),
+    ])
 
-    async def run() -> None:
-        await dispatcher.start(poll_interval_seconds=0.01)
-        try:
-            await worker.run_once()
-        finally:
-            await dispatcher.stop()
+    processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
-    asyncio.run(run())
-
-    assert store.list_active_orders("u1") == []
+    assert processed == 1
+    assert supabase.completed[0]["p_outcome"] == "rejected"
+    assert supabase.completed[0]["p_reason"] == "withdrawal_active_orders"
+    assert supabase.sync_versions == []
+    active = store.list_active_orders("u1")
+    assert len(active) == 1
+    assert active[0]["id"] == f"{status}-1"
+    assert active[0]["status"] == status
     final = store.load_account("u1")
     assert final is not None
-    assert final["used_margin"] == Decimal("0E-8")
-    assert final["pending_margin"] == Decimal("0E-8")
-    assert final["floating_pnl"] == Decimal("0E-8")
-    assert final["balance"] == Decimal("901.00000000")
-    assert supabase.sync_versions == [2, 3]
-    assert supabase.completed[0]["p_expected_account_version"] == 3
-    assert store.account_versions("u1") == (4, 4)
-    assert final["withdrawal_review_pending"] is True
+    assert final["balance"] == Decimal("1000.00000000")
+    assert final["used_margin"] == used_margin
+    assert final["pending_margin"] == pending_margin
+    assert final["floating_pnl"] == floating_pnl
 
-    
+
+def test_withdrawal_request_debits_before_admin_review_without_trading_hold(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.save_account("u1", "a1", _account(), 1, datetime.now(UTC).isoformat())
+    runtimes = RuntimeManager(store)
+    supabase = FakeFinancialSupabase([
+        _event("withdrawal-flat", "withdrawal_request", {"amount": Decimal(100)}),
+    ])
+
+    processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
+
+    assert processed == 1
+    final = store.load_account("u1")
+    assert final is not None
+    assert final["balance"] == Decimal("900.00000000")
+    assert final["withdrawal_review_pending"] is False
+    assert supabase.completed[0]["p_outcome"] == "applied"
+
+
 @pytest.mark.parametrize("event_type", ["withdrawal_approval", "withdrawal_rejection"])
-def test_withdrawal_review_refuses_non_flat_account_without_closing_positions(
-    tmp_path: Path, event_type: str,
+def test_withdrawal_review_preserves_positions_and_only_rejection_refunds(
+    tmp_path: Path,
+    event_type: str,
 ) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     now = datetime.now(UTC)
@@ -321,7 +339,6 @@ def test_withdrawal_review_refuses_non_flat_account_without_closing_positions(
         "free_margin": Decimal("890.00000000"),
         "pending_margin": Decimal("0.00000000"),
         "margin_level": Decimal("4550.00000000"),
-        "withdrawal_review_pending": True,
     })
     store.save_account("u1", "a1", snapshot, 1, now.isoformat())
     store.save_order(
@@ -338,21 +355,25 @@ def test_withdrawal_review_refuses_non_flat_account_without_closing_positions(
     runtimes = RuntimeManager(store)
     runtimes.refresh("u1")
     supabase = FakeFinancialSupabase([
-        _event("review-1", event_type, {"amount": Decimal(100)}),
+        _event("review-preserves-new-order", event_type, {"amount": Decimal(100)}),
     ])
 
     processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
-    assert processed == 0
-    assert supabase.completed == []
-    assert len(supabase.failed) == 1
-    assert supabase.failed[0]["request_id"] == "review-1"
+    assert processed == 1
+    assert supabase.completed[0]["p_outcome"] == "applied"
     assert [order["id"] for order in store.list_active_orders("u1")] == ["new-position"]
     final = store.load_account("u1")
     assert final is not None
-    assert final["balance"] == Decimal("900.00000000")
-    assert final["withdrawal_review_pending"] is True
+    expected_balance = Decimal("1000.00000000") if event_type == "withdrawal_rejection" else Decimal("900.00000000")
+    assert final["balance"] == expected_balance
+    assert final["floating_pnl"] == Decimal("10.00000000")
+    assert final["used_margin"] == Decimal("20.00000000")
+    expected_free_margin = Decimal("990.00000000") if event_type == "withdrawal_rejection" else Decimal("890.00000000")
+    assert final["free_margin"] == expected_free_margin
 
+
+@pytest.mark.parametrize("event_type", ["withdrawal_approval", "withdrawal_rejection"])
 @pytest.mark.parametrize(
     ("event_type", "payload", "expected_balance"),
     [
