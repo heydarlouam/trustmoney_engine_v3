@@ -138,9 +138,10 @@ The worker is currently an explicitly callable processing service; it is not yet
 
 ### Supabase contract update and database verification
 
-- Applied migration support_rejected_pending_order_sync_v1 to the target project. It extends sync_engine_order_result_v1 to accept reject_pending_order; no new table was created.
+- Applied migrations support_rejected_pending_order_sync_v1, support_pending_order_rejection_transition_v1, and allow_rejected_pending_order_receipt_v1. Together they extend sync_engine_order_result_v1, the local-first transition trigger, and the order_events receipt constraint to support reject_pending_order; no new table was created.
 - Verified all eight Engine RPC signatures exist and grant EXECUTE to service_role while denying it to authenticated.
-- Executed rollback-safe SQL contract smoke calls: bootstrap for a nonexistent UUID, empty financial-event claim, malformed order/pending-fill/liquidation payload rejection, and unknown financial-event renew/fail/complete rejection. All produced the expected outcomes.
+- Executed rollback-only success-path SQL tests against the actual database functions: market order placement and manual close; pending placement and fill; pending rejection for insufficient margin; and an account liquidation containing one open and one pending order, including a negative post-liquidation balance. Every RPC returned the expected state/version and the enclosing transaction was rolled back.
+- Also executed bootstrap for a nonexistent UUID, empty financial-event claim, malformed sync-payload rejection, and unknown financial-event renew/fail/complete rejection. All produced the expected outcomes.
 - Verified business tables remained empty after the smoke calls: profiles, trading_accounts, orders, order_events, liquidation_events, financial_events, and transactions each contain zero rows.
 - This was database-side function execution and ACL validation, not a successful PostgREST HTTP round trip with the service-role key. That final valid HTTP success-path test remains a release gate.
 

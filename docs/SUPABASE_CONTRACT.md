@@ -24,7 +24,7 @@ All Engine RPCs require the server-side `service_role` key. It must never be pre
 - Account snapshot monetary fields are JSON numbers, not quoted decimal strings. The Engine serializes Decimal values as exact JSON numeric tokens without converting through binary floating point.
 - An Outbox event is marked delivered only after validating request ID, account version, event type, order/account identity, and terminal status from the RPC result. An ambiguous timeout retries the exact same request ID and payload so the receipt RPC can return its idempotent result.
 
-Migration support_rejected_pending_order_sync_v1 extends the existing order-sync RPC; it adds no tables and does not alter the financial-event queue.
+Migrations support_rejected_pending_order_sync_v1, support_pending_order_rejection_transition_v1, and allow_rejected_pending_order_receipt_v1 extend the existing order-sync RPC, local-first transition guard, and receipt event-type constraint. They add no tables and do not alter the financial-event queue.
 
 ## User/admin financial RPCs
 
