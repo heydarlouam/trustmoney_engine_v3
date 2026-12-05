@@ -35,6 +35,11 @@ Create this secret:
 Do not put the database password in a committed file, workflow YAML, issue, or
 chat message.
 
+Also verify GitHub Actions can create the snapshot pull request:
+Settings → Actions → General → Workflow permissions → enable read/write
+permissions and allow GitHub Actions to create pull requests (if that separate
+option is shown).
+
 After adding the secret, run:
 
 Actions → Supabase schema snapshot sync → Run workflow
