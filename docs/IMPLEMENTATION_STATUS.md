@@ -174,3 +174,13 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - A `finally` cleanup explicitly deletes the disposable user's order receipts, liquidation receipts, balance-history rows, orders, account, and profile through the service-role Data API, then deletes the Auth user and verifies each public-table cleanup. This is deliberate because the current schema does not declare public-table foreign keys to `auth.users`; the test does not assume cascading deletes. The workflow fails if cleanup cannot be confirmed.
 - No schema/migration changes or permanent user fixtures are required. The test intentionally mutates only its isolated disposable account and deletes it at completion.
 - Run it from GitHub Actions → Supabase PostgREST HTTP Integration Smoke Test → Run workflow. A green run proves these selected RPC success paths and replay semantics through the real HTTP gateway. It does not replace the broader Engine tests, production crash/fencing tests, or financial-event processing work.
+
+
+## Outbox recovery and ACK durability hardening — 2026-12-05
+
+- Review identified a post-ACK failure boundary: after the SQLite transaction had durably marked an Outbox event delivered and applied terminal-order cleanup, a Runtime refresh exception could fall into the generic delivery retry handler. That could incorrectly attempt to fail an already-delivered row and surface an avoidable dispatcher failure.
+- The durable SQLite ACK is now treated as the commit point. If subsequent Runtime refresh/idle eviction fails, the affected RAM Runtime is invalidated; the next access reloads the authoritative snapshot and active orders from SQLite. The event remains delivered and is never resent merely because cache maintenance failed.
+- Added RuntimeManager.invalidate(user_id); this only removes the RAM object and never deletes the durable account snapshot.
+- Added deterministic tests for per-user FIFO while allowing independent users to progress, expired processing-lease reclaim with the exact original payload, dead-letter FIFO blocking until explicit retry, simulated remote commit followed by a lost response (same request ID/payload replay), terminal-order retention until confirmed ACK, and Runtime refresh failure after durable ACK.
+- The Supabase HTTP integration workflow now runs automatically on every push to main, alongside Engine CI. No manual workflow dispatch is required for normal mainline changes.
+- This hardening does not add database tables or alter Supabase schema/data. It does not claim multi-process safety; process fencing remains a separate release gate.
