@@ -164,6 +164,7 @@ def test_prepared_completion_recovers_after_remote_commit_response_loss(
     store.save_account("u1", "a1", _account(), 1, now)
     payload = {"amount": Decimal("5.00")}
     store.record_financial_event("f3", "u1", "deposit_approval", payload, now)
+    FakeFinancialSupabase.event_types["f3"] = "deposit_approval"
     completion = {
         "p_request_id": "f3",
         "p_worker_id": "previous-worker",
@@ -238,7 +239,7 @@ def test_withdrawal_closes_open_and_cancels_pending_before_completion(
         now, now, engine_received_at=now,
     )
     market_state = MarketState(5)
-    market_state.accept(quote)
+    market_state.update(quote)
     event = _event("f4", "withdrawal_request", {"amount": Decimal("100")})
     supabase = FakeFinancialSupabase([event])
     dispatcher = OutboxDispatcher(store, supabase, runtimes)
