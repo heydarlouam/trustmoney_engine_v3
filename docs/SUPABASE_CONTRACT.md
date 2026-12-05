@@ -125,11 +125,11 @@ Supabase-owned financial apply RPC. Their SQL sources are committed under `supab
 No new tables or columns were added.
 
 Latest verification:
-- Engine CI: 138 tests passed, Ruff passed, Mypy passed (run `47570217298`).
+- Engine CI: 138 tests passed, Ruff passed, Mypy passed (run `47570828507`).
 - PostgREST HTTP integration: order and financial lifecycle, pending size/price
   modification, protection modification, stale-version rejection, manual close,
   cancel, liquidation, exact replay, history query, financial retries, payload
-  validation, and cleanup passed (run `47570217331`).
+  validation, and cleanup passed (run `47570828448`).
 - Live Supabase has 28 registered migrations; repository contains 12 migration
   SQL sources and 16 original historical sources remain missing.
 - Post-test row counts: profiles 0, accounts 0, orders 0, transactions 0,
