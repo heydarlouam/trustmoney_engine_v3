@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
+from trustmoney_engine.runtime.bootstrap import AccountBootstrapService, AccountNotEligible
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 
@@ -132,6 +132,38 @@ class BootstrapFake:
             "unresolved_financial_events": [], "can_trade": True,
         }
 
+
+class PendingWithdrawalBootstrap(BootstrapFake):
+    async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
+        result = await super().bootstrap_account(user_id)
+        result["withdrawal_review_pending"] = True
+        result["can_trade"] = False
+        return result
+
+
+def test_durable_withdrawal_review_marker_blocks_new_orders(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    snapshot = _snapshot()
+    snapshot["withdrawal_review_pending"] = True
+    store.save_account(
+        "u1", "a1", snapshot, 7, datetime.now(UTC).isoformat(),
+    )
+    service = AccountBootstrapService(store, RuntimeManager(store), BootstrapFake())
+
+    with pytest.raises(AccountNotEligible, match="withdrawal_review_pending"):
+        asyncio.run(service.prepare_new_order("u1"))
+
+
+def test_bootstrap_remote_withdrawal_review_marker_blocks_new_orders(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    service = AccountBootstrapService(
+        store, RuntimeManager(store), PendingWithdrawalBootstrap(),
+    )
+
+    with pytest.raises(AccountNotEligible, match="withdrawal_review_pending"):
+        asyncio.run(service.prepare_new_order("u1"))
 
 def test_bootstrap_service_hydrates_atomically_and_ignores_later_queue_items(
     tmp_path: Path,
