@@ -256,7 +256,8 @@ class OrderProcessor:
         return ProcessingResult(updated, (cancelled,), (OrderTransition(cancelled, "manual_cancel"),))
 
     def modify_protection(
-        self, *, order: Order, stop_loss: Decimal | None, take_profit: Decimal | None
+        self, *, snapshot: Mapping[str, Any], order: Order,
+        stop_loss: Decimal | None, take_profit: Decimal | None
     ) -> ProcessingResult:
         if order.status not in {"open", "pending"}:
             raise ValueError("terminal_order_cannot_be_modified")
@@ -272,7 +273,7 @@ class OrderProcessor:
             order, stop_loss=stop_loss, take_profit=take_profit, version=order.version + 1
         )
         return ProcessingResult(
-            {}, (modified,), (OrderTransition(modified, "protection_modified"),)
+            dict(snapshot), (modified,), (OrderTransition(modified, "protection_modified"),)
         )
 
     def close_order(
