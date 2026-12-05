@@ -3,7 +3,7 @@
 Status: implemented and applied to live Supabase on 2026-12-05/06. The
 existing financial queue and withdrawal invariants are preserved; no tables or
 columns were added. The new RPC and Engine adapter passed the real PostgREST
-financial smoke test (run 47569885728); expanded local-first rejection, insufficient-balance, orphan-transaction, and tampered-amount cases passed in PostgREST run 47569885728.
+financial smoke test (run 47570828448); expanded local-first rejection, insufficient-balance, orphan-transaction, and tampered-amount cases passed in PostgREST run 47570828448.
 
 ## Ownership boundary
 
