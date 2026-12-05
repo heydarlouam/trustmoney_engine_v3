@@ -184,7 +184,7 @@ class PriceFeedClient:
                 if stored_quote is not None:
                     try:
                         self._on_quote(stored_quote)
-                    except Exception as exc:  # noqa: BLE001 - callback failures must be observable
+                    except Exception as exc:
                         logger.exception(
                             "price_feed_quote_callback_failed",
                             extra={"error_type": type(exc).__name__},
