@@ -134,6 +134,8 @@ def create_app(
                     if report["ready"] is True:
                         break
                     await asyncio.sleep(0.1)
+            if financial_worker is not None:
+                await financial_worker.start()
             if intake_worker is not None:
                 await intake_worker.start()
             yield
@@ -143,9 +145,13 @@ def create_app(
                     await intake_worker.stop()
             finally:
                 try:
-                    if outbox_dispatcher is not None:
-                        await outbox_dispatcher.stop()
+                    if financial_worker is not None:
+                        await financial_worker.stop()
                 finally:
+                    try:
+                        if outbox_dispatcher is not None:
+                            await outbox_dispatcher.stop()
+                    finally:
                     try:
                         if price_client is not None:
                             await price_client.stop()
