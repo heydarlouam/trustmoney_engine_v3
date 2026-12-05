@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from threading import RLock
 
 from trustmoney_engine.domain import MarketQuote
@@ -26,7 +26,7 @@ class MarketState:
             quote = self._quotes.get(symbol)
         if quote is None:
             raise KeyError("quote_missing")
-        validate_quote_freshness(quote, self.max_age_seconds, now or datetime.now(timezone.utc))
+        validate_quote_freshness(quote, self.max_age_seconds, now or datetime.now(UTC))
         return quote
 
     def readiness(self, required_symbols: set[str]) -> tuple[bool, list[str]]:

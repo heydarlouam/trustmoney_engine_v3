@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
@@ -22,4 +23,5 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    settings_factory: Callable[..., Settings] = Settings
+    return settings_factory()
