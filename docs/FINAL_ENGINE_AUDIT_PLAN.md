@@ -65,7 +65,7 @@ See `docs/MARKET_STATE_CONTRACT.md`.
 - Latest PostgREST HTTP integration: run `47568594793` — Supabase-owned financial
   apply, retry, idempotency, and cleanup passed.
 - Supabase live migration count: 26.
-- SQL migration files in repository: 10; exact original source files still missing: 16.
+- SQL migration files in repository: 11; exact original source files still missing: 16.
 - Post-test disposable row counts: profiles 0, trading_accounts 0, orders 0,
   transactions 0, financial_events 0, order_events 0, liquidation_events 0,
   balance_history 0, wallets 0. Instruments remains at seven.
@@ -137,7 +137,7 @@ RPC in a separate reviewed migration.
 - A fresh Supabase warning-threshold scan found one warning:
   Auth leaked-password protection is disabled. Review the impact and obtain
   approval before changing this Auth setting.
-- Re-run Supabase security/performance/health advisors after migrations 22–25.
+- Re-run Supabase security/performance/health advisors after migrations 22–27.
 - Recover the 16 missing original SQL migration sources verbatim from the original
   development checkout, backups, Time Machine, archives, or authoritative CI
   artifacts. Do not invent historical SQL.
