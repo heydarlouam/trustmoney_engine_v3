@@ -57,7 +57,7 @@ Live `list_migrations` verification returned 20 registered migrations:
 ## Pending source migration — not applied
 
 - `20261205115000_withdrawal_review_policy_v2.sql` is committed in the repository but is not included in the 20 live registered migrations listed above.
-- It replaces three existing functions only (`private.request_withdrawal_v1`, `private.admin_review_transaction_v1`, and `public.engine_complete_financial_event_v1`); it creates no tables or indexes.
+- It replaces four existing functions only (`private.request_withdrawal_v1`, `private.admin_review_transaction_v1`, `private.admin_retry_failed_financial_event_v1`, and `public.engine_complete_financial_event_v1`); it creates no tables or indexes.
 - The full migration was executed inside an explicit BEGIN/ROLLBACK SQL validation transaction. PostgreSQL accepted all three function definitions and the transaction was rolled back, so the live functions and data remain unchanged.
 - Apply it only after explicit approval, then verify the live function definitions, grants, request/rejection flatness checks, and idempotent refund behavior.
 
