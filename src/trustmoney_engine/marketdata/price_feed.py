@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
@@ -218,9 +218,11 @@ class PriceFeedClient:
             local_time = local_received_at or self._clock()
             if local_time.tzinfo is None or local_time.utcoffset() is None:
                 raise PriceFeedPayloadError("engine_receive_time_must_be_timezone_aware")
-            self.state.set_market_state(
-                quote.symbol, "open", checked_at=quote.received_at,
-            )
+            if self.state.market_status(quote.symbol) != "open":
+                self.state.set_market_state(
+                    quote.symbol, "open",
+                    checked_at=quote.received_at - timedelta(microseconds=1),
+                )
             accepted = self.state.update(quote, local_received_at=local_time)
             if not accepted:
                 logger.warning("price_feed_drop_out_of_order_tick", extra={"symbol": quote.symbol})
