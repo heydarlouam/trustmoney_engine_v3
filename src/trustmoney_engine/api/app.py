@@ -19,8 +19,8 @@ from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.process_lock import SQLiteProcessLock
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
-from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.financial import FinancialEventWorker
+from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.intake import OrderIntakeWorker
 from trustmoney_engine.trading.market_loop import AccountMarketProcessor
 from trustmoney_engine.trading.outbox import OutboxDispatcher
