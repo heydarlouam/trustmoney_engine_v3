@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Protocol
@@ -109,6 +110,40 @@ class OrderIntakeWorker:
         self.processor = processor
         self.quotes = quotes
         self.instruments = dict(instruments)
+        self._task: asyncio.Task[None] | None = None
+        self._stopping = False
+
+    @property
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def start(self, poll_interval_seconds: float = 0.25) -> None:
+        if poll_interval_seconds <= 0:
+            raise ValueError("intake_poll_interval_must_be_positive")
+        if self.is_running:
+            raise RuntimeError("order_intake_worker_already_started")
+        self._stopping = False
+        self._task = asyncio.create_task(
+            self.run(poll_interval_seconds), name="trustmoney-order-intake"
+        )
+
+    async def stop(self) -> None:
+        self._stopping = True
+        task = self._task
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self._task = None
+
+    async def run(self, poll_interval_seconds: float = 0.25) -> None:
+        while not self._stopping:
+            result = await self.process_batch()
+            if result["claimed"] == 0:
+                await asyncio.sleep(poll_interval_seconds)
 
     async def process_batch(self, batch_size: int = 10) -> dict[str, int]:
         claimed = self.store.claim_intake(batch_size=batch_size)
@@ -199,14 +234,22 @@ class OrderIntakeWorker:
         account_version, previous_local_version = self.store.account_versions(user_id)
         next_local_version = previous_local_version + 1
         order_data = _order_to_dict(changed_order)
+        numeric_snapshot = {
+            key: (None if value is None else Decimal(str(value)))
+            for key, value in decision.account_snapshot.items()
+            if key in {
+                "balance", "equity", "floating_pnl", "used_margin",
+                "free_margin", "pending_margin", "margin_level",
+            }
+        }
         sync_payload = {
             "request_id": request_id,
-            "operation": operation,
+            "event_type": operation,
             "user_id": user_id,
             "account_id": account_id,
             "expected_account_version": account_version,
             "local_version": next_local_version,
-            "account_snapshot": decision.account_snapshot,
+            "account_snapshot": numeric_snapshot,
             "order": order_data,
             "reason": decision.transitions[0].reason,
         }

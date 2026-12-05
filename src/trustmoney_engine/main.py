@@ -8,4 +8,6 @@ app = create_app(
     price_feed_url=settings.price_feed_ws_url,
     price_staleness_seconds=settings.price_staleness_seconds,
     price_startup_timeout_seconds=settings.price_startup_timeout_seconds,
+    supabase_url=settings.supabase_url,
+    supabase_service_role_key=settings.supabase_service_role_key,
 )

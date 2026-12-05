@@ -12,8 +12,8 @@ from trustmoney_engine.marketdata.state import MarketState
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.calculations import validate_quote_freshness
-from trustmoney_engine.trading.intake import _order_from_dict, _order_to_dict
 from trustmoney_engine.trading.instruments import INSTRUMENTS
+from trustmoney_engine.trading.intake import _order_from_dict, _order_to_dict
 from trustmoney_engine.trading.processor import OrderProcessor
 
 logger = logging.getLogger(__name__)
@@ -256,17 +256,38 @@ class AccountMarketProcessor:
                 for index, transition in enumerate(decision.transitions):
                     request_id = str(uuid4())
                     is_pending_fill = transition.reason == "pending_filled"
-                    operation = "pending_fill" if is_pending_fill else transition.reason
+                    rpc_event_type = {
+                        "pending_filled": "pending_fill",
+                        "pending_fill_insufficient_margin": "reject_pending_order",
+                        "stop_loss": "close_order",
+                        "take_profit": "close_order",
+                        "manual_close": "close_order",
+                        "manual_cancel": "cancel_order",
+                        "protection_modified": "modify_order",
+                        "market_opened": "place_order",
+                        "pending_accepted": "place_order",
+                    }.get(transition.reason)
+                    if rpc_event_type is None:
+                        raise ValueError("unsupported_market_transition_sync")
                     event_type = "sync_pending_fill" if is_pending_fill else "sync_order"
                     order_payload = _order_to_dict(transition.order)
+                    transition_snapshot = transition.account_snapshot or decision.account_snapshot
+                    numeric_snapshot = {
+                        key: (None if value is None else Decimal(str(value)))
+                        for key, value in transition_snapshot.items()
+                        if key in {
+                            "balance", "equity", "floating_pnl", "used_margin",
+                            "free_margin", "pending_margin", "margin_level",
+                        }
+                    }
                     sync_payload = {
                         "request_id": request_id,
-                        "operation": operation,
+                        "event_type": rpc_event_type,
                         "user_id": user_id,
                         "account_id": transition.order.account_id,
                         "expected_account_version": account_version + pending_sync_count + index,
                         "local_version": local_version + index + 1,
-                        "account_snapshot": decision.account_snapshot,
+                        "account_snapshot": numeric_snapshot,
                         "order": order_payload,
                         "reason": transition.reason,
                     }

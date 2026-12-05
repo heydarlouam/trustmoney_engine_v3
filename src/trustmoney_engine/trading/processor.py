@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 from trustmoney_engine.domain import Instrument, MarketQuote, Order, OrderType, Side
 from trustmoney_engine.trading.calculations import (
@@ -45,6 +46,7 @@ def _snapshot_decimal(snapshot: Mapping[str, Any], field: str) -> Decimal:
 class OrderTransition:
     order: Order
     reason: str
+    account_snapshot: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +111,7 @@ class OrderProcessor:
                 side=side, order_type=order_type, size=size, status="open",
                 leverage=leverage, margin=required_margin, commission=fee,
                 entry_price=entry, stop_loss=stop_loss, take_profit=take_profit,
+                client_request_id=request_id,
             )
             balance = balance - fee
             used_margin += required_margin
@@ -127,6 +130,7 @@ class OrderProcessor:
                 side=side, order_type=order_type, size=size, status="pending",
                 leverage=leverage, margin=required_margin, commission=ZERO,
                 pending_price=pending_price, stop_loss=stop_loss, take_profit=take_profit,
+                client_request_id=request_id,
             )
             new_pending_margin = pending_margin + required_margin
             reason = "pending_accepted"
@@ -186,18 +190,24 @@ class OrderProcessor:
                         margin=ZERO, commission=ZERO, pending_price=None,
                     )
                     updated_orders.append(rejected)
-                    transitions.append(OrderTransition(rejected, "pending_fill_insufficient_margin"))
+                    transitions.append(OrderTransition(
+                        rejected, "pending_fill_insufficient_margin",
+                        self._snapshot(snapshot, balance, floating_total, used_margin, pending_margin),
+                    ))
                     continue
                 opened = self._replace_order(
                     order, status="open", version=order.version + 1,
                     entry_price=entry, margin=required_margin, commission=fee,
-                    pending_price=None,
+                    execution_request_id=str(uuid4()), filled_at=(now or datetime.now(UTC)).isoformat(),
                 )
                 balance -= fee
                 used_margin += required_margin
                 floating_total += unrealized_pnl(order.side, order.size, entry, quote, instrument)
                 updated_orders.append(opened)
-                transitions.append(OrderTransition(opened, "pending_filled"))
+                transitions.append(OrderTransition(
+                    opened, "pending_filled",
+                    self._snapshot(snapshot, balance, floating_total, used_margin, pending_margin),
+                ))
                 continue
 
             current_pnl = unrealized_pnl(
@@ -221,7 +231,10 @@ class OrderProcessor:
             used_margin -= order.margin
             floating_total -= current_pnl
             updated_orders.append(closed)
-            transitions.append(OrderTransition(closed, exit_reason))
+            transitions.append(OrderTransition(
+                closed, exit_reason,
+                self._snapshot(snapshot, balance, floating_total, used_margin, pending_margin),
+            ))
 
         floating_total = sum(
             (
@@ -328,8 +341,8 @@ class OrderProcessor:
         if pending_margin < ZERO:
             raise ValueError("pending_margin_invariant_violation")
         cancelled = self._replace_order(
-            order, status="cancelled", version=order.version + 1, margin=ZERO,
-            pending_price=None,
+            order, status="cancelled", version=order.version + 1,
+            cancel_reason="manual",
         )
         updated = self._snapshot(
             snapshot, _snapshot_decimal(snapshot, "balance"),
@@ -376,7 +389,8 @@ class OrderProcessor:
             raise ValueError("used_margin_invariant_violation")
         closed = self._replace_order(
             order, status="closed", version=order.version + 1,
-            exit_price=exit_price, pnl=realized, margin=ZERO,
+            exit_price=exit_price, pnl=realized, close_reason="manual",
+            closed_at=(now or datetime.now(UTC)).isoformat(),
         )
         balance = _snapshot_decimal(snapshot, "balance") + realized
         floating = _snapshot_decimal(snapshot, "floating_pnl") - current_floating

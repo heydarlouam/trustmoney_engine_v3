@@ -222,6 +222,31 @@ class SQLiteStore:
                 (order_id,user_id,account_id,status,version,encoded_order,now),
             )
 
+    def list_users_requiring_runtime(self) -> list[str]:
+        """Return accounts with active positions or durable work that needs recovery."""
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT DISTINCT a.user_id FROM account_snapshots AS a
+                   WHERE EXISTS (
+                       SELECT 1 FROM orders AS o
+                       WHERE o.user_id=a.user_id AND o.status IN ('open','pending')
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM intake_queue AS q
+                       WHERE q.user_id=a.user_id AND q.status<>'completed'
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM outbox AS o
+                       WHERE o.user_id=a.user_id AND o.status<>'delivered'
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM financial_event_receipts AS f
+                       WHERE f.user_id=a.user_id AND f.state<>'completed'
+                   )
+                   ORDER BY a.user_id"""
+            ).fetchall()
+            return [str(row["user_id"]) for row in rows]
+
     def list_users_with_active_orders(self) -> list[str]:
         with self.reader() as db:
             rows = db.execute(
@@ -438,7 +463,7 @@ class SQLiteStore:
     ) -> None:
         """Atomically commits local decision, account/order state, intake completion and sync outbox."""
         encoded_snapshot = json.dumps(account_snapshot, separators=(",", ":"))
-        encoded_payload = json.dumps(sync_payload, separators=(",", ":"))
+        encoded_payload = _json_dumps(sync_payload)
         with self.transaction() as db:
             existing_outbox = db.execute(
                 "SELECT payload_json FROM outbox WHERE request_id=?", (request_id,)
@@ -596,7 +621,7 @@ class SQLiteStore:
                         request_id,
                         user_id,
                         event_type,
-                        json.dumps(payload, separators=(",", ":")),
+                        _json_dumps(payload),
                         now,
                         now,
                     ),

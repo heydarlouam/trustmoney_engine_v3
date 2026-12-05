@@ -314,7 +314,7 @@ def test_equity_non_positive_liquidates_entire_account_in_one_outbox_event(
     for symbol in (
         "XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30"
     ):
-        bid = D("1989") if symbol == "XAUUSD" else D("100")
+        bid = D(1989) if symbol == "XAUUSD" else D(100)
         ask = bid + D("0.5")
         state.update(
             MarketQuote(symbol, bid, ask, now, now, mid=(bid + ask) / D(2)),
