@@ -26,5 +26,5 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e .
-      - name: Verify deployed Worker and all seven live symbols
+      - name: Verify Engine WebSocket client and live tick stream
         run: python scripts/price_feed_smoke.py
