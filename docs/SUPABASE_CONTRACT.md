@@ -13,8 +13,10 @@ Target project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`).
 - `sync_engine_liquidation_result_v1(p_sync_payload)`: one atomic account-level
   liquidation result.
 - `engine_claim_financial_events_v1`, `engine_renew_financial_event_v1`,
-  `engine_fail_financial_event_v1`, and `engine_complete_financial_event_v1`:
-  delivery/lease/completion lifecycle for the financial queue.
+  `engine_fail_financial_event_v1`, and
+  `engine_apply_financial_event_v1`: delivery/lease and Supabase-owned atomic
+  financial application. The legacy `engine_complete_financial_event_v1` remains
+  temporarily for rollback compatibility; current Engine code does not call it.
 
 All Engine RPCs require the server-side `service_role` key. It must never be
 present in Flutter or Cloudflare Worker code.
@@ -61,18 +63,21 @@ present in Flutter or Cloudflare Worker code.
 - `admin_enqueue_balance_adjustment_v1`: active admin/deputy queues a balance adjustment.
 - `admin_retry_failed_financial_event_v1`: active admin/deputy requeues a failed event.
 
-**Current implementation:** `financial_events` is claimed and processed by the
-Python Engine. The Engine computes the financial delta and submits the expected
-account snapshot; Supabase validates and atomically persists the balance,
-account metrics, transaction state, and receipt.
+**Current implementation:** `financial_events` remains the durable Supabase
+queue. The Engine claims/leases events and checks local-first order intent, but
+does not calculate or submit a balance delta or account snapshot. It calls
+`engine_apply_financial_event_v1` with request ID, worker lease owner, expected
+account version, and (only for a pre-request local order) a rejection reason.
+Supabase locks Account → Transaction → Event, validates the lease and event,
+calculates balance/equity/free margin/margin level, writes balance history and
+transaction status, increments account version only for a balance mutation, and
+stores an idempotent result in one transaction. The authoritative snapshot is
+returned to Engine for SQLite reconciliation.
 
-**Agreed target architecture, not yet implemented:** Supabase RPCs will own
-financial balance mutations. The Engine will remain authoritative for trading
-calculations (PnL, margin, execution, liquidation) and will not be responsible for
-deposit/withdrawal/adjustment balance mutation. Do not remove the current Engine
-financial worker until the replacement RPC lifecycle, idempotency, exact-once
-refund, retry/recovery, and order/liquidation concurrency tests pass over real
-PostgREST HTTP.
+The new RPC is applied as migration `20261205205746`, SECURITY DEFINER with an
+empty search_path, and executable only by `service_role`. The legacy
+`engine_complete_financial_event_v1` remains temporarily for rollback and older
+deployed instances; the current adapter uses only the new RPC.
 
 Direct authenticated writes to accounts, orders, financial events, and transactions
 are not part of this contract.
@@ -85,7 +90,7 @@ are not part of this contract.
   serialization boundary used by Engine order-sync RPCs. Engine also checks
   local-first order-intent timestamps so a previously accepted but unsynchronized
   order cannot slip through.
-- The current Engine worker applies the debit before admin review. Trading is
+- The Supabase apply RPC applies the debit before admin review. Trading is
   allowed after the debit; there is no review-period trading hold.
 - Admin approval is status-only and balance-neutral. It is allowed even if the
   user opened new orders after the withdrawal request.
@@ -112,17 +117,21 @@ current Engine branch until the Worker sends the handshake `marketStates` map,
 
 ## Applied migrations and live tests
 
-Live Supabase has 25 registered migrations. Migrations 22–25 fix financial
-completion request-id references and enable pending-order size/entry-price
-modification. Their exact SQL sources are committed under `supabase/migrations`.
-No new tables were added.
+Live Supabase has 26 registered migrations. Migrations 22–23 fix financial
+completion request-id references; migrations 24–25 enable pending-order
+size/entry-price modification; migration 26 adds the Supabase-owned financial
+apply RPC. Their SQL sources are committed under `supabase/migrations`.
+No new tables or columns were added.
 
 Latest verification:
-- Engine CI: 141 tests passed, Ruff passed, Mypy passed (run 47566423222).
-- PostgREST HTTP smoke: order, pending modification, liquidation, financial
-  lifecycle, retry, idempotency, and cleanup passed (run 47566423225).
-- Post-run disposable row counts: zero profiles, accounts, orders, transactions,
-  financial events, order events, liquidation events, balance history, and wallets.
+- Engine CI: 141 tests passed, Ruff passed, Mypy passed (run 47568599801).
+- PostgREST HTTP smoke using `engine_apply_financial_event_v1`: financial
+  lifecycle, retry, idempotency, and cleanup passed (run 47568594793).
+  Expanded insufficient-balance and local-first rejection cases are in the
+  current workflow run.
+- The latest completed smoke run cleaned its disposable records. Multiple older
+  smoke runs were still executing during the most recent count; final zero-row
+  verification will be repeated after the serialized workflow drains.
 
 ## Ownership rules
 
