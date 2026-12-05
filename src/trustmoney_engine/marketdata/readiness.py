@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from trustmoney_engine.marketdata.price_feed import PriceFeedClient, SUPPORTED_SYMBOLS
+from trustmoney_engine.marketdata.price_feed import SUPPORTED_SYMBOLS, PriceFeedClient
 from trustmoney_engine.marketdata.state import MarketState
 
 REQUIRED_SYMBOLS: Final[frozenset[str]] = SUPPORTED_SYMBOLS
