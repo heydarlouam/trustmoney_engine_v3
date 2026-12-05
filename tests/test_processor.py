@@ -147,3 +147,57 @@ def test_buy_protection_levels_must_be_ordered(
             symbol="XAUUSD", side="buy", order_type="market", size=D("0.10"),
             quote=quote(now), now=now, stop_loss=D("2010"), take_profit=D("2005"),
         )
+
+
+def test_cancel_pending_order_releases_pending_margin(processor: OrderProcessor) -> None:
+    pending = Order(
+        id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
+        side="buy", order_type="limit", size=D("0.10"), status="pending",
+        leverage=300, margin=D("66.66666667"), commission=D(0),
+        pending_price=D("1990"), version=1,
+    )
+    result = processor.cancel_order(
+        snapshot=account(pending_margin="66.66666667"), order=pending
+    )
+    assert result.orders[0].status == "cancelled"
+    assert result.account_snapshot["pending_margin"] == "0"
+    assert result.orders[0].version == 2
+
+
+def test_manual_close_realizes_pnl_and_releases_margin(
+    processor: OrderProcessor, now: datetime
+) -> None:
+    opened = Order(
+        id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
+        side="buy", order_type="market", size=D("0.10"), status="open",
+        leverage=300, margin=D("66.66666667"), commission=D(0),
+        entry_price=D("2000"), version=1,
+    )
+    result = processor.close_order(
+        snapshot=account(used_margin="66.66666667", floating_pnl="100"),
+        order=opened, quote=quote(now, "2010", "2010.5"), now=now,
+    )
+    assert result.orders[0].status == "closed"
+    assert result.orders[0].pnl == D("100.00000000")
+    assert result.account_snapshot["balance"] == "1100.00000000"
+    assert result.account_snapshot["floating_pnl"] == "0E-8"
+    assert result.account_snapshot["used_margin"] == "0E-8"
+
+
+def test_modify_protection_increments_order_version(
+    processor: OrderProcessor,
+) -> None:
+    opened = Order(
+        id="o1", user_id="u1", account_id="a1", symbol="XAUUSD",
+        side="buy", order_type="market", size=D("0.10"), status="open",
+        leverage=300, margin=D("66.66666667"), commission=D(0),
+        entry_price=D("2000"), version=1,
+    )
+    result = processor.modify_protection(
+        snapshot=account(), order=opened,
+        stop_loss=D("1990"), take_profit=D("2020"),
+    )
+    assert result.orders[0].version == 2
+    assert result.orders[0].stop_loss == D("1990")
+    assert result.orders[0].take_profit == D("2020")
+    assert result.account_snapshot["balance"] == "1000"
