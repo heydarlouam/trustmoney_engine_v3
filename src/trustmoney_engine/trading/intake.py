@@ -49,6 +49,14 @@ def _order_from_dict(raw: dict[str, Any]) -> Order:
         stop_loss=_decimal(raw.get("stop_loss"), "stop_loss", optional=True),
         take_profit=_decimal(raw.get("take_profit"), "take_profit", optional=True),
         version=int(raw.get("version", 1)),
+        liquidation_id=raw.get("liquidation_id"),
+        close_reason=raw.get("close_reason"),
+        cancel_reason=raw.get("cancel_reason"),
+        reject_reason=raw.get("reject_reason"),
+        closed_at=raw.get("closed_at"),
+        filled_at=raw.get("filled_at"),
+        execution_request_id=raw.get("execution_request_id"),
+        client_request_id=raw.get("client_request_id"),
     )
 
 
@@ -72,6 +80,14 @@ def _order_to_dict(order: Order) -> dict[str, Any]:
         "stop_loss": None if order.stop_loss is None else format(order.stop_loss, "f"),
         "take_profit": None if order.take_profit is None else format(order.take_profit, "f"),
         "version": order.version,
+        "liquidation_id": order.liquidation_id,
+        "close_reason": order.close_reason,
+        "cancel_reason": order.cancel_reason,
+        "reject_reason": order.reject_reason,
+        "closed_at": order.closed_at,
+        "filled_at": order.filled_at,
+        "execution_request_id": order.execution_request_id,
+        "client_request_id": order.client_request_id,
     }
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -12,6 +13,7 @@ from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.calculations import validate_quote_freshness
 from trustmoney_engine.trading.intake import _order_from_dict, _order_to_dict
+from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.processor import OrderProcessor
 
 logger = logging.getLogger(__name__)
@@ -152,6 +154,82 @@ class AccountMarketProcessor:
                     account_quotes[symbol] = quote
                 if not quotes_ready:
                     skipped += 1
+                    continue
+
+                # Equity <= 0 takes precedence over SL/TP and pending fills.
+                provisional_equity = self.processor.current_equity(
+                    snapshot=runtime.account_snapshot,
+                    orders=orders,
+                    quotes=account_quotes,
+                    now=current_time,
+                )
+                if provisional_equity <= 0:
+                    liquidation_quotes: dict[str, MarketQuote] = {}
+                    for symbol in INSTRUMENTS:
+                        quote = quotes.get(symbol)
+                        if quote is None:
+                            quotes_ready = False
+                            break
+                        try:
+                            validate_quote_freshness(
+                                quote, self.processor.quote_staleness_seconds, current_time
+                            )
+                        except ValueError:
+                            quotes_ready = False
+                            break
+                        liquidation_quotes[symbol] = quote
+                    if not quotes_ready:
+                        skipped += 1
+                        continue
+
+                    liquidation_id = str(uuid4())
+                    liquidation_request_id = str(uuid4())
+                    liquidation = self.processor.liquidate_account(
+                        snapshot=runtime.account_snapshot,
+                        orders=orders,
+                        quotes=liquidation_quotes,
+                        liquidation_id=liquidation_id,
+                        now=current_time,
+                    )
+                    if liquidation is None:
+                        raise RuntimeError("liquidation_equity_decision_changed")
+                    account_version, local_version = self.store.account_versions(user_id)
+                    changed_orders = [_order_to_dict(order) for order in liquidation.orders]
+                    numeric_snapshot = {
+                        key: (None if value is None else Decimal(str(value)))
+                        for key, value in liquidation.account_snapshot.items()
+                        if key in {
+                            "balance", "equity", "floating_pnl", "used_margin",
+                            "free_margin", "pending_margin", "margin_level",
+                        }
+                    }
+                    sync_payload = {
+                        "request_id": liquidation_request_id,
+                        "user_id": user_id,
+                        "account_id": str(runtime.account_snapshot["id"]),
+                        "expected_account_version": account_version
+                        + self.store.pending_outbox_count(user_id),
+                        "liquidation_id": liquidation_id,
+                        "orders": changed_orders,
+                        "account_snapshot": numeric_snapshot,
+                    }
+                    did_commit = self.store.commit_liquidation(
+                        user_id=user_id,
+                        account_id=str(runtime.account_snapshot["id"]),
+                        account_snapshot=liquidation.account_snapshot,
+                        expected_account_version=account_version,
+                        expected_local_version=local_version,
+                        new_local_version=local_version + 1,
+                        changed_orders=changed_orders,
+                        request_id=liquidation_request_id,
+                        liquidation_id=liquidation_id,
+                        sync_payload=sync_payload,
+                        now=current_time.isoformat(),
+                    )
+                    if did_commit:
+                        self.runtimes.refresh(user_id)
+                        committed += 1
+                        transitions_count += 1
                     continue
 
                 decision = self.processor.evaluate_quotes(

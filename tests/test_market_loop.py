@@ -284,3 +284,109 @@ def test_tick_sync_version_follows_existing_unresolved_outbox(tmp_path: Path) ->
             "SELECT payload_json FROM outbox WHERE request_id<>'prior-sync'"
         ).fetchone()
     assert json.loads(event["payload_json"])["expected_account_version"] == 2
+
+
+def test_equity_non_positive_liquidates_entire_account_in_one_outbox_event(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account.update({
+        "balance": "100.00000000",
+        "equity": "100.00000000",
+        "used_margin": "66.66666667",
+        "pending_margin": "6.66666667",
+        "free_margin": "26.66666666",
+        "margin_level": "150.00000000",
+    })
+    opened = _open_order()
+    pending = _open_order(
+        id="p1", status="pending", order_type="limit", margin="6.66666667",
+        commission="0", pending_price="2000", entry_price=None,
+    )
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=opened, snapshot=account
+    )
+    store.save_order(
+        "p1", "u1", "a1", "pending", 1, pending, datetime.now(UTC).isoformat()
+    )
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    for symbol in (
+        "XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30"
+    ):
+        bid = D("1989") if symbol == "XAUUSD" else D("100")
+        ask = bid + D("0.5")
+        state.update(
+            MarketQuote(symbol, bid, ask, now, now, mid=(bid + ask) / D(2)),
+            local_received_at=now,
+        )
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_accounts"] == 1
+    assert result["committed_transitions"] == 1
+    saved = store.load_account("u1")
+    assert saved is not None
+    assert saved["balance"] == "-10.00000000"
+    assert saved["equity"] == "-10.00000000"
+    assert saved["floating_pnl"] == "0.00000000"
+    assert saved["used_margin"] == "0.00000000"
+    assert saved["pending_margin"] == "0.00000000"
+    assert saved["liquidation_status"] == "liquidated"
+    with store.reader() as db:
+        rows = db.execute(
+            "SELECT event_type,payload_json FROM outbox ORDER BY outbox_id"
+        ).fetchall()
+        terminal = db.execute(
+            "SELECT order_id,status,order_json FROM orders ORDER BY order_id"
+        ).fetchall()
+    assert len(rows) == 1
+    assert rows[0]["event_type"] == "sync_liquidation"
+    payload = json.loads(rows[0]["payload_json"])
+    assert isinstance(payload["account_snapshot"]["balance"], (int, float))
+    assert {item["status"] for item in payload["orders"]} == {"closed", "cancelled"}
+    assert {item["close_reason"] for item in payload["orders"] if item["status"] == "closed"} == {"liquidation"}
+    assert {item["cancel_reason"] for item in payload["orders"] if item["status"] == "cancelled"} == {"liquidation"}
+    assert len(terminal) == 2
+
+    store.acknowledge_outbox(
+        payload["request_id"],
+        now.isoformat(),
+        {
+            "request_id": payload["request_id"],
+            "account_status": "liquidated",
+            "liquidation_id": payload["liquidation_id"],
+            "account_version": 2,
+        },
+    )
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM orders").fetchone()[0] == 0
+        assert db.execute(
+            "SELECT status FROM outbox WHERE request_id=?",
+            (payload["request_id"],),
+        ).fetchone()["status"] == "delivered"
+
+
+def test_critical_equity_waits_for_all_seven_fresh_quotes_before_liquidation(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account.update({
+        "balance": "100.00000000",
+        "equity": "100.00000000",
+        "used_margin": "66.66666667",
+        "free_margin": "33.33333333",
+        "margin_level": "150.00000000",
+    })
+    store, _, state, market_processor = _setup(tmp_path, snapshot=account)
+    now = datetime.now(UTC)
+    state.update(_quote(now, "1989", "1989.5"), local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_accounts"] == 0
+    assert result["skipped_accounts"] == 1
+    assert store.load_account("u1") == account
+    assert store.list_active_orders("u1")[0]["status"] == "open"
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
