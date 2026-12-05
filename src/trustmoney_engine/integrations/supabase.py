@@ -41,7 +41,7 @@ def _require_object(value: Any, error_code: str) -> dict[str, Any]:
 
 def _require_object_list(value: Any, error_code: str) -> list[dict[str, Any]]:
     if not isinstance(value, list):
-        raise ValueError(error_code)
+        raise TypeError(error_code)
     return [_require_object(item, error_code) for item in value]
 
 
