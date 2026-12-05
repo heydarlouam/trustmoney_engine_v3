@@ -229,3 +229,12 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - SQLite remains the durable authority. WAL permits concurrent readers; write transactions remain serialized by SQLite's transaction locking. This change does not claim parallel SQLite writes or permit multiple Engine processes.
 - Added deterministic tests proving two different users can process intake concurrently, two independent Financial Events can be processed concurrently, and two account market evaluations execute on separate OS threads. Existing same-user locks and FIFO rules remain in force.
 - No Cloudflare Worker changes and no new Supabase tables. The already-applied `financial_event_exhausted_lease_recovery_v1` migration is now recorded in the repository under `supabase/migrations/20261205102112_financial_event_exhausted_lease_recovery_v1.sql`.
+
+
+## Bounded concurrency capacity stress test — 2026-12-05
+
+- Added a deterministic SQLite-backed stress test with 32 simultaneously active accounts and three open orders per account (96 open orders total).
+- The test runs real quote-driven account valuation through the production AccountMarketProcessor with a configured concurrency limit of eight. A reusable thread barrier forces four full cohorts to overlap, proving the configured worker capacity is reached without depending on timing-based throughput assertions.
+- Every account must commit exactly one updated snapshot, preserve all three active orders, calculate the expected aggregate floating PnL/equity, and advance its local version exactly once.
+- The test verifies observed worker-thread concurrency, that all worker calls have drained, SQLite PRAGMA integrity_check returns ok, all 32 snapshots and 96 open orders remain present, and no Outbox events are created for floating-PnL-only updates.
+- This is a deterministic application-level capacity/concurrency test, not a production-scale throughput benchmark. SQLite write transactions remain serialized; it does not establish multi-process or multi-host safety.
