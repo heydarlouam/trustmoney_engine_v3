@@ -20,9 +20,6 @@ SNAPSHOT_FIELDS = (
     "balance", "equity", "floating_pnl", "used_margin",
     "free_margin", "pending_margin", "margin_level",
 )
-WITHDRAWAL_EVENTS = {
-    "withdrawal_request", "withdrawal_approval", "withdrawal_rejection",
-}
 WITHDRAWAL_REQUEST_EVENT = "withdrawal_request"
 
 
