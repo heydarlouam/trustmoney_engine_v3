@@ -168,6 +168,9 @@ class FinancialEventWorker:
                     int(completion["p_expected_account_version"]),
                     completion["p_account_snapshot"], result,
                     datetime.now(UTC).isoformat(),
+                    version_increment=(
+                        0 if receipt["event_type"] == "withdrawal_approval" else 1
+                    ),
                 )
                 self.runtimes.invalidate(receipt["user_id"])
             return 1
@@ -342,6 +345,7 @@ class FinancialEventWorker:
             int(completion["p_expected_account_version"]),
             completion["p_account_snapshot"], result,
             datetime.now(UTC).isoformat(),
+            version_increment=(0 if event_type == "withdrawal_approval" else 1),
         )
         try:
             self.runtimes.refresh(user_id)
@@ -468,7 +472,10 @@ class FinancialEventWorker:
             result.get("request_id") != request_id
             or result.get("event_type") != event_type
             or result.get("outcome") != outcome
-            or result.get("account_version") != expected_version + 1
+            or result.get("account_version") != (
+                expected_version if event_type == "withdrawal_approval"
+                else expected_version + 1
+            )
             or result.get("account_snapshot") != expected_snapshot
         ):
             raise ValueError("financial_event_ack_mismatch")
