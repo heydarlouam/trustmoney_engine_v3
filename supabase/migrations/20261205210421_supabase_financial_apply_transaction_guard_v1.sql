@@ -111,7 +111,9 @@ BEGIN
         v_balance_changed := true;
 
       WHEN 'deposit_rejection' THEN
-        IF v_tx.type <> 'deposit' OR v_tx.status <> 'pending'
+        IF v_event.transaction_id IS NULL
+           OR v_tx.type IS DISTINCT FROM 'deposit'
+           OR v_tx.status IS DISTINCT FROM 'pending'
            OR v_amount <= 0 OR p_reject_reason IS NOT NULL THEN
             RAISE EXCEPTION 'Deposit rejection state is invalid';
         END IF;
