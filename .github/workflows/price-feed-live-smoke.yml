@@ -1,11 +1,8 @@
 name: Live Price Worker Smoke Test
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/price_feed_smoke.py"
-      - ".github/workflows/price-feed-live-smoke.yml"
+  schedule:
+    - cron: "30 14 * * 1-5"
   workflow_dispatch:
 
 permissions:
