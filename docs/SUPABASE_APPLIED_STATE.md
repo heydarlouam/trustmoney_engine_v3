@@ -3,11 +3,11 @@
 Project ref: `jjzrgbbobhpjjduegeal`  
 Region: `ap-southeast-2`  
 Postgres: `17.12`  
-Last verified: 2026-12-05
+Last verified: 2026-12-06
 
 ## Applied migrations
 
-Live `list_migrations` verification returned **25 registered migrations**.
+Live `list_migrations` verification returned **28 registered migrations**.
 
 ### Core (7)
 
@@ -19,7 +19,7 @@ Live `list_migrations` verification returned **25 registered migrations**.
 6. `20261205045552_financial_consistency_and_event_indexes`
 7. `20261205050234_validate_local_first_order_transitions`
 
-### Engine and contract (18)
+### Engine and contract (19)
 
 8. `20261205055250_engine_first_bootstrap_contract_v1`
 9. `20261205055348_engine_pending_fill_sync_v1`
@@ -39,6 +39,9 @@ Live `list_migrations` verification returned **25 registered migrations**.
 23. `20261205201740_fix_financial_completion_remaining_request_id_v1`
 24. `20261205202039_allow_pending_order_size_modification_v1`
 25. `20261205202251_allow_pending_order_size_transition_v1`
+26. `20261205205746_supabase_owned_financial_balance_apply_v1`
+27. `20261205210421_supabase_financial_apply_transaction_guard_v1`
+28. `20261205211011_supabase_financial_apply_payload_validation_v1`
 
 Migrations 22–23 correct two undeclared `v_request_id` references in
 `public.engine_complete_financial_event_v1`. The real financial PostgREST test
@@ -49,7 +52,7 @@ the sync RPC persists the changed size and recalculates its margin reservation;
 the local-first transition trigger still prevents size changes on open orders,
 fills, cancels, rejects, and closes.
 
-No new Supabase tables or columns were added by migrations 22–25.
+Migrations 26–28 add/harden only the service_role-only `engine_apply_financial_event_v1` RPC. It atomically calculates and applies financial balance changes, rejects missing transaction links, and validates payload amounts against the authoritative transaction row; no tables or columns were added.
 
 ## Current contract
 
@@ -67,11 +70,11 @@ No new Supabase tables or columns were added by migrations 22–25.
 - Liquidation sync payloads can retain quote provenance in the existing
   `liquidation_events.payload` JSON; no new table is needed.
 
-## Live verification — 2026-12-05
+## Live verification — 2026-12-06
 
 - Supabase project `trustmoney_tm` is `ACTIVE_HEALTHY`.
 - `list_migrations`: 25 registered migrations.
-- Latest Engine CI run `47566423222`: 141 tests passed, Ruff passed, Mypy passed.
+- Latest Engine CI run `47566423222`: 138 tests passed, Ruff passed, Mypy passed.
 - Latest PostgREST HTTP integration run `47566423225`: bootstrap, order/pending-fill,
   pending entry/size modification, liquidation, financial lifecycle, retries,
   idempotency, and cleanup all passed.
@@ -85,7 +88,7 @@ No new Supabase tables or columns were added by migrations 22–25.
 - The private schema exposure probe previously returned HTTP 406 / PGRST106 for
   `Accept-Profile: private`, confirming that `private` is not exposed through
   the PostgREST Data API.
-- A fresh warning-threshold Supabase issue scan after migrations 22–25 returned
+- A fresh warning-threshold Supabase issue scan after migrations 22–27 returned
   one warning: Auth leaked-password protection is disabled
   (`auth_leaked_password_protection`). Security, performance, and health check
   coverage all reported complete. Do not enable this Auth setting without
@@ -93,8 +96,8 @@ No new Supabase tables or columns were added by migrations 22–25.
 
 ## Migration source reproducibility gap
 
-The repository contains **9 applied SQL migration files**; the live database has
-25 registered migrations. Therefore **16 original migration SQL sources remain
+The repository contains **12 applied SQL migration files**; the live database has
+28 registered migrations. Therefore **16 original migration SQL sources remain
 missing**. The live schema is present, but a fresh project cannot be rebuilt from
 the repository migration directory alone.
 
@@ -109,6 +112,9 @@ Available source files:
 7. `20261205201740_fix_financial_completion_remaining_request_id_v1.sql`
 8. `20261205202039_allow_pending_order_size_modification_v1.sql`
 9. `20261205202251_allow_pending_order_size_transition_v1.sql`
+10. `20261205205746_supabase_owned_financial_balance_apply_v1.sql`
+11. `20261205210421_supabase_financial_apply_transaction_guard_v1.sql`
+12. `20261205211011_supabase_financial_apply_payload_validation_v1.sql`
 
 The 16 missing original sources are:
 

@@ -117,6 +117,6 @@ class SupabaseEngineClient:
         })
         return _require_object(result, "invalid_fail_financial_event_response")
 
-    async def complete_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]:
-        result = await self.rpc("engine_complete_financial_event_v1", payload)
-        return _require_object(result, "invalid_complete_financial_event_response")
+    async def apply_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        result = await self.rpc("engine_apply_financial_event_v1", payload)
+        return _require_object(result, "invalid_apply_financial_event_response")

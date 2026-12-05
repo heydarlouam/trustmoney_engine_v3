@@ -41,6 +41,11 @@ class FakeFinancialSupabase:
         self.sync_versions: list[int] = []
         self.claim_batch_sizes: list[int] = []
         self.bootstrap_payload: dict[str, Any] | None = None
+        self.store: SQLiteStore | None = None
+        self.results: dict[str, dict[str, Any]] = {}
+
+    def bind_store(self, store: SQLiteStore) -> None:
+        self.store = store
 
     async def claim_financial_events(
         self, worker_id: str, batch_size: int = 10, lease_seconds: int = 60,
@@ -65,18 +70,75 @@ class FakeFinancialSupabase:
         self.failed.append({"request_id": request_id, "error": error})
         return {"request_id": request_id, "status": "pending"}
 
-    async def complete_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def apply_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         self.completed.append(payload)
-        return {
-            "request_id": payload["p_request_id"],
-            "event_type": self.event_types[payload["p_request_id"]],
-            "outcome": payload["p_outcome"],
-            "account_version": payload["p_expected_account_version"] + (
-                0 if self.event_types[payload["p_request_id"]] == "withdrawal_approval" else 1
-            ),
-            "account_snapshot": payload["p_account_snapshot"],
+        request_id = payload["p_request_id"]
+        if request_id in self.results:
+            return {**self.results[request_id], "idempotent": True}
+        if self.store is None:
+            raise AssertionError("fake Supabase store was not bound")
+        user_id = self.event_users[request_id]
+        event_type = self.event_types[request_id]
+        event_payload = self.event_payloads[request_id]
+        current = self.store.load_account(user_id)
+        if current is None:
+            raise AssertionError("fake Supabase account snapshot is missing")
+        balance = Decimal(str(current["balance"]))
+        old_balance = balance
+        amount = Decimal(str(event_payload.get("amount", 0)))
+        delta = Decimal(str(event_payload.get("delta", 0)))
+        outcome = "applied"
+        reason = None
+        reject_reason = payload.get("p_reject_reason")
+        if event_type == "deposit_approval":
+            balance += amount
+        elif event_type == "deposit_rejection":
+            pass
+        elif event_type == "withdrawal_request":
+            if reject_reason:
+                outcome, reason = "rejected", reject_reason
+            elif amount > balance:
+                outcome, reason = "rejected", "insufficient_balance"
+            else:
+                balance -= amount
+        elif event_type == "withdrawal_approval":
+            pass
+        elif event_type == "withdrawal_rejection":
+            balance += amount
+        elif event_type == "balance_adjustment":
+            balance += delta
+        else:
+            raise AssertionError(f"unsupported fake financial event: {event_type}")
+        floating = Decimal(str(current["floating_pnl"]))
+        used = Decimal(str(current["used_margin"]))
+        pending = Decimal(str(current["pending_margin"]))
+        equity = balance + floating
+        free = equity - used - pending
+        margin_level = None if used == 0 else (equity / used * 100).quantize(
+            Decimal("0.00000001")
+        )
+        snapshot = {
+            "balance": balance.quantize(Decimal("0.00000001")),
+            "equity": equity.quantize(Decimal("0.00000001")),
+            "floating_pnl": floating.quantize(Decimal("0.00000001")),
+            "used_margin": used.quantize(Decimal("0.00000001")),
+            "free_margin": free.quantize(Decimal("0.00000001")),
+            "pending_margin": pending.quantize(Decimal("0.00000001")),
+            "margin_level": margin_level,
+            "withdrawal_review_pending": False,
+        }
+        version_increment = int(balance != old_balance)
+        result = {
+            "request_id": request_id,
+            "event_type": event_type,
+            "outcome": outcome,
+            "reason": reason,
+            "account_version": payload["p_expected_account_version"] + version_increment,
+            "account_snapshot": snapshot,
             "idempotent": False,
         }
+        self.results[request_id] = result
+        return result
 
     async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
         if self.bootstrap_payload is None:
@@ -102,6 +164,8 @@ class FakeFinancialSupabase:
         raise AssertionError("not expected")
 
     event_types: ClassVar[dict[str, str]] = {}
+    event_payloads: ClassVar[dict[str, dict[str, Any]]] = {}
+    event_users: ClassVar[dict[str, str]] = {}
 
 
 def _event(
@@ -109,6 +173,8 @@ def _event(
     user_id: str = "u1",
 ) -> dict[str, Any]:
     FakeFinancialSupabase.event_types[request_id] = event_type
+    FakeFinancialSupabase.event_payloads[request_id] = payload
+    FakeFinancialSupabase.event_users[request_id] = user_id
     return {
         "id": f"event-{request_id}",
         "request_id": request_id,
@@ -124,6 +190,7 @@ def _worker(
     store: SQLiteStore, runtimes: RuntimeManager, supabase: FakeFinancialSupabase,
     market_state: Any | None = None,
 ) -> FinancialEventWorker:
+    supabase.bind_store(store)
     return FinancialEventWorker(
         store, runtimes, supabase, market_state or MarketState(5),
         OrderProcessor(INSTRUMENTS), worker_id="test-financial-worker",
@@ -156,7 +223,7 @@ def test_financial_cold_bootstrap_does_not_restore_withdrawal_trading_hold(
     assert final is not None
     assert final["balance"] == Decimal("1005.00000000")
     assert final["withdrawal_review_pending"] is False
-    assert supabase.completed[0]["p_account_snapshot"]["withdrawal_review_pending"] is False
+    assert supabase.completed[0]["p_reject_reason"] is None
 
 def test_deposit_approval_is_applied_once_and_persisted(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
@@ -191,8 +258,8 @@ def test_withdrawal_request_is_rejected_without_negative_balance(tmp_path: Path)
     snapshot = store.load_account("u1")
     assert snapshot is not None
     assert snapshot["balance"] == Decimal("1000.00000000")
-    assert supabase.completed[0]["p_outcome"] == "rejected"
-    assert supabase.completed[0]["p_reason"] == "insufficient_balance"
+    assert supabase.results["f2"]["outcome"] == "rejected"
+    assert supabase.results["f2"]["reason"] == "insufficient_balance"
 
 
 def test_prepared_completion_recovers_after_remote_commit_response_loss(
@@ -204,26 +271,36 @@ def test_prepared_completion_recovers_after_remote_commit_response_loss(
     payload = {"amount": Decimal("5.00")}
     store.record_financial_event("f3", "u1", "deposit_approval", payload, now)
     FakeFinancialSupabase.event_types["f3"] = "deposit_approval"
+    FakeFinancialSupabase.event_payloads["f3"] = payload
+    FakeFinancialSupabase.event_users["f3"] = "u1"
     completion = {
         "p_request_id": "f3",
         "p_worker_id": "previous-worker",
-        "p_outcome": "applied",
-        "p_reason": None,
         "p_expected_account_version": 1,
-        "p_account_snapshot": {
-            "balance": Decimal("1005.00000000"),
-            "equity": Decimal("1005.00000000"),
-            "floating_pnl": Decimal("0.00000000"),
-            "used_margin": Decimal("0.00000000"),
-            "free_margin": Decimal("1005.00000000"),
-            "pending_margin": Decimal("0.00000000"),
-            "margin_level": None,
-        },
+        "p_reject_reason": None,
     }
     store.prepare_financial_event_completion(
         "f3", "u1", "deposit_approval", payload, completion, now,
     )
     supabase = FakeFinancialSupabase()
+    supabase.results["f3"] = {
+        "request_id": "f3",
+        "event_type": "deposit_approval",
+        "outcome": "applied",
+        "reason": None,
+        "account_version": 2,
+        "account_snapshot": {
+            "balance": Decimal("1005.00000000"),
+            "equity": Decimal("1005.00000000"),
+            "floating_pnl": Decimal("0E-8"),
+            "used_margin": Decimal("0E-8"),
+            "free_margin": Decimal("1005.00000000"),
+            "pending_margin": Decimal("0E-8"),
+            "margin_level": None,
+            "withdrawal_review_pending": False,
+        },
+        "idempotent": False,
+    }
     worker = _worker(store, RuntimeManager(store), supabase)
 
     asyncio.run(worker.run_once())
@@ -288,8 +365,7 @@ def test_withdrawal_request_rejects_active_orders_without_closing_them(
     processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
     assert processed == 1
-    assert supabase.completed[0]["p_outcome"] == "rejected"
-    assert supabase.completed[0]["p_reason"] == "withdrawal_active_orders"
+    assert supabase.completed[0]["p_reject_reason"] == "withdrawal_active_orders"
     assert supabase.sync_versions == []
     active = store.list_active_orders("u1")
     assert len(active) == 1
@@ -321,8 +397,7 @@ def test_withdrawal_request_rejects_order_intent_accepted_before_request(
     processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
     assert processed == 1
-    assert supabase.completed[0]["p_outcome"] == "rejected"
-    assert supabase.completed[0]["p_reason"] == "withdrawal_active_orders"
+    assert supabase.completed[0]["p_reject_reason"] == "withdrawal_active_orders"
     assert store.load_account("u1")["balance"] == Decimal("1000.00000000")  # type: ignore[index]
 
 
@@ -344,7 +419,7 @@ def test_withdrawal_request_allows_order_intents_accepted_after_registration(
     processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
     assert processed == 1
-    assert supabase.completed[0]["p_outcome"] == "applied"
+    assert supabase.results["withdrawal-before-order-intent"]["outcome"] == "applied"
     assert store.load_account("u1")["balance"] == Decimal("900.00000000")  # type: ignore[index]
 
 
@@ -365,7 +440,7 @@ def test_withdrawal_request_debits_before_admin_review_without_trading_hold(
     assert final is not None
     assert final["balance"] == Decimal("900.00000000")
     assert final["withdrawal_review_pending"] is False
-    assert supabase.completed[0]["p_outcome"] == "applied"
+    assert supabase.results["withdrawal-flat"]["outcome"] == "applied"
 
 
 @pytest.mark.parametrize("event_type", ["withdrawal_approval", "withdrawal_rejection"])
@@ -417,7 +492,7 @@ def test_withdrawal_review_preserves_positions_and_only_rejection_refunds(
     processed = asyncio.run(_worker(store, runtimes, supabase).run_once())
 
     assert processed == 1
-    assert supabase.completed[0]["p_outcome"] == "applied"
+    assert supabase.results["review-preserves-new-order"]["outcome"] == "applied"
     assert [order["id"] for order in store.list_active_orders("u1")] == ["new-position"]
     final = store.load_account("u1")
     assert final is not None
@@ -432,75 +507,62 @@ def test_withdrawal_review_preserves_positions_and_only_rejection_refunds(
 
 
 @pytest.mark.parametrize(
-    ("event_type", "payload", "expected_balance"),
+    ("event_type", "payload", "expected_balance", "version_increment"),
     [
-        ("deposit_rejection", {"amount": Decimal(25)}, Decimal(1000)),
-        ("withdrawal_approval", {"amount": Decimal(100)}, Decimal(1000)),
-        ("withdrawal_rejection", {"amount": Decimal(100)}, Decimal(1100)),
-        ("balance_adjustment", {"delta": Decimal(50)}, Decimal(1050)),
-        ("balance_adjustment", {"delta": Decimal(-25)}, Decimal(975)),
+        ("deposit_rejection", {"amount": Decimal(25)}, Decimal(1000), 0),
+        ("withdrawal_approval", {"amount": Decimal(100)}, Decimal(1000), 0),
+        ("withdrawal_rejection", {"amount": Decimal(100)}, Decimal(1100), 1),
+        ("balance_adjustment", {"delta": Decimal(50)}, Decimal(1050), 1),
+        ("balance_adjustment", {"delta": Decimal(-25)}, Decimal(975), 1),
     ],
 )
-def test_financial_event_balance_transitions(
-    event_type: str, payload: dict[str, Decimal], expected_balance: Decimal,
+def test_supabase_authoritative_financial_transitions(
+    tmp_path: Path,
+    event_type: str,
+    payload: dict[str, Decimal],
+    expected_balance: Decimal,
+    version_increment: int,
 ) -> None:
-    outcome, reason, snapshot = FinancialEventWorker._apply_event(
-        event_type, payload, _account(),
-    )
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    store.save_account("u1", "a1", _account(), 1, datetime.now(UTC).isoformat())
+    event = _event(f"server-{event_type}-{expected_balance}", event_type, payload)
+    supabase = FakeFinancialSupabase([event])
+    worker = _worker(store, RuntimeManager(store), supabase)
 
-    assert outcome == "applied"
-    assert reason is None
+    processed = asyncio.run(worker.run_once())
+
+    assert processed == 1
+    snapshot = store.load_account("u1")
+    assert snapshot is not None
     assert snapshot["balance"] == expected_balance.quantize(Decimal("0.00000001"))
-    assert snapshot["equity"] == expected_balance.quantize(Decimal("0.00000001"))
-    assert snapshot["free_margin"] == expected_balance.quantize(Decimal("0.00000001"))
-    assert snapshot["floating_pnl"] == Decimal("0E-8")
-    assert snapshot["used_margin"] == Decimal("0E-8")
-    assert snapshot["pending_margin"] == Decimal("0E-8")
-    assert snapshot["withdrawal_review_pending"] is False
+    assert store.account_versions("u1")[0] == 1 + version_increment
+    assert supabase.results[event["request_id"]]["account_snapshot"]["balance"] == (
+        expected_balance.quantize(Decimal("0.00000001"))
+    )
 
 
 @pytest.mark.parametrize(
-    ("event_type", "payload", "error"),
+    ("event_type", "payload", "expected_version"),
     [
-        ("deposit_approval", {"amount": Decimal(0)}, "financial_event_amount_invalid"),
-        ("withdrawal_approval", {"amount": Decimal(0)}, "financial_event_amount_invalid"),
-        ("withdrawal_rejection", {"amount": Decimal(-1)}, "financial_event_amount_invalid"),
-        ("balance_adjustment", {"delta": Decimal(0)}, "financial_event_delta_invalid"),
-        ("balance_adjustment", {"delta": Decimal(-1001)}, "financial_event_would_make_balance_negative"),
+        ("deposit_approval", {"amount": Decimal(0)}, 1),
+        ("withdrawal_rejection", {"amount": Decimal(-1)}, 1),
+        ("balance_adjustment", {"delta": Decimal(0)}, 1),
     ],
 )
-def test_invalid_financial_event_amounts_are_rejected(
-    event_type: str, payload: dict[str, Decimal], error: str,
+def test_server_apply_acknowledgement_rejects_invalid_result_shape(
+    event_type: str, payload: dict[str, Decimal], expected_version: int,
 ) -> None:
-    with pytest.raises(ValueError, match=error):
-        FinancialEventWorker._apply_event(event_type, payload, _account())
-
-def test_financial_completion_ack_rejects_snapshot_mismatch() -> None:
-    expected_snapshot = {
-        "balance": Decimal("1005.00000000"),
-        "equity": Decimal("1005.00000000"),
-        "floating_pnl": Decimal("0E-8"),
-        "used_margin": Decimal("0E-8"),
-        "free_margin": Decimal("1005.00000000"),
-        "pending_margin": Decimal("0E-8"),
-        "margin_level": None,
-    }
     result = {
-        "request_id": "f5",
-        "event_type": "deposit_approval",
+        "request_id": "bad-ack",
+        "event_type": event_type,
         "outcome": "applied",
-        "account_version": 2,
-        "account_snapshot": {**expected_snapshot, "balance": Decimal("1004.00000000")},
+        "account_version": expected_version + 1,
+        "account_snapshot": {"balance": Decimal(1000)},
     }
-
     with pytest.raises(ValueError, match="financial_event_ack_mismatch"):
         FinancialEventWorker._validate_ack(
-            result,
-            request_id="f5",
-            event_type="deposit_approval",
-            outcome="applied",
-            expected_version=1,
-            expected_snapshot=expected_snapshot,
+            result, request_id="bad-ack", event_type=event_type,
+            expected_version=expected_version,
         )
 
 

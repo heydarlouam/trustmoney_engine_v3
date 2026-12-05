@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-05  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Working branch: `work/financial-http-acceptance` (not merged to `main`)  
+Working branch: `work/supabase-schema-sync` (PR #4 open; not merged to `main`)  
 Supabase project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
 This document is the current release checklist. It separates completed work,
@@ -61,12 +61,11 @@ See `docs/MARKET_STATE_CONTRACT.md`.
 
 ## 2. Verification evidence
 
-- Latest Engine CI: run `47566423222` — 141 tests passed, Ruff passed, Mypy passed.
-- Latest PostgREST HTTP integration: run `47566423225` — bootstrap, order,
-  pending fill, pending modification, liquidation, financial lifecycle, retry,
-  idempotency, and cleanup passed.
-- Supabase live migration count: 25.
-- SQL migration files in repository: 9; exact original source files still missing: 16.
+- Latest Engine CI: run `47569172005` — 138 tests passed, Ruff passed, Mypy passed.
+- Latest PostgREST HTTP integration: run `47569102742` — Supabase-owned financial
+  apply, retry, idempotency, and cleanup passed.
+- Supabase live migration count: 26.
+- SQL migration files in repository: 11; exact original source files still missing: 16.
 - Post-test disposable row counts: profiles 0, trading_accounts 0, orders 0,
   transactions 0, financial_events 0, order_events 0, liquidation_events 0,
   balance_history 0, wallets 0. Instruments remains at seven.
@@ -92,29 +91,24 @@ and live Supabase integration evidence, not production-readiness approval.
 5. Verify the first tradable quote after reopening triggers pending/SLTP at the
    current bid/ask, not the crossed target price.
 
-### B. Financial balance ownership transfer
+### B. Financial balance ownership transfer — implemented
 
-The current architecture still has the Engine processing `financial_events` and
-applying deposit/withdrawal/adjustment balance deltas. The user has decided the
-target should move financial balance mutation to secure Supabase RPCs while the
-Engine remains authoritative for trading calculations.
+- Applied migrations `20261205205746_supabase_owned_financial_balance_apply_v1`, `20261205210421_supabase_financial_apply_transaction_guard_v1`, and `20261205211011_supabase_financial_apply_payload_validation_v1`.
+- Added service_role-only `engine_apply_financial_event_v1`; Supabase now computes
+  and atomically persists balance, account metrics, transaction state, balance
+  history, event result, and account version.
+- Engine sends only event ID, worker/lease identity, expected account version,
+  and the local-first withdrawal-order rejection fact. It no longer sends a
+  caller-computed financial delta or account snapshot.
+- The current Engine worker remains as queue/lease orchestrator and local-first
+  order gate. The legacy completion RPC remains for rollback compatibility.
+- Real PostgREST HTTP lifecycle/replay tests passed (run 47569102742). Expanded
+  race and insufficient-balance cases are being validated in the current run.
+- No new tables or columns were added.
 
-Required before removing the current Engine financial worker:
-
-- Design atomic Supabase RPCs for deposit, withdrawal debit/refund, approval,
-  rejection, and balance adjustment.
-- Preserve exact-once request/event idempotency and transaction/balance-history
-  atomicity.
-- Serialize safely against order intake, order synchronization, and liquidation.
-- Preserve withdrawal invariants: no Open/Pending orders at request; no Engine
-  auto-close; debit before admin review; approval is balance-neutral; rejection
-  only while flat; refund exactly once; preserve newer orders.
-- Add real HTTP tests for duplicate requests, concurrency/races, retries,
-  crash/recovery, and ambiguous network responses.
-- Keep the existing Engine worker until the new path passes the complete suite.
-
-No new tables should be added unless the design proves an existing structure
-cannot satisfy these requirements and the user approves the change.
+Remaining safeguard: after every deployed Engine instance is upgraded and the
+new RPC path has completed its operational soak, remove the legacy completion
+RPC in a separate reviewed migration.
 
 ### C. Remaining trading/order acceptance
 
@@ -140,10 +134,9 @@ cannot satisfy these requirements and the user approves the change.
 
 - Full code-level review of authentication boundaries, service credentials,
   authorization checks, and all SECURITY DEFINER functions.
-- A fresh Supabase warning-threshold scan found one warning:
-  Auth leaked-password protection is disabled. Review the impact and obtain
-  approval before changing this Auth setting.
-- Re-run Supabase security/performance/health advisors after migrations 22–25.
+- The latest Supabase warning-threshold scan after migrations 26–28 returned no
+  Warning-level issues; no Auth configuration was changed.
+- Re-run Supabase security/performance/health advisors after migrations 22–27.
 - Recover the 16 missing original SQL migration sources verbatim from the original
   development checkout, backups, Time Machine, archives, or authoritative CI
   artifacts. Do not invent historical SQL.
@@ -172,13 +165,18 @@ is scheduled; all-seven live coverage remains unverified.
 
 ## 5. Execution order from here
 
-1. Complete Price Worker market-state contract and end-to-end market-state tests.
-2. Complete Supabase financial balance-ownership design and implementation.
-3. Complete remaining order HTTP/race/history tests.
-4. Run network chaos, crash recovery, sustained load, and operational restore drills.
-5. Recover the 16 original migration sources or establish a clearly labelled
-   canonical baseline.
-6. Complete security review and rerun Supabase advisors.
-7. Run weekday seven-symbol live proof and the complete acceptance suite.
-8. Only after all gates pass, review/merge Engine and separately plan the
+1. Merge PR #4 after the latest Engine and PostgREST checks finish.
+2. Add the GitHub repository secret `SUPABASE_DB_URL` and run the first full
+   schema-only export; review the generated snapshot PR. Daily drift sync then
+   runs at 03:17 UTC.
+3. Obtain write access to `heydarlouam/trustmoney-price-feed`; implement and
+   deploy the market-state protocol, then verify open/closed/reopen and gap
+   execution end-to-end.
+4. Complete remaining order HTTP/race/history tests.
+5. Run network chaos, crash recovery, sustained load, and operational restore drills.
+6. Recover the 16 original migration sources or establish a clearly labelled
+   canonical baseline and prove a clean rebuild on an isolated database.
+7. Complete the code-level security review and rerun Supabase advisors.
+8. Run weekday seven-symbol live proof and the complete acceptance suite.
+9. Only after all gates pass, approve Engine deployment and separately plan the
    Cloudflare Order Worker.

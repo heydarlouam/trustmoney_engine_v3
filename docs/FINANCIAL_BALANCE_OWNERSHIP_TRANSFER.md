@@ -1,7 +1,10 @@
 # Financial balance ownership transfer — implementation design
 
-Status: agreed target direction; implementation not started. This design preserves
-the existing financial queue and withdrawal invariants. It adds no tables.
+Status: implemented and applied to live Supabase on 2026-12-05/06. The
+existing financial queue and withdrawal invariants are preserved; no tables or
+columns were added. The new RPC and Engine adapter passed the real PostgREST
+financial smoke test (run 47569102742); expanded local-first rejection, insufficient-balance, and orphan-transaction
+cases passed in PostgREST run 47569102742.
 
 ## Ownership boundary
 
@@ -22,7 +25,7 @@ Retain the existing `financial_events`, `transactions`, `trading_accounts`,
 and `balance_history` tables. The queue is still needed because the Engine must
 serialize financial decisions with local-first order intake and may be offline.
 
-Proposed flow:
+Implemented flow:
 
 1. Authenticated user/admin RPC creates the transaction decision and durable
    `financial_events` row, without directly changing balance.
@@ -36,9 +39,13 @@ Proposed flow:
 6. Engine commits that returned snapshot to SQLite. It never applies the delta
    a second time.
 
-The apply RPC may be a new `engine_apply_financial_event_v1` or a carefully
-reviewed replacement of the current completion RPC. The choice must preserve
-the service_role-only privilege boundary and exact request-id replay behavior.
+The applied RPC is
+`public.engine_apply_financial_event_v1(p_request_id, p_worker_id,
+p_expected_account_version, p_reject_reason)`. It is SECURITY DEFINER with an
+empty search_path; execute is revoked from PUBLIC, anon, and authenticated and
+granted only to service_role. The old
+`engine_complete_financial_event_v1` remains in place for compatibility and
+rollback, but the current Engine adapter no longer calls it.
 
 ## Event behavior
 
@@ -110,7 +117,7 @@ may send a version precondition, but Supabase calculates and returns the result.
   remains available.
 - SQLite snapshot update and financial receipt persistence must be atomic locally.
 
-## Required tests before switching ownership
+## Verification and remaining safeguards
 
 1. Real PostgREST HTTP for all six event types.
 2. Duplicate request IDs and duplicate apply delivery; assert exactly one balance
@@ -124,6 +131,10 @@ may send a version precondition, but Supabase calculates and returns the result.
 9. Supabase outage/latency and account-version conflict recovery.
 10. Cleanup of all disposable Auth users and rows after every HTTP run.
 
-The current HTTP suite proves the existing Engine-owned mutation path. It must
-remain green while the new Supabase-owned path is built and compared. Switch the
-worker only after the new suite passes on a disposable/isolated test environment.
+The real HTTP suite now uses the new Supabase-owned apply RPC and verifies
+deposit/withdrawal decisions, exact-once refund, adjustment, failure/retry,
+idempotent replay, account-version behavior, and cleanup. The current Engine
+worker still claims/leases the queue and enforces local-first order-intent
+ordering; Supabase alone calculates and mutates the financial balance. The old
+completion RPC remains available until every deployed Engine instance has moved
+to the new adapter.

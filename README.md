@@ -1,8 +1,9 @@
 # TrustMoney Engine V3
 
 TrustMoney Engine V3 is the Python authority for demo-trading decisions, account
-calculations, order lifecycle transitions, liquidation, and currently the
-processing of queued financial events. SQLite is the Engine's durable operational
+calculations, order lifecycle transitions, and liquidation. Supabase owns
+financial balance mutation; the Engine currently orchestrates the durable event
+queue and local-first withdrawal-order checks. SQLite is the Engine's durable operational
 store; Supabase is the bootstrap/synchronization target and source of queued
 user/admin financial events.
 
@@ -33,9 +34,10 @@ user/admin financial events.
   symbols use fresh quotes; closed symbols use their retained last quote. The
   durable liquidation Outbox payload records per-symbol quote provenance and
   timestamps. The Worker must emit market-state events before this can be deployed.
-- **Financial events:** Deposit approval/rejection, withdrawal request/approval/
-  rejection, and balance adjustment processing; claim/lease/fail/complete logic;
-  exact-once refund and prepared-completion recovery.
+- **Financial events:** Supabase computes and atomically applies deposit,
+  withdrawal debit/refund, approval/rejection, and admin adjustments. Engine
+  handles queue claim/lease, local-first withdrawal-order gating, and SQLite
+  reconciliation; exact-once replay is stored by Supabase.
 - **Financial HTTP verification:** Real authenticated PostgREST tests cover
   deposit/withdrawal request and review, debit/refund, adjustment, failed-event
   retry, duplicate request idempotency, completion replay, and cleanup.
@@ -54,7 +56,8 @@ user/admin financial events.
 BiQuote -> Cloudflare Price Worker / Durable Object -> Python Engine
 Flutter -> future Cloudflare Order Worker -> Python Engine API -> SQLite
 Python Engine -> Supabase synchronization
-Supabase financial_events -> Python Engine financial-event worker (current)
+Supabase financial_events -> Engine queue/lease orchestrator ->
+Supabase engine_apply_financial_event_v1 -> SQLite authoritative snapshot
 ```
 
 - Python Engine alone makes trading calculations and execution decisions.
@@ -64,10 +67,9 @@ Supabase financial_events -> Python Engine financial-event worker (current)
 - `order_events` and `liquidation_events` are completed synchronization receipts,
   not inbound work queues.
 - `financial_events` is the current Supabase-to-Engine financial work queue.
-- **Agreed future change, not implemented:** move financial balance mutations to
-  secure Supabase RPCs while retaining Engine authority for trading PnL, margin,
-  execution, and liquidation. Do not remove the current Engine financial worker
-  until the replacement passes real HTTP, idempotency, retry, and concurrency tests.
+- Supabase is the sole authority for financial balance mutation. The legacy
+  completion RPC remains temporarily for rollback compatibility; remove it only
+  after all Engine instances are upgraded and the new path completes an operational soak.
 - SQLite account snapshots remain durable after RAM Runtime eviction. Terminal
   order rows are removed only after matching Supabase acknowledgement.
 - One Engine process per SQLite database is enforced on the same host/local
@@ -75,14 +77,24 @@ Supabase financial_events -> Python Engine financial-event worker (current)
 
 ## Current verification
 
-- Engine CI run `47566423222`: 141 tests passed, Ruff passed, Mypy passed.
+- Engine CI run `47566423222`: 138 tests passed, Ruff passed, Mypy passed.
 - PostgREST HTTP integration run `47566423225`: bootstrap, order, pending fill,
   pending modification, liquidation, financial lifecycle, retry, idempotency,
   and cleanup passed.
-- Supabase live project `trustmoney_tm`: 25 registered migrations.
-- Repository contains 9 applied migration source files; 16 original sources
+- Supabase live project `trustmoney_tm`: 28 registered migrations.
+- Repository contains 12 applied migration source files; 16 original sources
   remain missing. See `docs/SUPABASE_APPLIED_STATE.md`.
 - Post-test disposable row counts are zero; instruments remains at seven.
+
+## Supabase ↔ GitHub synchronization
+
+The live project migration inventory, installed extensions, and generated public
+database types are committed under `supabase/snapshots/`. The scheduled
+schema-only export workflow is documented in
+[`docs/SUPABASE_GITHUB_SYNC.md`](docs/SUPABASE_GITHUB_SYNC.md). Add the GitHub
+repository secret `SUPABASE_DB_URL` to enable the first full schema dump and
+daily drift pull request. The workflow never exports application table rows or
+secrets and never writes to the live database.
 
 ## Release gates still open
 
