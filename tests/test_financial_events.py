@@ -71,7 +71,9 @@ class FakeFinancialSupabase:
             "request_id": payload["p_request_id"],
             "event_type": self.event_types[payload["p_request_id"]],
             "outcome": payload["p_outcome"],
-            "account_version": payload["p_expected_account_version"] + 1,
+            "account_version": payload["p_expected_account_version"] + (
+                0 if self.event_types[payload["p_request_id"]] == "withdrawal_approval" else 1
+            ),
             "account_snapshot": payload["p_account_snapshot"],
             "idempotent": False,
         }
@@ -425,6 +427,8 @@ def test_withdrawal_review_preserves_positions_and_only_rejection_refunds(
     assert final["used_margin"] == Decimal("20.00000000")
     expected_free_margin = Decimal("990.00000000") if event_type == "withdrawal_rejection" else Decimal("890.00000000")
     assert final["free_margin"] == expected_free_margin
+    expected_remote_version = 1 if event_type == "withdrawal_approval" else 2
+    assert store.account_versions("u1") == (expected_remote_version, 2)
 
 
 @pytest.mark.parametrize(
