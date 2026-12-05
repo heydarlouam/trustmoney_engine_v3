@@ -29,19 +29,25 @@ Migrations support_rejected_pending_order_sync_v1, support_pending_order_rejecti
 ## User/admin financial RPCs
 
 - `request_deposit_v1`: authenticated user creates a pending deposit request.
-- `request_withdrawal_v1`: authenticated user creates a withdrawal request and durable `withdrawal_request` event. Engine closes/cancels active orders before final balance validation/debit.
-- `admin_review_transaction_v1`: active admin/deputy queues approval or rejection for Engine application.
+- `request_withdrawal_v1`: authenticated user creates a withdrawal request and durable `withdrawal_request` event only if no Open or Pending order exists. It checks orders and zero margins while holding the account row lock, which serializes with order-sync RPCs. The Engine applies the debit before admin review; it never closes/cancels orders for withdrawal.
+- `admin_review_transaction_v1`: active admin/deputy queues approval or rejection for Engine application. Approval is permitted with active orders and is balance-neutral. Rejection is permitted only with zero Open/Pending orders at the decision point; the function locks Account before Transaction and checks the order set atomically.
 - `admin_enqueue_balance_adjustment_v1`: active admin/deputy queues a balance adjustment.
 - `admin_retry_failed_financial_event_v1`: active admin/deputy requeues a failed financial event.
 
 Direct authenticated writes to accounts, orders, financial events, and transactions are not part of this contract.
 
-## Withdrawal review trading hold — pending bootstrap RPC migration
+## Withdrawal lifecycle invariants
 
-- `withdrawal_request` is processed by the Engine only after all existing open orders are closed and pending orders are cancelled, and their Outbox acknowledgements are confirmed.
-- If the Engine applies the withdrawal debit, it persists `withdrawal_review_pending=true` in its durable SQLite account snapshot. New order intake is blocked until the subsequent `withdrawal_approval` or `withdrawal_rejection` event is completed.
-- Approval leaves balance unchanged; rejection refunds the withdrawn amount. Both review events require the account to remain flat, matching the current `engine_complete_financial_event_v1` invariant.
-- The current live `engine_bootstrap_account_v1` does not yet return `withdrawal_review_pending`. A narrowly scoped function-only migration is required so a cold Engine bootstrap after loss of local SQLite state can detect `transactions.type='withdraw' AND status='pending' AND applied_at IS NOT NULL`, return the flag, and set `can_trade=false`. This migration is pending explicit approval and is not yet applied.
+- A request is refused if even one Open or Pending order exists when the user registers it. The user must close/cancel every order first; Engine does not auto-close or auto-cancel.
+- The request-time check runs under the trading_accounts row lock, the same serialization boundary used by Engine order-sync RPCs. The Engine also checks local-first intake timestamps so an order accepted before the request but not yet synced cannot slip through.
+- The Engine applies the withdrawal debit before admin review. Once that debit is committed, new trading is allowed; there is no trading hold for the duration of admin review.
+- Admin approval is status-only and balance-neutral. It is allowed even if the user has opened new orders after the withdrawal request.
+- Admin rejection is allowed only when no Open or Pending order exists at the instant of the admin decision. The admin RPC checks this under the account row lock. If a local-first order accepted before that decision has not synchronized yet, the Engine detects its earlier intake timestamp and refuses that rejection event rather than refunding under a false flat-account assumption.
+- An order accepted after the admin rejection decision does not invalidate the queued rejection. The Engine refunds the exact debited amount once and preserves any later positions and their margins; it never closes orders during approval/rejection.
+- Financial completion is idempotent by the financial-event receipt. A completed review event cannot apply a second refund.
+
+The function-only migration 20261205115000_withdrawal_review_policy_v2.sql contains these Supabase-side changes. It adds no tables and has passed a rollback-only SQL application/syntax check. It is committed but not yet applied to the live project.
+
 ## Ownership rules
 
 - Order ingress: Flutter -> Cloudflare Order Worker -> Engine HTTP API -> SQLite.
