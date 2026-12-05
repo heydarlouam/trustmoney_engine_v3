@@ -30,6 +30,8 @@ Working branch: `work/financial-http-acceptance` (not merged or deployed).
   transactions, financial_events, order_events, liquidation_events,
   balance_history, and wallets; instruments remains 7.
 - No new Supabase tables or columns were added.
+- Fresh Supabase advisory scan reports one warning: Auth leaked-password
+  protection is disabled. No Auth configuration was changed.
 
 ### Not yet complete
 
