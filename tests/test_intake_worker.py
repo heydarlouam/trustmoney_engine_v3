@@ -187,3 +187,41 @@ def test_worker_waits_for_market_readiness_before_claiming_intents(tmp_path: Pat
         assert status == "completed"
 
     asyncio.run(run())
+
+
+def test_intake_processes_different_users_concurrently(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    import asyncio
+
+    store, _, _, worker = _setup(tmp_path)
+    worker.max_concurrency = 2
+    now = datetime.now(UTC).isoformat()
+    for request_id, user_id in (("r-u1", "u1"), ("r-u2", "u2")):
+        store.accept_request(
+            request_id, user_id, "place_order",
+            {
+                "request_id": request_id, "user_id": user_id, "account_id": f"a-{user_id}",
+                "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+                "order_type": "market", "size": "0.01",
+            },
+            now,
+        )
+
+    active = 0
+    maximum = 0
+
+    async def process_account(item: dict[str, Any]) -> None:
+        nonlocal active, maximum
+        active += 1
+        maximum = max(maximum, active)
+        await asyncio.sleep(0.02)
+        active -= 1
+
+    monkeypatch.setattr(worker, "_process_item_locked", process_account)
+
+    result = asyncio.run(worker.process_batch(batch_size=10))
+
+    assert result == {"claimed": 2, "completed": 2, "retried": 0}
+    assert maximum == 2
