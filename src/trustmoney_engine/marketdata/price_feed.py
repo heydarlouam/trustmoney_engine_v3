@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Callable
+from contextlib import suppress
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Final
+
+from websockets.asyncio.client import connect
+
+from trustmoney_engine.domain import MarketQuote
+from trustmoney_engine.marketdata.state import MarketState
+
+logger = logging.getLogger(__name__)
+
+SUPPORTED_SYMBOLS: Final[frozenset[str]] = frozenset(
+    {"XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30"}
+ )
+EXPECTED_SERVICE: Final[str] = "trustmoney-price-hub"
+EXPECTED_PROVIDER: Final[str] = "BiQuote"
+
+
+class PriceFeedPayloadError(ValueError):
+    """A worker message does not match the documented price-feed contract."""
+
+
+def _decimal(value: object, field: str) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, Decimal):
+        raise PriceFeedPayloadError(f"{field}_must_be_json_number")
+    if not value.is_finite() or value <= 0:
+        raise PriceFeedPayloadError(f"{field}_must_be_finite_positive")
+    return value
+
+
+def _timestamp(value: object, field: str) -> datetime:
+    if not isinstance(value, str):
+        raise PriceFeedPayloadError(f"{field}_must_be_iso8601_string")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise PriceFeedPayloadError(f"{field}_must_be_iso8601") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise PriceFeedPayloadError(f"{field}_must_include_timezone")
+    return parsed.astimezone(UTC)
+
+
+def parse_tick_payload(payload: object) -> MarketQuote:
+    """Parse one BiQuote tick; worker receive time is ordering metadata only."""
+    if not isinstance(payload, dict) or payload.get("type") != "tick":
+        raise PriceFeedPayloadError("message_must_be_tick_object")
+    symbol = payload.get("symbol")
+    if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
+        raise PriceFeedPayloadError("unsupported_symbol")
+    bid = _decimal(payload.get("bid"), "bid")
+    ask = _decimal(payload.get("ask"), "ask")
+    mid = _decimal(payload.get("mid"), "mid")
+    if ask < bid:
+        raise PriceFeedPayloadError("ask_below_bid")
+    if mid < bid or mid > ask:
+        raise PriceFeedPayloadError("mid_outside_bid_ask")
+    received_at = _timestamp(payload.get("receivedAt"), "receivedAt")
+    timestamp_value = payload.get("timestamp")
+    timestamp = received_at if timestamp_value is None else _timestamp(timestamp_value, "timestamp")
+    source = payload.get("source")
+    if source != EXPECTED_PROVIDER:
+        raise PriceFeedPayloadError("unexpected_price_source")
+    return MarketQuote(
+        symbol=symbol,
+        bid=bid,
+        ask=ask,
+        timestamp=timestamp,
+        received_at=received_at,
+        source=source,
+    )
+
+
+class PriceFeedClient:
+    """Reconnectable WebSocket consumer for the Cloudflare Price Worker."""
+
+    def __init__(
+        self,
+        url: str,
+        state: MarketState,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        connect_timeout: float = 10.0,
+        backoff_initial: float = 0.5,
+        backoff_max: float = 30.0,
+    ) -> None:
+        if not url.strip():
+            raise ValueError("price_feed_url_must_not_be_empty")
+        if min(connect_timeout, backoff_initial, backoff_max) <= 0 or backoff_max < backoff_initial:
+            raise ValueError("invalid_price_feed_timing_configuration")
+        self.url = url
+        self.state = state
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._connect_timeout = connect_timeout
+        self._backoff_initial = backoff_initial
+        self._backoff_max = backoff_max
+        self._task: asyncio.Task[None] | None = None
+        self._stopping = False
+        self._connected = False
+        self._handshaken = False
+        self._connection_attempts = 0
+        self._last_error: str | None = None
+
+    @property
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    @property
+    def is_connected(self) -> bool:
+        return self._connected
+
+    @property
+    def is_handshaken(self) -> bool:
+        return self._handshaken
+
+    @property
+    def connection_attempts(self) -> int:
+        return self._connection_attempts
+
+    @property
+    def last_error(self) -> str | None:
+        return self._last_error
+
+    async def start(self) -> None:
+        if self.is_running:
+            raise RuntimeError("price_feed_already_started")
+        self._stopping = False
+        self._task = asyncio.create_task(self._run(), name="trustmoney-price-feed")
+
+    async def stop(self) -> None:
+        self._stopping = True
+        task = self._task
+        if task is None:
+            return
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        self._task = None
+        self._connected = False
+        self._handshaken = False
+
+    def handle_message(self, message: object, *, local_received_at: datetime | None = None) -> bool:
+        """Handle a text frame; return True only for a valid connected handshake."""
+        if not isinstance(message, str):
+            logger.warning("price_feed_drop_non_text_frame")
+            return False
+        try:
+            payload = json.loads(message, parse_float=Decimal, parse_int=Decimal)
+        except (json.JSONDecodeError, RecursionError):
+            logger.warning("price_feed_drop_malformed_json")
+            return False
+        if not isinstance(payload, dict):
+            return False
+        message_type = payload.get("type")
+        if message_type == "connected":
+            valid = payload.get("service") == EXPECTED_SERVICE and payload.get("provider") == EXPECTED_PROVIDER
+            if not valid:
+                logger.error("price_feed_invalid_handshake")
+                return False
+            self._handshaken = True
+            return True
+        if message_type != "tick":
+            return False
+        try:
+            quote = parse_tick_payload(payload)
+            local_time = local_received_at or self._clock()
+            if local_time.tzinfo is None or local_time.utcoffset() is None:
+                raise PriceFeedPayloadError("engine_receive_time_must_be_timezone_aware")
+            accepted = self.state.update(quote, local_received_at=local_time)
+            if not accepted:
+                logger.warning("price_feed_drop_out_of_order_tick", extra={"symbol": quote.symbol})
+        except (PriceFeedPayloadError, ValueError) as exc:
+            logger.warning("price_feed_drop_invalid_tick", extra={"reason": str(exc)})
+        return False
+
+    async def _run(self) -> None:
+        backoff = self._backoff_initial
+        while not self._stopping:
+            self._connection_attempts += 1
+            try:
+                async with connect(self.url, open_timeout=self._connect_timeout) as websocket:
+                    self._connected = True
+                    self._handshaken = False
+                    async for message in websocket:
+                        if self._stopping:
+                            break
+                        local_time = self._clock()
+                        if self.handle_message(message, local_received_at=local_time):
+                            backoff = self._backoff_initial
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._last_error = type(exc).__name__
+                logger.warning(
+                    "price_feed_connection_lost",
+                    extra={"attempt": self._connection_attempts, "error_type": self._last_error},
+                )
+            finally:
+                self._connected = False
+                self._handshaken = False
+            if self._stopping:
+                break
+            try:
+                await asyncio.sleep(backoff)
+            except asyncio.CancelledError:
+                break
+            backoff = min(backoff * 2, self._backoff_max)
