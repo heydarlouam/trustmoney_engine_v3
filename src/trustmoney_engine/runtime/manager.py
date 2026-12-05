@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from threading import RLock
 from typing import Any
@@ -20,7 +21,16 @@ class RuntimeManager:
     def __init__(self, store: SQLiteStore) -> None:
         self.store = store
         self._runtimes: dict[str, AccountRuntime] = {}
+        self._account_locks: dict[str, asyncio.Lock] = {}
         self._lock = RLock()
+
+    def account_lock(self, user_id: str) -> asyncio.Lock:
+        with self._lock:
+            lock = self._account_locks.get(user_id)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._account_locks[user_id] = lock
+            return lock
 
     def get_or_load(self, user_id: str) -> AccountRuntime:
         with self._lock:
