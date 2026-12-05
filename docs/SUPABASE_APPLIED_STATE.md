@@ -54,6 +54,12 @@ Live `list_migrations` verification returned 20 registered migrations:
 - Private implementation functions are SECURITY DEFINER and authenticated-executable because the SECURITY INVOKER public wrappers call them; authorization checks inside those functions are required. The actual Data API exposed-schema configuration for `private` has not yet been independently verified and remains an Engine release gate.
 - No data was modified by this audit.
 
+## Migration source reproducibility gap
+
+- Live Supabase reports 20 registered migrations.
+- The current GitHub repository contains only four SQL migration files: the three rejected-pending-order contract migrations and `financial_event_exhausted_lease_recovery_v1`.
+- Therefore, 16 applied migration SQL sources are missing from the repository. The live schema is present, but a fresh environment cannot be reconstructed from this repository's migration directory alone.
+- Recover the exact original SQL from the original authoring environment or an authoritative schema/migration backup. Do not generate guessed replacement migrations or apply schema changes merely to fill the gap.
 ## Remaining verification
 
 1. Run complete real PostgREST HTTP success-path and idempotency tests for deposit, withdrawal, admin balance adjustment, failed-event retry, and Engine financial claim/renew/complete—not just order/pending-fill/liquidation.
