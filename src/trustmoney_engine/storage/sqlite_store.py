@@ -953,6 +953,30 @@ class SQLiteStore:
                 ).fetchone()
             return bool(row["busy"])
 
+    def has_preexisting_order_intent(self, user_id: str, before: str) -> bool:
+        """Return whether an order intent existed before a financial decision.
+
+        Active local orders are joined to their original intake receipt so an
+        order accepted before the decision remains ordered before it even after
+        a pending fill or other state transition updates the order row.
+        """
+        with self.reader() as db:
+            row = db.execute(
+                """SELECT EXISTS(
+                       SELECT 1 FROM intake_queue
+                       WHERE user_id=? AND operation='place_order'
+                         AND status<>'completed' AND created_at<=?
+                   ) OR EXISTS(
+                       SELECT 1 FROM orders AS o
+                       JOIN intake_queue AS q
+                         ON q.request_id=o.order_id AND q.user_id=o.user_id
+                       WHERE o.user_id=? AND o.status IN ('open','pending')
+                         AND q.operation='place_order' AND q.created_at<=?
+                   ) AS exists_before""",
+                (user_id, before, user_id, before),
+            ).fetchone()
+            return bool(row["exists_before"])
+
     def record_financial_event(
         self, request_id: str, user_id: str, event_type: str,
         payload: dict[str, Any], now: str,
