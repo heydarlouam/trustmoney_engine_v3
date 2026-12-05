@@ -7,13 +7,13 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Final
+from typing import Final, cast
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from trustmoney_engine.domain import MarketQuote
-from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.marketdata.state import MarketState, MarketStatus
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ def parse_tick_payload(payload: object) -> MarketQuote:
 
 
 
-def parse_market_state_payload(payload: object) -> tuple[str, str, datetime]:
+def parse_market_state_payload(payload: object) -> tuple[str, MarketStatus, datetime]:
     if not isinstance(payload, dict) or payload.get("type") != "market_state":
         raise PriceFeedPayloadError("message_must_be_market_state_object")
     symbol = payload.get("symbol")
@@ -94,7 +94,7 @@ def parse_market_state_payload(payload: object) -> tuple[str, str, datetime]:
     if payload.get("source") != EXPECTED_PROVIDER:
         raise PriceFeedPayloadError("unexpected_market_state_source")
     checked_at = _timestamp(payload.get("checkedAt"), "checkedAt")
-    return symbol, status, checked_at
+    return symbol, cast(MarketStatus, status), checked_at
 
 
 class PriceFeedClient:
