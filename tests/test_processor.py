@@ -324,3 +324,17 @@ def test_pending_order_modification_rejects_open_orders(
             order=opened, size=D("0.20"), pending_price=D(1900),
             stop_loss=None, take_profit=None,
         )
+
+
+def test_pending_order_can_be_created_without_live_quote_while_market_is_closed(
+    processor: OrderProcessor,
+) -> None:
+    result = processor.place_order(
+        request_id="pending-closed", user_id="u1", account_id="a1",
+        snapshot=account(), symbol="XAUUSD", side="buy", order_type="limit",
+        size=D("0.10"), quote=None, pending_price=D(1900),
+    )
+    order = result.orders[0]
+    assert order.status == "pending"
+    assert order.pending_price == D(1900)
+    assert order.margin == D("63.33333333")
