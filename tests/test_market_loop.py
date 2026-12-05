@@ -513,3 +513,50 @@ def test_market_shutdown_waits_for_inflight_account_thread(
             raise AssertionError("market_snapshot_cancellation_expected")
 
     asyncio.run(run())
+
+
+def test_liquidation_uses_closed_last_quote_and_persists_price_provenance(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account.update({
+        "balance": "100.00000000",
+        "equity": "100.00000000",
+        "used_margin": "66.66666667",
+        "free_margin": "33.33333333",
+    })
+    store, _, state, market_processor = _setup(tmp_path, snapshot=account)
+    now = datetime.now(UTC)
+    old = now - timedelta(seconds=120)
+    closed_quote = MarketQuote(
+        "XAUUSD", D(1990), D("1990.5"), old, old,
+        mid=D("1990.25"), source="BiQuote",
+    )
+    assert state.update(closed_quote, local_received_at=old)
+    assert state.set_market_state("XAUUSD", "closed", checked_at=now)
+    for symbol in ("XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30"):
+        bid = D(100)
+        ask = D("100.5")
+        quote = MarketQuote(
+            symbol, bid, ask, now, now, mid=(bid + ask) / D(2), source="BiQuote",
+        )
+        assert state.update(quote, local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_accounts"] == 1
+    with store.reader() as db:
+        event = db.execute(
+            "SELECT payload_json FROM outbox WHERE event_type='sync_liquidation'"
+        ).fetchone()
+    assert event is not None
+    payload = json.loads(event["payload_json"])
+    provenance = payload["price_provenance"]["XAUUSD"]
+    assert provenance["market_state"] == "closed"
+    assert provenance["price_basis"] == "last_known_closed_market"
+    assert provenance["bid"] == 1990
+    assert provenance["ask"] == 1990.5
+    assert provenance["quote_timestamp"] == old.isoformat()
+    assert provenance["engine_received_at"] == old.isoformat()
+    assert provenance["source"] == "BiQuote"
+    assert payload["price_provenance"]["BTCUSD"]["price_basis"] == "live_market"
