@@ -256,32 +256,38 @@ class FinancialEventWorker:
     async def _close_orders_for_withdrawal(
         self, request_id: str, user_id: str, event_type: str,
     ) -> None:
-        runtime = self.runtimes.get_or_load(user_id)
-        raw_orders = runtime.active_orders
-        if raw_orders:
+        while True:
+            runtime = self.runtimes.get_or_load(user_id)
+            raw_orders = runtime.active_orders
+            if not raw_orders:
+                break
             orders = [_order_from_dict(item) for item in raw_orders]
             now = datetime.now(UTC)
             quotes = self.market_state.snapshot()
             required = {order.symbol for order in orders if order.status == "open"}
+            quotes_ready = True
             for symbol in required:
                 quote = quotes.get(symbol)
                 if quote is None:
-                    await self._renew_and_wait(request_id)
-                    return await self._close_orders_for_withdrawal(request_id, user_id, event_type)
+                    quotes_ready = False
+                    break
                 try:
                     validate_quote_freshness(
                         quote, self.processor.quote_staleness_seconds, now,
                     )
                 except ValueError:
-                    await self._renew_and_wait(request_id)
-                    return await self._close_orders_for_withdrawal(request_id, user_id, event_type)
+                    quotes_ready = False
+                    break
+            if not quotes_ready:
+                await self._renew_and_wait(request_id)
+                continue
 
             working_snapshot = dict(runtime.account_snapshot)
             changed: list[dict[str, Any]] = []
             sync_events: list[dict[str, Any]] = []
             account_version, local_version = self.store.account_versions(user_id)
             pending_count = self.store.pending_outbox_count(user_id)
-            for index, order in enumerate(orders):
+            for order in orders:
                 if order.status == "open":
                     decision = self.processor.close_order(
                         snapshot=working_snapshot, order=order,
@@ -301,7 +307,6 @@ class FinancialEventWorker:
                 changed_order = _order_to_dict(decision.orders[0])
                 changed.append(changed_order)
                 sync_request_id = str(uuid4())
-                numeric_snapshot = self._numeric_snapshot(working_snapshot)
                 sync_payload = {
                     "request_id": sync_request_id,
                     "event_type": rpc_event_type,
@@ -309,7 +314,7 @@ class FinancialEventWorker:
                     "account_id": str(runtime.account_snapshot["id"]),
                     "expected_account_version": account_version + pending_count + len(sync_events),
                     "local_version": local_version + len(sync_events) + 1,
-                    "account_snapshot": numeric_snapshot,
+                    "account_snapshot": self._numeric_snapshot(working_snapshot),
                     "order": changed_order,
                     "reason": reason,
                 }
@@ -318,20 +323,32 @@ class FinancialEventWorker:
                     "event_type": "sync_order",
                     "payload": sync_payload,
                 })
-            if changed:
-                self.store.commit_market_tick(
-                    user_id=user_id,
-                    account_id=str(runtime.account_snapshot["id"]),
-                    account_snapshot=working_snapshot,
-                    expected_account_version=account_version,
-                    expected_local_version=local_version,
-                    new_local_version=local_version + len(sync_events),
-                    changed_orders=changed,
-                    sync_events=sync_events,
-                    now=now.isoformat(),
-                )
-                self.runtimes.refresh(user_id)
-        await self._wait_for_outbox(request_id)
+            if not changed:
+                raise ValueError("withdrawal_active_order_state_invalid")
+            self.store.commit_market_tick(
+                user_id=user_id,
+                account_id=str(runtime.account_snapshot["id"]),
+                account_snapshot=working_snapshot,
+                expected_account_version=account_version,
+                expected_local_version=local_version,
+                new_local_version=local_version + len(sync_events),
+                changed_orders=changed,
+                sync_events=sync_events,
+                now=now.isoformat(),
+            )
+            self.runtimes.refresh(user_id)
+            # Outbox dispatch is independent and FIFO. Keep the financial event leased
+            # until every order-close ACK has advanced the remote account version.
+            await self._wait_for_outbox(request_id)
+
+        runtime = self.runtimes.refresh(user_id)
+        if runtime.active_orders:
+            raise ValueError("withdrawal_active_orders_remain")
+        if any(
+            self._decimal(runtime.account_snapshot, field) != ZERO
+            for field in ("floating_pnl", "used_margin", "pending_margin")
+        ):
+            raise ValueError("withdrawal_account_margins_not_cleared")
 
     async def _wait_for_outbox(self, request_id: str) -> None:
         while self.store.has_unresolved_outbox(
