@@ -470,3 +470,46 @@ def test_market_tick_processes_independent_accounts_in_parallel_threads(
         "committed_transitions": 0,
     }
     assert len(thread_ids) == 2
+
+
+def test_market_shutdown_waits_for_inflight_account_thread(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    store, _, _, processor = _setup(tmp_path)
+    processor.max_concurrency = 1
+    monkeypatch.setattr(store, "list_users_with_active_orders", lambda: ["u1"])
+    started = threading.Event()
+    release = threading.Event()
+
+    def process_account(
+        user_id: str,
+        quotes: dict[str, MarketQuote],
+        current_time: datetime,
+    ) -> dict[str, int]:
+        started.set()
+        if not release.wait(timeout=2):
+            raise TimeoutError("test_thread_release_timeout")
+        return {
+            "committed_accounts": 1,
+            "skipped_accounts": 0,
+            "committed_transitions": 0,
+        }
+
+    monkeypatch.setattr(processor, "_process_account_snapshot_locked", process_account)
+
+    async def run() -> None:
+        task = asyncio.create_task(processor.process_snapshot({}, now=datetime.now(UTC)))
+        assert await asyncio.to_thread(started.wait, 1)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        assert not task.done()
+        release.set()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("market_snapshot_cancellation_expected")
+
+    asyncio.run(run())
