@@ -61,8 +61,8 @@ See `docs/MARKET_STATE_CONTRACT.md`.
 
 ## 2. Verification evidence
 
-- Latest Engine CI: run `47568599801` — 141 tests passed, Ruff passed, Mypy passed.
-- Latest PostgREST HTTP integration: run `47568594793` — Supabase-owned financial
+- Latest Engine CI: run `47569172005` — 138 tests passed, Ruff passed, Mypy passed.
+- Latest PostgREST HTTP integration: run `47569102742` — Supabase-owned financial
   apply, retry, idempotency, and cleanup passed.
 - Supabase live migration count: 26.
 - SQL migration files in repository: 11; exact original source files still missing: 16.
@@ -102,7 +102,7 @@ and live Supabase integration evidence, not production-readiness approval.
   caller-computed financial delta or account snapshot.
 - The current Engine worker remains as queue/lease orchestrator and local-first
   order gate. The legacy completion RPC remains for rollback compatibility.
-- Real PostgREST HTTP lifecycle/replay tests passed (run 47568594793). Expanded
+- Real PostgREST HTTP lifecycle/replay tests passed (run 47569102742). Expanded
   race and insufficient-balance cases are being validated in the current run.
 - No new tables or columns were added.
 
