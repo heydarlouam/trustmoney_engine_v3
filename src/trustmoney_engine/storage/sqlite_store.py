@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS engine_meta (
 """
 
 
+def _load_json_object(value: str) -> dict[str, Any]:
+    decoded: object = json.loads(value)
+    if not isinstance(decoded, dict) or not all(isinstance(key, str) for key in decoded):
+        raise ValueError("stored_json_object_invalid")
+    return {key: item for key, item in decoded.items()}
+
+
 class SQLiteStore:
     """SQLite durability boundary. Account snapshots survive Runtime eviction."""
 
@@ -210,7 +217,7 @@ class SQLiteStore:
                 previous_payload = json.loads(existing["payload_json"] or "{}")
                 if previous_payload != payload:
                     raise ValueError("request_id_reused_with_different_payload")
-                return json.loads(existing["response_json"])
+                return _load_json_object(existing["response_json"])
             db.execute(
                 "INSERT INTO request_receipts VALUES(?,?,?,?,?,?,?)",
                 (request_id,user_id,operation,"accepted",encoded_response,now,now),
@@ -481,9 +488,13 @@ class SQLiteStore:
             )
             confirmed_version = result.get("account_version")
             if confirmed_version is not None:
+                confirmed_version_int = int(confirmed_version)
+                if confirmed_version_int < 1:
+                    raise ValueError("invalid_confirmed_account_version")
                 db.execute(
-                    "UPDATE account_snapshots SET account_version=?,updated_at=? WHERE user_id=?",
-                    (int(confirmed_version),now,row["user_id"]),
+                    """UPDATE account_snapshots SET account_version=?,updated_at=?
+                       WHERE user_id=? AND account_version < ?""",
+                    (confirmed_version_int,now,row["user_id"],confirmed_version_int),
                 )
             if terminal_status in {"closed","cancelled","rejected"} and order_id:
                 db.execute(
