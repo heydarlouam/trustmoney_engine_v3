@@ -1,6 +1,6 @@
 ## Current execution update — 2026-12-05
 
-Working branch: `work/financial-http-acceptance` (not merged or deployed).
+Working branch: `work/supabase-schema-sync` (PR #4 open; not yet merged).
 
 ### Completed and verified in this pass
 
@@ -9,6 +9,10 @@ Working branch: `work/financial-http-acceptance` (not merged or deployed).
   failed-event retry, duplicate request idempotency, completion replay, and cleanup.
 - Fixed two undeclared `v_request_id` references in
   `engine_complete_financial_event_v1` with applied migrations 22 and 23.
+- Moved financial balance calculation/mutation into the service_role-only
+  `engine_apply_financial_event_v1` RPC (migration 26). Engine now supplies no
+  caller-computed balance delta or snapshot; Supabase returns the authoritative
+  account snapshot. Real HTTP lifecycle/replay test passed.
 - Implemented pending order entry-price/size modification in Engine and Supabase.
   Margin reservation is recalculated, size bounds/step and free margin are checked,
   and open-order size remains immutable.
@@ -22,14 +26,19 @@ Working branch: `work/financial-http-acceptance` (not merged or deployed).
 
 ### Verified evidence
 
-- Engine CI run `47566423222`: 141 tests passed; Ruff and Mypy passed.
-- PostgREST HTTP integration run `47566423225`: success.
-- Live Supabase: 25 registered migrations; 9 migration source files in this repo;
+- Engine CI run `47568599801`: 141 tests passed; Ruff and Mypy passed.
+- PostgREST HTTP integration run `47568594793`: Supabase-owned financial apply,
+  retry, idempotency, and cleanup passed.
+- Live Supabase: 26 registered migrations; 10 migration source files in this repo;
   16 original source files still missing.
 - Post-test read-only counts: zero profiles, trading_accounts, orders,
   transactions, financial_events, order_events, liquidation_events,
   balance_history, and wallets; instruments remains 7.
 - No new Supabase tables or columns were added.
+- A fresh Supabase warning scan still reports Auth leaked-password protection
+  disabled; no Auth setting was changed.
+- GitHub schema snapshot workflow is committed on the branch. Its first full DDL
+  export requires the repository secret `SUPABASE_DB_URL`.
 - Fresh Supabase advisory scan reports one warning: Auth leaked-password
   protection is disabled. No Auth configuration was changed.
 
@@ -38,9 +47,9 @@ Working branch: `work/financial-http-acceptance` (not merged or deployed).
 - The Price Worker repository has not yet been updated to emit `market_state`
   messages and `marketState: "open"` ticks. The current Engine branch is not
   deployable until that Worker contract is implemented and deployed.
-- Financial balance mutation ownership has not yet moved to Supabase. Current
-  Engine financial processing remains in place until the replacement RPC model
-  is implemented and proven.
+- Supabase now owns all financial balance mutations. The Engine still claims and
+  leases the queue and enforces local-first withdrawal ordering; the legacy
+  completion RPC remains temporarily for rollback compatibility.
 - The HTTP suite exercises completion/failure/retry with isolated disposable
   events. It deliberately does not call the global unfiltered claim RPC against
   the live project, to avoid leasing unrelated real-user events. Claim/renew
