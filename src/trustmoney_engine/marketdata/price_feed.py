@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Final
 
 from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
 
 from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.marketdata.state import MarketState
@@ -39,7 +40,7 @@ def _timestamp(value: object, field: str) -> datetime:
     if not isinstance(value, str):
         raise PriceFeedPayloadError(f"{field}_must_be_iso8601_string")
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         raise PriceFeedPayloadError(f"{field}_must_be_iso8601") from None
     if parsed.tzinfo is None or parsed.utcoffset() is None:
@@ -195,7 +196,7 @@ class PriceFeedClient:
                             backoff = self._backoff_initial
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
+            except (OSError, TimeoutError, ValueError, WebSocketException) as exc:
                 self._last_error = type(exc).__name__
                 logger.warning(
                     "price_feed_connection_lost",
