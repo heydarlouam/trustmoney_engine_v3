@@ -106,7 +106,7 @@ The worker is currently an explicitly callable processing service; it is not yet
 - pytest: 69 passed, 2 third-party deprecation warnings.
 - Ruff: passed.
 - Mypy: no issues in 24 source files.
-- CI run: https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47500111229 (branch feature/atomic-liquidation-outbox-recovery, commit 6838b53efeb27c8d3826b27e0104da5f5eaa91b9).
+- Main CI run: https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47500399887 (69 tests, Ruff, Mypy 24 source files; merge commit bb242dfecc9c224850a944d6e4d45e6fa8d3589a). PR #2 merged.
 - Ruff: passed.
 - Mypy: no issues in 23 source files.
 - No Supabase schema, Supabase data, or Cloudflare Worker was changed.
