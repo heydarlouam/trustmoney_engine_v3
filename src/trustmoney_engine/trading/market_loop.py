@@ -186,19 +186,20 @@ class AccountMarketProcessor:
         orders = tuple(_order_from_dict(item) for item in raw_orders)
         required_symbols = {order.symbol for order in orders}
         account_quotes: dict[str, MarketQuote] = {}
+        closed_symbols: set[str] = set()
         quotes_ready = True
         for symbol in required_symbols:
-            quote = quotes.get(symbol)
-            if quote is None:
-                quotes_ready = False
-                break
+            status = self.market_state.market_status(symbol)
             try:
-                validate_quote_freshness(
-                    quote,
-                    self.processor.quote_staleness_seconds,
-                    current_time,
-                )
-            except ValueError:
+                if status == "closed":
+                    quote = self.market_state.get_last_valid(symbol)
+                    closed_symbols.add(symbol)
+                elif status == "open":
+                    quote = self.market_state.get_fresh(symbol, current_time)
+                else:
+                    quotes_ready = False
+                    break
+            except (KeyError, ValueError):
                 quotes_ready = False
                 break
             account_quotes[symbol] = quote
@@ -216,19 +217,23 @@ class AccountMarketProcessor:
             orders=orders,
             quotes=account_quotes,
             now=current_time,
+            closed_symbols=closed_symbols,
         )
         if provisional_equity <= 0:
             liquidation_quotes: dict[str, MarketQuote] = {}
+            liquidation_closed_symbols: set[str] = set()
             for symbol in INSTRUMENTS:
-                quote = quotes.get(symbol)
-                if quote is None:
-                    quotes_ready = False
-                    break
+                status = self.market_state.market_status(symbol)
                 try:
-                    validate_quote_freshness(
-                        quote, self.processor.quote_staleness_seconds, current_time
-                    )
-                except ValueError:
+                    if status == "closed":
+                        quote = self.market_state.get_last_valid(symbol)
+                        liquidation_closed_symbols.add(symbol)
+                    elif status == "open":
+                        quote = self.market_state.get_fresh(symbol, current_time)
+                    else:
+                        quotes_ready = False
+                        break
+                except (KeyError, ValueError):
                     quotes_ready = False
                     break
                 liquidation_quotes[symbol] = quote
@@ -248,6 +253,7 @@ class AccountMarketProcessor:
                 quotes=liquidation_quotes,
                 liquidation_id=liquidation_id,
                 now=current_time,
+                closed_symbols=liquidation_closed_symbols,
             )
             if liquidation is None:
                 raise RuntimeError("liquidation_equity_decision_changed")
@@ -299,6 +305,7 @@ class AccountMarketProcessor:
             orders=orders,
             quotes=account_quotes,
             now=current_time,
+            closed_symbols=closed_symbols,
         )
         old_by_id = {order.id: order for order in orders}
         changed_orders = [
