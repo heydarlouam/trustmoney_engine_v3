@@ -20,6 +20,7 @@ SNAPSHOT_FIELDS = (
     "balance", "equity", "floating_pnl", "used_margin",
     "free_margin", "pending_margin", "margin_level",
 )
+WITHDRAWAL_EVENTS = {"withdrawal_request", "withdrawal_approval", "withdrawal_rejection"}
 WITHDRAWAL_REQUEST_EVENT = "withdrawal_request"
 
 
@@ -227,7 +228,7 @@ class FinancialEventWorker:
                 if self.store.has_unresolved_outbox(user_id):
                     continue
                 runtime = self.runtimes.get_or_load(user_id)
-                if event_type == WITHDRAWAL_REQUEST_EVENT:
+                if event_type in WITHDRAWAL_EVENTS:
                     if runtime.active_orders:
                         raise ValueError("withdrawal_active_orders_remain")
                     if any(
@@ -476,6 +477,11 @@ class FinancialEventWorker:
             floating = ZERO
             used_margin = ZERO
             pending_margin = ZERO
+        snapshot["withdrawal_review_pending"] = (
+            outcome == "applied" if event_type == WITHDRAWAL_REQUEST_EVENT
+            else False if event_type in WITHDRAWAL_EVENTS
+            else bool(snapshot.get("withdrawal_review_pending", False))
+        )
         equity, free_margin, margin_level = account_metrics(
             money(balance), money(floating), money(used_margin), money(pending_margin),
         )
@@ -526,6 +532,10 @@ class FinancialEventWorker:
             if not number.is_finite():
                 raise ValueError(f"financial_snapshot_{field}_invalid")
             result[field] = money(number)
+        marker = snapshot.get("withdrawal_review_pending", False)
+        if not isinstance(marker, bool):
+            raise TypeError("financial_snapshot_withdrawal_review_pending_invalid")
+        result["withdrawal_review_pending"] = marker
         return result
 
     @staticmethod
