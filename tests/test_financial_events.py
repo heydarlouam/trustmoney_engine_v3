@@ -310,7 +310,7 @@ def test_financial_events_for_different_users_are_processed_concurrently(
 ) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     supabase = FakeFinancialSupabase([
-        _event("f-u1", "deposit_approval", {"amount": Decimal("1")}, "u1"),
+        _event("f-u1", "deposit_approval", {"amount": Decimal(1)}, "u1"),
         _event("f-u2", "deposit_approval", {"amount": Decimal("1")}, "u2"),
     ])
     worker = _worker(store, RuntimeManager(store), supabase)
