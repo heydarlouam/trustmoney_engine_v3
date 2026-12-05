@@ -259,12 +259,32 @@ class OrderIntakeWorker:
                     snapshot=runtime.account_snapshot, order=order, quote=quote, now=now
                 )
             elif operation == "modify_order":
-                decision = self.processor.modify_protection(
-                    snapshot=runtime.account_snapshot,
-                    order=order,
-                    stop_loss=_decimal(payload.get("stop_loss"), "stop_loss", optional=True),
-                    take_profit=_decimal(payload.get("take_profit"), "take_profit", optional=True),
+                stop_loss = (
+                    _decimal(payload.get("stop_loss"), "stop_loss", optional=True)
+                    if "stop_loss" in payload else order.stop_loss
                 )
+                take_profit = (
+                    _decimal(payload.get("take_profit"), "take_profit", optional=True)
+                    if "take_profit" in payload else order.take_profit
+                )
+                if "size" in payload or "pending_price" in payload:
+                    decision = self.processor.modify_pending_order(
+                        snapshot=runtime.account_snapshot,
+                        order=order,
+                        size=_decimal(payload.get("size"), "size", optional=True),
+                        pending_price=_decimal(
+                            payload.get("pending_price"), "pending_price", optional=True
+                        ),
+                        stop_loss=stop_loss,
+                        take_profit=take_profit,
+                    )
+                else:
+                    decision = self.processor.modify_protection(
+                        snapshot=runtime.account_snapshot,
+                        order=order,
+                        stop_loss=stop_loss,
+                        take_profit=take_profit,
+                    )
             else:
                 raise ValueError("unsupported_order_operation")
 
