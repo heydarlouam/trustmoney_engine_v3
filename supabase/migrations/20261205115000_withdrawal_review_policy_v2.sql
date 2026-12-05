@@ -53,11 +53,11 @@ BEGIN
         WHERE account_id=v_account.id AND user_id=v_user_id
           AND status IN ('open','pending')
     ) THEN
-        RAISE EXCEPTION 'اول تمام پوزیشن‌ها و سفارش‌های در انتظار باید بسته شوند؛ سپس می‌توانید درخواست برداشت ثبت کنید.';
+        RAISE EXCEPTION 'Close all open positions and pending orders before submitting a withdrawal request.';
     END IF;
     IF v_account.used_margin <> 0 OR v_account.pending_margin <> 0
        OR v_account.floating_pnl <> 0 THEN
-        RAISE EXCEPTION 'برای ثبت درخواست برداشت، حساب باید بدون پوزیشن و سفارش در انتظار باشد.';
+        RAISE EXCEPTION 'A withdrawal request requires an account with no open positions or pending orders.';
     END IF;
 
     IF p_amount > v_account.balance THEN
@@ -148,7 +148,7 @@ BEGIN
         WHERE account_id=v_account.id AND user_id=v_tx.user_id
           AND status IN ('open','pending')
     ) THEN
-        RAISE EXCEPTION 'برای رد برداشت، حساب کاربر نباید هیچ سفارش باز یا در انتظاری داشته باشد.';
+        RAISE EXCEPTION 'A withdrawal can be rejected only when the account has no open positions or pending orders.';
     END IF;
 
     IF v_tx.type='deposit' THEN
@@ -229,7 +229,7 @@ BEGIN
             WHERE account_id=v_account.id AND user_id=v_tx.user_id
               AND status IN ('open','pending')
         ) THEN
-            RAISE EXCEPTION 'برای رد برداشت، حساب کاربر نباید هیچ سفارش باز یا در انتظاری داشته باشد.';
+            RAISE EXCEPTION 'A withdrawal can be rejected only when the account has no open positions or pending orders.';
         END IF;
 
         SELECT * INTO v_tx FROM public.transactions
@@ -508,7 +508,7 @@ BEGIN
                 status='rejected',
                 admin_note=CASE
                     WHEN p_reason='withdrawal_active_orders'
-                    THEN 'اول تمام پوزیشن‌ها و سفارش‌های در انتظار باید بسته شوند؛ سپس می‌توانید درخواست برداشت ثبت کنید.'
+                    THEN 'Close all open positions and pending orders before submitting a withdrawal request.'
                     ELSE COALESCE(p_reason,'engine_rejected_withdrawal')
                 END
             WHERE id=v_tx.id;
