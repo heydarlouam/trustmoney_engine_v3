@@ -68,12 +68,21 @@ The worker is currently an explicitly callable processing service; it is not yet
 - No Supabase schema, Cloudflare Worker, or external account data was changed.
 
 
-## Price Feed integration progress — Phase 3 (implementation in progress)
+## Price Feed integration progress — Phase 3 (client and readiness implementation complete)
 
 - Added an asynchronous WebSocket client for the configured Cloudflare Price Worker endpoint.
-- Parses the observed JSON tick contract (type, symbol, bid, ask, mid, timestamp, receivedAt, source) using Decimal JSON numbers; rejects unsupported symbols, invalid prices/timestamps, non-BiQuote sources, and malformed messages.
+- Parses and retains the observed JSON tick contract (type, symbol, bid, ask, mid, timestamp, receivedAt, source) using Decimal JSON numbers; rejects unsupported symbols, invalid prices/timestamps, non-BiQuote sources, and malformed messages.
 - Accepts only the exact connected handshake identity service=trustmoney-price-hub and provider=BiQuote. Durable snapshot entries are not treated as live quotes.
 - Uses worker receivedAt only for out-of-order rejection. Freshness is measured from the Engine-local receive clock.
 - Reconnects with bounded exponential backoff; a valid handshake resets the backoff. Socket-open, handshake-complete, and all-seven-symbol-ready are distinct states.
 - FastAPI starts and stops the feed client, waits a bounded period for initial readiness without crashing on timeout, and exposes GET /ready with disconnected, awaiting_handshake, missing_symbols, stale_symbols, or ready.
 - This phase does not yet apply ticks to account/order valuation, start the durable order-intake worker, or implement liquidation. Trading remains disabled/incomplete.
+
+### Price Feed quality gate — 2026-12-05
+
+- GitHub Actions run 47495110434 passed on commit bf0f6a95d8d29a4b660ee7d3f0fac6402e4ccce1.
+- pytest: 47 passed, 2 third-party deprecation warnings.
+- Ruff: passed.
+- Mypy: passed with no issues in 21 source files.
+- Automated tests cover the supplied tick shape, Decimal parsing, invalid-message rejection, exact handshake identity, worker receive-time ordering, Engine-local freshness, all-seven-symbol readiness, and degraded HTTP readiness.
+- A live connection smoke test against the deployed Cloudflare Worker has not been performed. Quote-driven account valuation and order execution are still not wired to incoming ticks.
