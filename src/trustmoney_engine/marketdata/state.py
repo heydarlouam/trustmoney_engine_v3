@@ -66,7 +66,11 @@ class MarketState:
         local_utc = received_at.astimezone(UTC)
         stored_quote = replace(quote, engine_received_at=local_utc)
         with self._lock:
-            if self._market_status.get(quote.symbol, "unknown") == "closed":
+            status = self._market_status.get(quote.symbol, "unknown")
+            if status == "closed":
+                return False
+            checked_at = self._market_status_checked_at.get(quote.symbol)
+            if checked_at is not None and quote.received_at.astimezone(UTC) <= checked_at:
                 return False
             current = self._quotes.get(quote.symbol)
             if current is not None and quote.received_at <= current.received_at:
