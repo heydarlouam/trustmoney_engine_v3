@@ -42,6 +42,7 @@ class FakeFinancialSupabase:
         self.renewed: list[str] = []
         self.sync_versions: list[int] = []
         self.claim_batch_sizes: list[int] = []
+        self.bootstrap_payload: dict[str, Any] | None = None
 
     async def claim_financial_events(
         self, worker_id: str, batch_size: int = 10, lease_seconds: int = 60,
@@ -78,7 +79,9 @@ class FakeFinancialSupabase:
         }
 
     async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
-        raise AssertionError("local account snapshot should avoid bootstrap")
+        if self.bootstrap_payload is None:
+            raise AssertionError("local account snapshot should avoid bootstrap")
+        return self.bootstrap_payload
 
     async def sync_order(self, payload: dict[str, Any]) -> dict[str, Any]:
         version = int(payload["expected_account_version"]) + 1
@@ -127,6 +130,33 @@ def _worker(
         poll_interval_seconds=0.01, lease_seconds=60,
     )
 
+
+def test_financial_cold_bootstrap_preserves_pending_withdrawal_hold(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    runtimes = RuntimeManager(store)
+    supabase = FakeFinancialSupabase([
+        _event("deposit-after-withdrawal", "deposit_approval", {"amount": Decimal(5)}),
+    ])
+    supabase.bootstrap_payload = {
+        "profile_exists": True,
+        "account_exists": True,
+        "profile": {"is_active": True, "role": "user"},
+        "account": _account(),
+        "active_orders": [],
+        "unresolved_financial_events": [],
+        "can_trade": False,
+        "withdrawal_review_pending": True,
+    }
+
+    asyncio.run(_worker(store, runtimes, supabase).run_once())
+
+    final = store.load_account("u1")
+    assert final is not None
+    assert final["balance"] == Decimal("1005.00000000")
+    assert final["withdrawal_review_pending"] is True
+    assert supabase.completed[0]["p_account_snapshot"]["withdrawal_review_pending"] is True
 
 def test_deposit_approval_is_applied_once_and_persisted(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
