@@ -583,6 +583,55 @@ def main() -> int:
             worker_id=f"financial-http-{uuid.uuid4()}",
         )
 
+        # Invalid transaction linkage must fail closed and must not mutate
+        # the account. This protects status-only deposit events from orphaning.
+        invalid_request_id = str(uuid.uuid4())
+        invalid_worker = f"financial-http-{uuid.uuid4()}"
+        lease_until = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+        api.request(
+            "POST",
+            "/rest/v1/financial_events",
+            {
+                "request_id": invalid_request_id,
+                "user_id": user_id,
+                "transaction_id": None,
+                "event_type": "deposit_rejection",
+                "payload": {"amount": Decimal(1)},
+                "status": "processing",
+                "attempts": 1,
+                "max_attempts": 10,
+                "worker_id": invalid_worker,
+                "locked_at": datetime.now(UTC).isoformat(),
+                "lease_expires_at": lease_until,
+                "last_attempt_at": datetime.now(UTC).isoformat(),
+                "requested_by": admin_id,
+            },
+            prefer="return=minimal",
+        )
+        before_invalid = account(api, user_id)
+        try:
+            api.rpc(
+                "engine_apply_financial_event_v1",
+                {
+                    "p_request_id": invalid_request_id,
+                    "p_worker_id": invalid_worker,
+                    "p_expected_account_version": int(before_invalid["account_version"]),
+                    "p_reject_reason": None,
+                },
+            )
+            raise SmokeError("Orphan deposit rejection unexpectedly applied")
+        except SmokeError as exc:
+            require(
+                "Deposit rejection state is invalid" in str(exc),
+                "Orphan transaction guard returned an unexpected error",
+            )
+        after_invalid = account(api, user_id)
+        require(
+            after_invalid["balance"] == before_invalid["balance"]
+            and after_invalid["account_version"] == before_invalid["account_version"],
+            "Invalid financial event mutated account state",
+        )
+
         final = account(api, user_id)
         require(Decimal(str(final["balance"])) == Decimal("992.25000000"),
                 "Final disposable account balance mismatch")
