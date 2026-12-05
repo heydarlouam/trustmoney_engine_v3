@@ -135,20 +135,22 @@ class AccountMarketProcessor:
             # CPU-bound valuation and synchronous SQLite work run in bounded
             # worker threads; SQLite still serializes write transactions safely.
             async with semaphore, self.runtimes.account_lock(user_id):
-                thread_work = asyncio.create_task(asyncio.to_thread(
+                thread_work = asyncio.create_task(
+                    asyncio.to_thread(
                         self._process_account_snapshot_locked,
                         user_id,
                         quotes,
                         current_time,
-                    ))
-                    try:
-                        return await asyncio.shield(thread_work)
-                    except asyncio.CancelledError:
-                        # Cancelling an asyncio wrapper cannot stop an executing
-                        # OS thread. Wait for its SQLite transaction to finish before
-                        # releasing the account lock or allowing Engine shutdown.
-                        await thread_work
-                        raise
+                    )
+                )
+                try:
+                    return await asyncio.shield(thread_work)
+                except asyncio.CancelledError:
+                    # Cancelling an asyncio wrapper cannot stop an executing
+                    # OS thread. Wait for its SQLite transaction to finish before
+                    # releasing the account lock or allowing Engine shutdown.
+                    await thread_work
+                    raise
 
         results = await asyncio.gather(*(process_account(user_id) for user_id in user_ids))
         committed = sum(result["committed_accounts"] for result in results)
