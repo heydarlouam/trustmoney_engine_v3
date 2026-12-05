@@ -6,6 +6,7 @@ from collections import Counter
 
 import httpx
 
+from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.marketdata.price_feed import PriceFeedClient, SUPPORTED_SYMBOLS
 from trustmoney_engine.marketdata.state import MarketState
 
@@ -24,10 +25,8 @@ async def main() -> None:
     state = MarketState(max_age_seconds=5.0)
     counts: Counter[str] = Counter()
 
-    def on_quote(quote: object) -> None:
-        symbol = getattr(quote, "symbol", None)
-        if isinstance(symbol, str):
-            counts[symbol] += 1
+    def on_quote(quote: MarketQuote) -> None:
+        counts[quote.symbol] += 1
 
     price_client = PriceFeedClient(WS_URL, state, on_quote=on_quote)
     await price_client.start()
