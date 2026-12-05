@@ -1,0 +1,84 @@
+name: Supabase schema snapshot sync
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: supabase-schema-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Validate required secret
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::Add the SUPABASE_DB_URL repository secret before running this workflow."
+            exit 1
+          fi
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Export schema-only snapshot (PostgreSQL 17 client)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          mkdir -p supabase/snapshots
+          docker run --rm \
+            -e SUPABASE_DB_URL \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            postgres:17-alpine \
+            sh -ceu 'pg_dump --schema-only --no-owner "$SUPABASE_DB_URL" \
+              --schema=public --schema=private --schema=auth \
+              --schema=storage --schema=extensions --schema=vault \
+              --file=supabase/snapshots/live_schema.sql'
+
+      - name: Regenerate public TypeScript database types
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          supabase gen types typescript \
+            --db-url "$SUPABASE_DB_URL" \
+            --schema public > supabase/snapshots/database.types.ts
+
+      - name: Create or update schema snapshot pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/supabase-schema-snapshot
+          delete-branch: false
+          base: main
+          add-paths: |
+            supabase/snapshots/live_schema.sql
+            supabase/snapshots/database.types.ts
+          commit-message: "chore(supabase): sync live schema snapshot"
+          title: "chore(supabase): sync live database schema snapshot"
+          body: |
+            Automated, schema-only snapshot from the live Supabase project.
+
+            - Includes DDL, functions, triggers, constraints, indexes, policies and ACLs for selected schemas.
+            - Excludes all table data and secrets.
+            - Does not apply changes to Supabase.
+            - Review before merging.
+          labels: |
+            database
+            automation
