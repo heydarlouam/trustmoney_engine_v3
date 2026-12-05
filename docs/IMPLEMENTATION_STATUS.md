@@ -9,13 +9,14 @@ This section supersedes earlier phase-era statements in the historical log below
 - Supabase bootstrap and financial-event delivery/application, including all six supported event types in the implementation: deposit approval/rejection, withdrawal request/approval/rejection, and balance adjustment.
 - Withdrawal processing closes open orders and cancels pending orders, waits for all resulting Outbox acknowledgements, validates zero active exposure/margins, and then applies the final withdrawal debit.
 - Crash recovery for intake, Outbox, SQLite transactions, and prepared financial completions; same-host single-instance process lock; bounded multi-account concurrency.
-- Current mainline CI at commit `1139c0c23e73d03eb36f81b9aca2cd7bec900da4`: 104 tests passed, Ruff passed, Mypy passed on 26 source files. Supabase PostgREST HTTP smoke passed for bootstrap, order sync, pending fill, liquidation, and idempotent replay.
+- Current mainline CI after the financial withdrawal-review correction: 106 tests passed, Ruff passed, Mypy passed on 26 source files. Supabase PostgREST HTTP smoke passed for bootstrap, order sync, pending fill, liquidation, and idempotent replay.
 - Capacity test at the same checkpoint: 32 accounts, 96 open orders, eight concurrent account worker threads, all account snapshots/version checks and SQLite integrity assertions passed.
 
 ### Findings from this audit
 
 - README and earlier status bullets were stale and contradicted current code; README has now been rewritten and this section is the current checklist.
 - The order-intent endpoint previously returned HTTP 202 even when Supabase was not configured, meaning no OrderIntakeWorker existed to process the durable request. The endpoint now returns HTTP 503 `order_intake_unavailable` in that configuration and does not persist/acknowledge the request. A regression test covers both the unavailable and configured paths.
+- Withdrawal review previously closed positions for `withdrawal_approval` and `withdrawal_rejection`, which could liquidate positions opened after the initial withdrawal request. Only the initial `withdrawal_request` now closes/cancels positions and clears exposure before the debit. Later approval is balance-neutral; rejection refunds the amount while preserving current positions and recalculating account metrics. Regression tests cover both review outcomes.
 - Live Supabase project `trustmoney_tm` (`jjzrgbbobhpjjduegeal`) is `ACTIVE_HEALTHY`, Postgres 17.12, with 20 registered migrations (7 core + 13 Engine/contract migrations).
 - Read-only row-count verification returned zero rows in profiles, trading_accounts, orders, order_events, liquidation_events, financial_events, transactions, balance_history, and wallets; instruments contains seven rows. No data was modified by this audit.
 - Supabase issue scan returned no issues at warning-or-higher threshold; security, performance, and health checks were marked complete.
@@ -25,10 +26,11 @@ This section supersedes earlier phase-era statements in the historical log below
 
 1. Expand deterministic financial-event unit/integration coverage across every event type, malformed payloads, duplicate delivery, insufficient funds, withdrawal wait/retry, and crash/lease recovery.
 2. Add real PostgREST HTTP success-path and idempotency coverage for the complete financial lifecycle (deposit request/review, withdrawal request/review, admin adjustment/retry, Engine claim/renew/complete). Existing HTTP smoke covers bootstrap, order, pending-fill, and liquidation—not the complete financial lifecycle.
-3. Verify Supabase Data API exposed schemas and effective privileges, specifically that `private` is not exposed; retain authorization checks inside every SECURITY DEFINER implementation.
-4. Obtain sustained live Price Worker evidence that all seven supported instruments emit fresh ticks. The prior short live observation confirmed handshake and BTCUSD/ETHUSD ticks only; /ready correctly remained unavailable without all seven.
-5. Complete deployment-level recovery drills, metrics/alerts, queue-age visibility, resource limits, operational runbooks, and a final end-to-end Engine acceptance test.
-6. Re-run all CI, Supabase HTTP smoke, and capacity/recovery checks after the above changes.
+3. Restore the 16 missing SQL migration source files: the live project has 20 registered migrations, but the repository currently contains only the four newest migration files. Do not invent replacements; recover the exact applied SQL from the original migration sources or an authoritative schema export before claiming reproducible deployment.
+4. Verify Supabase Data API exposed schemas and effective privileges, specifically that `private` is not exposed; retain authorization checks inside every SECURITY DEFINER implementation.
+5. Obtain sustained live Price Worker evidence that all seven supported instruments emit fresh ticks. The prior short live observation confirmed handshake and BTCUSD/ETHUSD ticks only; /ready correctly remained unavailable without all seven.
+6. Complete deployment-level recovery drills, metrics/alerts, queue-age visibility, resource limits, operational runbooks, and a final end-to-end Engine acceptance test.
+7. Re-run all CI, Supabase HTTP smoke, and capacity/recovery checks after the above changes.
 
 Cloudflare Order Worker work remains explicitly deferred until these Engine gates are closed and separately approved.
 
