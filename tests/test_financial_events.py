@@ -327,6 +327,8 @@ def test_withdrawal_review_refuses_non_flat_account_without_closing_positions(
     ("event_type", "payload", "expected_balance"),
     [
         ("deposit_rejection", {"amount": Decimal(25)}, Decimal(1000)),
+        ("withdrawal_approval", {"amount": Decimal(100)}, Decimal(1000)),
+        ("withdrawal_rejection", {"amount": Decimal(100)}, Decimal(1100)),
         ("balance_adjustment", {"delta": Decimal(50)}, Decimal(1050)),
         ("balance_adjustment", {"delta": Decimal(-25)}, Decimal(975)),
     ],
@@ -346,6 +348,7 @@ def test_financial_event_balance_transitions(
     assert snapshot["floating_pnl"] == Decimal("0E-8")
     assert snapshot["used_margin"] == Decimal("0E-8")
     assert snapshot["pending_margin"] == Decimal("0E-8")
+    assert snapshot["withdrawal_review_pending"] is False
 
 
 @pytest.mark.parametrize(
