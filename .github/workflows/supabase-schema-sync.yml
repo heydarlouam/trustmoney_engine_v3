@@ -79,6 +79,3 @@ jobs:
             - Excludes all table data and secrets.
             - Does not apply changes to Supabase.
             - Review before merging.
-          labels: |
-            database
-            automation
