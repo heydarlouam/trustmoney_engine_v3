@@ -420,25 +420,45 @@ def main() -> int:
         print(f"FAIL: {exc}", file=sys.stderr)
     finally:
         if user_id is not None:
-            try:
-                api.request("DELETE", f"/auth/v1/admin/users/{quote(user_id)}")
-                for table, filter_name in (
-                    ("profiles", "id"),
-                    ("trading_accounts", "user_id"),
-                    ("orders", "user_id"),
-                    ("order_events", "user_id"),
-                    ("liquidation_events", "user_id"),
-                    ("balance_history", "user_id"),
-                ):
+            cleanup_errors: list[str] = []
+            # The current schema intentionally has no public-table foreign keys;
+            # delete each disposable user's rows explicitly before deleting Auth.
+            for table, filter_name in (
+                ("order_events", "user_id"),
+                ("liquidation_events", "user_id"),
+                ("balance_history", "user_id"),
+                ("orders", "user_id"),
+                ("trading_accounts", "user_id"),
+                ("profiles", "id"),
+            ):
+                try:
+                    api.request(
+                        "DELETE",
+                        f"/rest/v1/{table}?{filter_name}=eq.{quote(user_id)}",
+                        prefer="return=minimal",
+                    )
                     remaining = api.request(
                         "GET",
                         f"/rest/v1/{table}?{filter_name}=eq.{quote(user_id)}&select=*",
                     )
-                    require(isinstance(remaining, list) and not remaining, f"Cleanup left rows in {table}")
+                    require(
+                        isinstance(remaining, list) and not remaining,
+                        f"Cleanup left rows in {table}",
+                    )
+                except (SmokeError, TypeError, ValueError) as exc:
+                    cleanup_errors.append(f"{table}: {exc}")
+            try:
+                api.request("DELETE", f"/auth/v1/admin/users/{quote(user_id)}")
+            except SmokeError as exc:
+                cleanup_errors.append(f"Auth user: {exc}")
+            if cleanup_errors:
+                print(
+                    "CRITICAL: disposable fixture cleanup failed: " + "; ".join(cleanup_errors),
+                    file=sys.stderr,
+                )
+            else:
                 cleanup_passed = True
-                print("PASS: temporary Auth user and all associated test rows were deleted.")
-            except (SmokeError, TypeError, ValueError) as exc:
-                print(f"CRITICAL: disposable fixture cleanup failed: {exc}", file=sys.stderr)
+                print("PASS: temporary Auth user and all associated test rows were deleted and verified.")
 
     if not cleanup_passed:
         print("CRITICAL: cleanup was not confirmed; inspect Supabase Auth and test rows.", file=sys.stderr)
