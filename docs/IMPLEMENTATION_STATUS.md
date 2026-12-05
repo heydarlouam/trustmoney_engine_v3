@@ -147,6 +147,7 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - SQLite account snapshots and hydrated active orders preserve Decimal JSON numbers when stored and reloaded.
 - Supabase bootstrap hydration now writes the account snapshot, every active order, and unresolved financial-event receipts in one SQLite transaction. A malformed later order or receipt rolls the entire hydration back.
 - A claimed FIFO intake request is no longer blocked by later queued requests belonging to the same user. Earlier work, unresolved Outbox events, and unresolved financial receipts remain barriers.
+- The automatic Intake loop now checks full market readiness before claiming any durable request. Missing/stale price data therefore leaves requests accepted in SQLite without consuming retry attempts or dead-lettering them. FastAPI starts the price feed and market processor before the Intake loop, and startup cleanup covers partial startup failures.
 - The Outbox ACK validator now requires the liquidation RPC's documented event_type=liquidation in addition to request, account, liquidation identity, status, and next account version.
 - Added regression coverage for exact PostgREST numeric decoding, atomic bootstrap rollback, later-request FIFO behavior, expired intake lease recovery, and malformed liquidation ACK rejection.
 - This hardening does not provide process fencing. Only one Engine process may run against a given SQLite database.

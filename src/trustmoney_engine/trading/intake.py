@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from trustmoney_engine.domain import Instrument, MarketQuote, Order
 from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
@@ -103,6 +103,7 @@ class OrderIntakeWorker:
         processor: OrderProcessor,
         quotes: QuoteSource,
         instruments: dict[str, Instrument],
+        readiness: Callable[[], bool] | None = None,
     ) -> None:
         self.store = store
         self.runtimes = runtimes
@@ -110,6 +111,7 @@ class OrderIntakeWorker:
         self.processor = processor
         self.quotes = quotes
         self.instruments = dict(instruments)
+        self.readiness = readiness
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
 
@@ -141,6 +143,9 @@ class OrderIntakeWorker:
 
     async def run(self, poll_interval_seconds: float = 0.25) -> None:
         while not self._stopping:
+            if self.readiness is not None and not self.readiness():
+                await asyncio.sleep(poll_interval_seconds)
+                continue
             result = await self.process_batch(batch_size=1)
             if result["claimed"] == 0:
                 await asyncio.sleep(poll_interval_seconds)

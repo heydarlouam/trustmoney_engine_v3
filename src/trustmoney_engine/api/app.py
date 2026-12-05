@@ -74,9 +74,23 @@ def create_app(
         if supabase_client is not None
         else None
     )
+    price_client = (
+        PriceFeedClient(price_feed_url, market_state, on_quote=market_processor.notify_quote)
+        if price_feed_url.strip()
+        else None
+    )
     intake_worker = (
         OrderIntakeWorker(
-            store, runtimes, bootstrap, order_processor, market_state, INSTRUMENTS
+            store,
+            runtimes,
+            bootstrap,
+            order_processor,
+            market_state,
+            INSTRUMENTS,
+            readiness=lambda: (
+                price_client is not None
+                and market_readiness(market_state, price_client)["ready"] is True
+            ),
         )
         if bootstrap is not None
         else None
@@ -84,11 +98,6 @@ def create_app(
     outbox_dispatcher = (
         OutboxDispatcher(store, supabase_client, runtimes)
         if supabase_client is not None
-        else None
-    )
-    price_client = (
-        PriceFeedClient(price_feed_url, market_state, on_quote=market_processor.notify_quote)
-        if price_feed_url.strip()
         else None
     )
 
@@ -100,20 +109,20 @@ def create_app(
         app.state.order_intake_worker = intake_worker
         app.state.outbox_dispatcher = outbox_dispatcher
         runtimes.restore_required_runtimes()
-        if outbox_dispatcher is not None:
-            await outbox_dispatcher.start()
-        if intake_worker is not None:
-            await intake_worker.start()
-        if price_client is not None:
-            await market_processor.start()
-            await price_client.start()
-            deadline = asyncio.get_running_loop().time() + price_startup_timeout_seconds
-            while asyncio.get_running_loop().time() < deadline:
-                report = market_readiness(market_state, price_client)
-                if report["ready"] is True:
-                    break
-                await asyncio.sleep(0.1)
         try:
+            if outbox_dispatcher is not None:
+                await outbox_dispatcher.start()
+            if price_client is not None:
+                await market_processor.start()
+                await price_client.start()
+                deadline = asyncio.get_running_loop().time() + price_startup_timeout_seconds
+                while asyncio.get_running_loop().time() < deadline:
+                    report = market_readiness(market_state, price_client)
+                    if report["ready"] is True:
+                        break
+                    await asyncio.sleep(0.1)
+            if intake_worker is not None:
+                await intake_worker.start()
             yield
         finally:
             if intake_worker is not None:

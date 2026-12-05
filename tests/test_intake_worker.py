@@ -146,3 +146,44 @@ def test_intake_worker_has_managed_start_and_stop_lifecycle(tmp_path: Path) -> N
         assert not worker.is_running
 
     asyncio.run(run())
+
+
+
+def test_worker_waits_for_market_readiness_before_claiming_intents(tmp_path: Path) -> None:
+    import asyncio
+
+    store, _, _, worker = _setup(tmp_path)
+    ready = [False]
+    worker.readiness = lambda: ready[0]
+    store.accept_request(
+        "r-ready", "u1", "place_order",
+        {
+            "request_id": "r-ready", "user_id": "u1", "account_id": "a1",
+            "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+            "order_type": "market", "size": "0.10",
+        },
+        datetime.now(UTC).isoformat(),
+    )
+
+    async def run() -> None:
+        await worker.start(poll_interval_seconds=0.01)
+        await asyncio.sleep(0.04)
+        with store.reader() as db:
+            row = db.execute(
+                "SELECT status,attempts FROM intake_queue WHERE request_id='r-ready'"
+            ).fetchone()
+        assert tuple(row) == ("accepted", 0)
+
+        ready[0] = True
+        for _ in range(100):
+            with store.reader() as db:
+                status = db.execute(
+                    "SELECT status FROM intake_queue WHERE request_id='r-ready'"
+                ).fetchone()["status"]
+            if status == "completed":
+                break
+            await asyncio.sleep(0.01)
+        await worker.stop()
+        assert status == "completed"
+
+    asyncio.run(run())
