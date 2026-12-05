@@ -69,6 +69,27 @@ Live `list_migrations` verification returned 21 registered migrations:
 - The current GitHub repository contains five applied SQL migration files: the three rejected-pending-order contract migrations, `financial_event_exhausted_lease_recovery_v1`, and `20261205115000_withdrawal_review_policy_v2.sql`.
 - Therefore, 16 of the 21 live registered migration SQL sources are missing from the repository. The live schema is present, but a fresh environment cannot be reconstructed from this repository's migration directory alone.
 - Recover the exact original SQL from the original authoring environment or an authoritative schema/migration backup. Do not generate guessed replacement migrations or apply schema changes merely to fill the gap.
+## Exact missing migration source files
+
+These 16 migrations are registered in the live database but their original SQL files are absent from the current repository:
+
+1. `20261205044443_core_schema_local_first.sql`
+2. `20261205044520_secure_default_function_and_index_foreign_keys.sql`
+3. `20261205044724_sync_engine_order_result_v1.sql`
+4. `20261205045343_consolidate_transactions_select_policy.sql`
+5. `20261205045508_harden_sync_engine_order_result.sql`
+6. `20261205045552_financial_consistency_and_event_indexes.sql`
+7. `20261205050234_validate_local_first_order_transitions.sql`
+8. `20261205055250_engine_first_bootstrap_contract_v1.sql`
+9. `20261205055348_engine_pending_fill_sync_v1.sql`
+10. `20261205055453_engine_atomic_liquidation_sync_v1.sql`
+11. `20261205055702_financial_events_engine_delivery_v1.sql`
+12. `20261205055752_financial_event_delivery_hardening_v1.sql`
+13. `20261205055822_financial_completion_invariant_hardening_v1.sql`
+14. `20261205055849_financial_event_retry_and_request_hardening_v1.sql`
+15. `20261205060013_enforce_engine_sync_receipt_tables_v1.sql`
+16. `20261205061020_isolate_authenticated_financial_definers_v1.sql`
+
 ## Remaining verification
 
 1. Run complete real PostgREST HTTP success-path and idempotency tests for deposit, withdrawal, admin balance adjustment, failed-event retry, and Engine financial claim/renew/complete—not just order/pending-fill/liquidation.
