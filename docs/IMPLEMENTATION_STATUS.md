@@ -195,3 +195,14 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - These tests use a durable local fake remote ledger to deterministically place the process-death boundary after remote commit and before local ACK. Actual PostgREST HTTP RPC contract/idempotency remains independently exercised by the Supabase smoke workflow; this is not a claim that GitHub Actions killed the live Supabase server or Engine deployment.
 - Verified GitHub Actions on commit `3119f655f97be6430413db365cfe329253c68bbb`: Engine CI passed with 88 tests, Ruff passed, and Mypy reported no issues in 24 source files. The Supabase PostgREST HTTP integration smoke also passed, including disposable-user cleanup.
 - No Supabase schema/data, Cloudflare Worker, or new database table was changed. Multi-process fencing remains a separate requirement; these results assume the documented single-Engine-process model.
+
+
+## Single-instance process lock — 2026-12-05
+
+- Added a non-blocking operating-system lock associated with the configured SQLite database path. The lock is acquired at FastAPI lifespan startup before Runtime restoration or any background worker starts.
+- A second Engine process targeting the same database is rejected with `engine_database_already_in_use`; separate database paths remain independent.
+- The lock descriptor is held for the complete application lifespan and released through nested shutdown cleanup even if a worker stop operation raises. The persistent lock file is intentionally not deleted; deleting a locked file can create an inode race.
+- The operating system releases the advisory lock after an abrupt process death, allowing a replacement process to start without stale PID-file recovery.
+- Subprocess tests cover concurrent exclusion, hard process termination/reacquisition, independent database paths, normal release/reacquisition, and FastAPI lifespan enforcement.
+- This is a same-host/local-filesystem single-instance guard. It is not a distributed lease or fencing token and does not protect against multiple hosts using separate local copies or filesystems with unsupported advisory-lock semantics. Distributed multi-host fencing remains out of scope until an approved shared coordination mechanism is selected.
+- No Supabase schema, migration, Cloudflare Worker, or new database table is introduced.
