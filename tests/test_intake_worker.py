@@ -225,3 +225,34 @@ def test_intake_processes_different_users_concurrently(
 
     assert result == {"claimed": 2, "completed": 2, "retried": 0}
     assert maximum == 2
+
+
+def test_newly_accepted_work_wakes_idle_intake_worker(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    import asyncio
+
+    _, _, _, worker = _setup(tmp_path)
+    calls = 0
+
+    async def process_batch(batch_size: int = 10) -> dict[str, int]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {"claimed": 0, "completed": 0, "retried": 0}
+        worker._stopping = True
+        return {"claimed": 1, "completed": 1, "retried": 0}
+
+    monkeypatch.setattr(worker, "process_batch", process_batch)
+
+    async def run() -> None:
+        await worker.start(poll_interval_seconds=10)
+        await asyncio.sleep(0)
+        worker.notify_new_work()
+        assert worker._task is not None
+        await worker._task
+        await worker.stop()
+
+    asyncio.run(run())
+    assert calls == 2
