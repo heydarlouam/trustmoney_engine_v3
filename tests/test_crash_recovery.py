@@ -55,6 +55,11 @@ def test_process_crash_after_intake_claim_recovers_same_durable_request(tmp_path
     assert child.returncode == 71, child.stderr
 
     recovered_store = SQLiteStore(database)
+    from trustmoney_engine.runtime.manager import RuntimeManager
+
+    runtimes = RuntimeManager(recovered_store)
+    assert runtimes.restore_required_runtimes() == 1
+    assert runtimes.cached_user_ids() == {"u1"}
     with recovered_store.transaction() as db:
         db.execute(
             "UPDATE intake_queue SET lease_expires_at=? WHERE request_id=?",
@@ -172,8 +177,16 @@ def test_hard_crash_after_remote_commit_before_local_ack_replays_idempotently(
             "UPDATE outbox SET lease_expires_at=?,next_attempt_at=? WHERE request_id=?",
             ("2000-01-01T00:00:00+00:00", now, payload["request_id"]),
         )
+    from trustmoney_engine.runtime.manager import RuntimeManager
+
+    runtimes = RuntimeManager(restarted_store)
+    assert runtimes.restore_required_runtimes() == 1
+    assert runtimes.cached_user_ids() == {"u1"}
     remote = _PersistentIdempotentSupabase(ledger_path)
-    result = asyncio.run(OutboxDispatcher(restarted_store, remote).process_batch())
+    result = asyncio.run(
+        OutboxDispatcher(restarted_store, remote, runtimes).process_batch()
+    )
+    assert runtimes.cached_user_ids() == set()
 
     assert result == {"claimed": 1, "delivered": 1, "failed": 0}
     assert remote.calls == 1
