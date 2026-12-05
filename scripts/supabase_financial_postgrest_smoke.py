@@ -372,6 +372,67 @@ def main() -> int:
         require(transaction_status(api, tx_id) == "completed",
                 "Approved deposit transaction did not complete")
 
+        # A service-role event payload must not be able to override the
+        # amount stored on its linked transaction.
+        tamper_deposit = api.rpc(
+            "request_deposit_v1",
+            {
+                "p_request_id": str(uuid.uuid4()), "p_amount": Decimal(4),
+                "p_wallet_id": wallet_id, "p_transaction_hash": f"tamper-{uuid.uuid4().hex}",
+            },
+            token=user_token,
+        )
+        tamper_request_id = str(uuid.uuid4())
+        tamper_worker = f"financial-http-{uuid.uuid4()}"
+        tamper_lease = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+        api.request(
+            "POST",
+            "/rest/v1/financial_events",
+            {
+                "request_id": tamper_request_id,
+                "user_id": user_id,
+                "transaction_id": tamper_deposit["transaction_id"],
+                "event_type": "deposit_approval",
+                "payload": {
+                    "amount": Decimal(400), "decision": "approve",
+                    "transaction_type": "deposit",
+                },
+                "status": "processing",
+                "attempts": 1,
+                "max_attempts": 10,
+                "worker_id": tamper_worker,
+                "locked_at": datetime.now(UTC).isoformat(),
+                "lease_expires_at": tamper_lease,
+                "last_attempt_at": datetime.now(UTC).isoformat(),
+                "requested_by": admin_id,
+            },
+            prefer="return=minimal",
+        )
+        before_tamper = account(api, user_id)
+        try:
+            api.rpc(
+                "engine_apply_financial_event_v1",
+                {
+                    "p_request_id": tamper_request_id,
+                    "p_worker_id": tamper_worker,
+                    "p_expected_account_version": int(before_tamper["account_version"]),
+                    "p_reject_reason": None,
+                },
+            )
+            raise SmokeError("Mismatched transaction amount unexpectedly applied")
+        except SmokeError as exc:
+            require(
+                "Deposit approval state is invalid" in str(exc),
+                "Mismatched transaction amount returned an unexpected error",
+            )
+        after_tamper = account(api, user_id)
+        require(
+            after_tamper["balance"] == before_tamper["balance"]
+            and after_tamper["account_version"] == before_tamper["account_version"]
+            and transaction_status(api, str(tamper_deposit["transaction_id"])) == "pending",
+            "Mismatched financial payload changed transaction/account state",
+        )
+
         # Deposit rejection is status-only and must not change balance.
         rejected_deposit = api.rpc(
             "request_deposit_v1",
