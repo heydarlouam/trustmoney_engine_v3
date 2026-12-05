@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
@@ -28,10 +28,10 @@ def test_terminal_order_deleted_only_after_sync_ack(tmp_path: Path) -> None:
     store.save_order("o1", "u1", "a1", "open", 1,
                      {"id": "o1", "status": "open", "version": 1}, "now")
     store.accept_request("r1", "u1", "close_order", {"order_id": "o1"}, "now")
-    from datetime import datetime, timezone
+    from datetime import datetime
     # Use a real UTC queue timestamp so the item is immediately claimable.
     with store.transaction() as db:
-        db.execute("UPDATE intake_queue SET next_attempt_at=? WHERE request_id='r1'", (datetime.now(timezone.utc).isoformat(),))
+        db.execute("UPDATE intake_queue SET next_attempt_at=? WHERE request_id='r1'", (datetime.now(UTC).isoformat(),))
     assert store.claim_intake()[0]["request_id"] == "r1"
     store.commit_local_result(
         "r1", "u1", "close_order", "sync_order", "a1",
@@ -50,8 +50,8 @@ def test_terminal_order_deleted_only_after_sync_ack(tmp_path: Path) -> None:
 
 def test_unresolved_outbox_prevents_idle_eviction(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
-    from datetime import datetime, timezone
-    now = datetime.now(timezone.utc).isoformat()
+    from datetime import datetime
+    now = datetime.now(UTC).isoformat()
     store.accept_request("r1", "u1", "place_order", {}, now)
     assert store.has_unresolved_work("u1") is True
     claimed = store.claim_intake()
@@ -83,9 +83,9 @@ def test_account_versions_cannot_move_backwards(tmp_path: Path) -> None:
 
 
 def test_outbox_claim_preserves_per_user_order(tmp_path: Path) -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime
     store = SQLiteStore(tmp_path / "engine.sqlite3")
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     for request_id, user_id, local_version in (("r1", "u1", 1), ("r2", "u1", 2), ("r3", "u2", 1)):
         store.accept_request(request_id, user_id, "place_order", {"request_id": request_id}, now)
         store.claim_intake()
@@ -123,10 +123,7 @@ def test_acknowledgement_never_regresses_supabase_account_version(tmp_path: Path
             account = db.execute(
                 "SELECT account_version,updated_at FROM account_snapshots WHERE user_id='u1'"
             ).fetchone()
-        if acknowledged_version < 5:
-            assert account["account_version"] == 5
-            assert account["updated_at"] == "initial"
-        elif acknowledged_version == 5:
+        if acknowledged_version < 5 or acknowledged_version == 5:
             assert account["account_version"] == 5
             assert account["updated_at"] == "initial"
         else:
@@ -136,7 +133,7 @@ def test_acknowledgement_never_regresses_supabase_account_version(tmp_path: Path
 
 def test_dead_letter_intake_blocks_later_requests_until_explicit_retry(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     store.accept_request("r1", "u1", "place_order", {"n": 1}, now)
     store.accept_request("r2", "u1", "place_order", {"n": 2}, now)
     store.accept_request("r3", "u2", "place_order", {"n": 3}, now)
@@ -163,7 +160,7 @@ def test_dead_letter_intake_blocks_later_requests_until_explicit_retry(tmp_path:
 
 def test_dead_letter_outbox_blocks_later_events_until_explicit_retry(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with store.transaction() as db:
         for request_id, user_id in (("r1", "u1"), ("r2", "u1"), ("r3", "u2")):
             db.execute(

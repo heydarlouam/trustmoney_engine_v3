@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import hmac
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field, model_validator
@@ -26,7 +26,7 @@ class OrderIntent(BaseModel):
     take_profit: str | None = None
 
     @model_validator(mode="after")
-    def validate_operation_shape(self) -> "OrderIntent":
+    def validate_operation_shape(self) -> OrderIntent:
         if self.operation == "place_order":
             if not all((self.symbol, self.side, self.order_type, self.size)):
                 raise ValueError("place_order_requires_symbol_side_type_and_size")
@@ -50,7 +50,7 @@ def create_app(database_path: Path, worker_token: str) -> FastAPI:
     ) -> dict[str, str]:
         if x_worker_token is None or not hmac.compare_digest(x_worker_token, worker_token):
             raise HTTPException(status_code=401, detail="unauthorized_worker")
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         payload = intent.model_dump(mode="json")
         try:
             return store.accept_request(

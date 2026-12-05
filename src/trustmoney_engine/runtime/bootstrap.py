@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from trustmoney_engine.runtime.manager import AccountRuntime, RuntimeManager
@@ -57,7 +57,7 @@ class AccountBootstrapService:
 
         account_id = str(account["id"])
         version = int(account["account_version"])
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         self.store.save_account(user_id, account_id, snapshot, version, now)
 
         for order in bootstrap.get("active_orders", []):

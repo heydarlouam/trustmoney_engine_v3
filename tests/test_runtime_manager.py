@@ -26,8 +26,11 @@ def test_runtime_not_evicted_with_active_order(tmp_path: Path) -> None:
 
 
 import pytest
+
 from trustmoney_engine.runtime.bootstrap import (
-    AccountBootstrapService, AccountNotEligible, AccountReconciliationPending,
+    AccountBootstrapService,
+    AccountNotEligible,
+    AccountReconciliationPending,
 )
 
 

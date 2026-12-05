@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC
 from pathlib import Path
-from typing import Any, Iterator
-
+from typing import Any
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS account_snapshots (
@@ -231,11 +232,11 @@ class SQLiteStore:
         return response
 
     def claim_intake(self, batch_size: int = 1, lease_seconds: int = 30) -> list[dict[str, Any]]:
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         if batch_size < 1 or batch_size > 50 or lease_seconds < 5 or lease_seconds > 300:
             raise ValueError("invalid_intake_claim_parameters")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         now_text = now.isoformat()
         lease_until = (now + timedelta(seconds=lease_seconds)).isoformat()
         claimed: list[dict[str, Any]] = []
@@ -278,11 +279,11 @@ class SQLiteStore:
         return claimed
 
     def fail_intake(self, request_id: str, error: str, retry_delay_seconds: int = 5) -> str:
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         if retry_delay_seconds < 1 or retry_delay_seconds > 3600:
             raise ValueError("invalid_intake_retry_delay")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         retry_at = (now + timedelta(seconds=min(retry_delay_seconds,300))).isoformat()
         with self.transaction() as db:
             row = db.execute(
@@ -300,11 +301,11 @@ class SQLiteStore:
             return state
 
     def claim_outbox(self, batch_size: int = 10, lease_seconds: int = 30) -> list[dict[str, Any]]:
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         if batch_size < 1 or batch_size > 50 or lease_seconds < 5 or lease_seconds > 300:
             raise ValueError("invalid_outbox_claim_parameters")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         now_text = now.isoformat()
         lease_until = (now + timedelta(seconds=lease_seconds)).isoformat()
         claimed: list[dict[str, Any]] = []
@@ -344,11 +345,11 @@ class SQLiteStore:
         return claimed
 
     def fail_outbox(self, request_id: str, error: str, retry_delay_seconds: int = 5) -> str:
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         if retry_delay_seconds < 1 or retry_delay_seconds > 3600:
             raise ValueError("invalid_outbox_retry_delay")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         retry_at = (now + timedelta(seconds=min(retry_delay_seconds,300))).isoformat()
         with self.transaction() as db:
             row = db.execute(
@@ -366,22 +367,22 @@ class SQLiteStore:
             return state
 
     def retry_failed_intake(self, request_id: str) -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         with self.transaction() as db:
             cursor = db.execute(
                 """UPDATE intake_queue SET status='accepted',attempts=0,lease_expires_at=NULL,
                    next_attempt_at=?,last_error=NULL,updated_at=?
                    WHERE request_id=? AND status='failed'""",
-                (datetime.now(timezone.utc).isoformat(),datetime.now(timezone.utc).isoformat(),request_id),
+                (datetime.now(UTC).isoformat(),datetime.now(UTC).isoformat(),request_id),
             )
             if cursor.rowcount != 1:
                 raise ValueError("failed_intake_request_not_found")
 
     def retry_failed_outbox(self, request_id: str) -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         with self.transaction() as db:
             cursor = db.execute(
                 """UPDATE outbox SET status='pending',attempts=0,lease_expires_at=NULL,

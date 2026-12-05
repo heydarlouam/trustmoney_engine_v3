@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_HALF_UP
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 
-from trustmoney_engine.domain import AccountSnapshot, Instrument, MarketQuote, Side
+from trustmoney_engine.domain import Instrument, MarketQuote, Side
 
 SCALE = Decimal("0.00000001")
-ZERO = Decimal("0")
+ZERO = Decimal(0)
 
 
 def money(value: Decimal) -> Decimal:
@@ -52,7 +52,7 @@ def account_metrics(
 ) -> tuple[Decimal, Decimal, Decimal | None]:
     equity = money(balance + floating_pnl)
     free_margin = money(equity - used_margin - pending_margin)
-    margin_level = None if used_margin == ZERO else money((equity / used_margin) * Decimal("100"))
+    margin_level = None if used_margin == ZERO else money((equity / used_margin) * Decimal(100))
     return equity, free_margin, margin_level
 
 
@@ -67,7 +67,7 @@ def validate_size(size: Decimal, instrument: Instrument) -> None:
 
 
 def validate_quote_freshness(quote: MarketQuote, max_age_seconds: float, now: datetime | None = None) -> None:
-    current = now or datetime.now(timezone.utc)
+    current = now or datetime.now(UTC)
     received = quote.received_at
     if received.tzinfo is None or current.tzinfo is None:
         raise ValueError("quote timestamps must be timezone-aware")

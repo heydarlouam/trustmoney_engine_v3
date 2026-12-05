@@ -63,7 +63,7 @@ class Order:
     leverage: int
     margin: Decimal
     commission: Decimal
-    pnl: Decimal = Decimal("0")
+    pnl: Decimal = Decimal(0)
     pending_price: Decimal | None = None
     entry_price: Decimal | None = None
     exit_price: Decimal | None = None
