@@ -1,0 +1,110 @@
+{
+  "project_ref": "jjzrgbbobhpjjduegeal",
+  "project_name": "trustmoney_tm",
+  "region": "ap-southeast-2",
+  "postgres_major": 17,
+  "snapshot_observed_at": "2026-12-06",
+  "registered_migration_count": 25,
+  "migrations": [
+    {
+      "version": "20261205044443",
+      "name": "core_schema_local_first"
+    },
+    {
+      "version": "20261205044520",
+      "name": "secure_default_function_and_index_foreign_keys"
+    },
+    {
+      "version": "20261205044724",
+      "name": "sync_engine_order_result_v1"
+    },
+    {
+      "version": "20261205045343",
+      "name": "consolidate_transactions_select_policy"
+    },
+    {
+      "version": "20261205045508",
+      "name": "harden_sync_engine_order_result"
+    },
+    {
+      "version": "20261205045552",
+      "name": "financial_consistency_and_event_indexes"
+    },
+    {
+      "version": "20261205050234",
+      "name": "validate_local_first_order_transitions"
+    },
+    {
+      "version": "20261205055250",
+      "name": "engine_first_bootstrap_contract_v1"
+    },
+    {
+      "version": "20261205055348",
+      "name": "engine_pending_fill_sync_v1"
+    },
+    {
+      "version": "20261205055453",
+      "name": "engine_atomic_liquidation_sync_v1"
+    },
+    {
+      "version": "20261205055702",
+      "name": "financial_events_engine_delivery_v1"
+    },
+    {
+      "version": "20261205055752",
+      "name": "financial_event_delivery_hardening_v1"
+    },
+    {
+      "version": "20261205055822",
+      "name": "financial_completion_invariant_hardening_v1"
+    },
+    {
+      "version": "20261205055849",
+      "name": "financial_event_retry_and_request_hardening_v1"
+    },
+    {
+      "version": "20261205060013",
+      "name": "enforce_engine_sync_receipt_tables_v1"
+    },
+    {
+      "version": "20261205061020",
+      "name": "isolate_authenticated_financial_definers_v1"
+    },
+    {
+      "version": "20261205081613",
+      "name": "support_rejected_pending_order_sync_v1"
+    },
+    {
+      "version": "20261205082523",
+      "name": "support_pending_order_rejection_transition_v1"
+    },
+    {
+      "version": "20261205082554",
+      "name": "allow_rejected_pending_order_receipt_v1"
+    },
+    {
+      "version": "20261205102112",
+      "name": "financial_event_exhausted_lease_recovery_v1"
+    },
+    {
+      "version": "20261205121420",
+      "name": "withdrawal_review_policy_v2"
+    },
+    {
+      "version": "20261205201456",
+      "name": "fix_financial_completion_request_id_v1"
+    },
+    {
+      "version": "20261205201740",
+      "name": "fix_financial_completion_remaining_request_id_v1"
+    },
+    {
+      "version": "20261205202039",
+      "name": "allow_pending_order_size_modification_v1"
+    },
+    {
+      "version": "20261205202251",
+      "name": "allow_pending_order_size_transition_v1"
+    }
+  ]
+}
