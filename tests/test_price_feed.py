@@ -112,3 +112,17 @@ def test_market_readiness_requires_all_seven_fresh_symbols_and_handshake() -> No
         "missing_symbols": [],
         "stale_symbols": [],
     }
+
+
+def test_client_publishes_only_accepted_quotes_with_engine_receive_time() -> None:
+    received = []
+    client = PriceFeedClient(
+        "wss://example.invalid/ws", MarketState(5), clock=lambda: datetime.now(UTC),
+        on_quote=received.append,
+    )
+    handshake = json.dumps({"type": "connected", "service": "trustmoney-price-hub", "provider": "BiQuote"})
+    assert client.handle_message(handshake)
+    assert not client.handle_message(json.dumps(tick()))
+    assert len(received) == 1
+    assert received[0].symbol == "ETHUSD"
+    assert received[0].engine_received_at is not None
