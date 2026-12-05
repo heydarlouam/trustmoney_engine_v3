@@ -1095,12 +1095,15 @@ class SQLiteStore:
     def acknowledge_financial_event(
         self, request_id: str, user_id: str, expected_account_version: int,
         account_snapshot: dict[str, Any], result: dict[str, Any], now: str,
+        version_increment: int = 1,
     ) -> None:
+        if version_increment not in (0, 1):
+            raise ValueError("financial_event_version_increment_invalid")
         result_version = result.get("account_version")
         if (
             isinstance(result_version, bool)
             or not isinstance(result_version, int)
-            or result_version != expected_account_version + 1
+            or result_version != expected_account_version + version_increment
         ):
             raise ValueError("financial_event_ack_version_invalid")
         snapshot = dict(account_snapshot)
