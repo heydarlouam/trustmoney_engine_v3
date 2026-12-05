@@ -191,6 +191,9 @@ class FinancialEventWorker:
         payload = event.get("payload")
         if not isinstance(payload, dict):
             raise TypeError("financial_event_payload_invalid")
+        event_created_at = event.get("created_at")
+        if event_created_at is not None and not isinstance(event_created_at, str):
+            raise TypeError("financial_event_created_at_invalid")
         self.store.record_financial_event(
             request_id, user_id, event_type, payload, datetime.now(UTC).isoformat(),
         )
@@ -228,21 +231,22 @@ class FinancialEventWorker:
                 outcome: str
                 reason: str | None
                 snapshot: dict[str, Any]
-                if event_type == WITHDRAWAL_REQUEST_EVENT and runtime.active_orders:
-                    # An open OR pending order makes the request ineligible. Keep
-                    # the exact current account/order state; never auto-close it.
+                preexisting_order_intent = (
+                    self.store.has_preexisting_order_intent(user_id, event_created_at)
+                    if event_created_at is not None
+                    else bool(runtime.active_orders)
+                )
+                if event_type == WITHDRAWAL_REQUEST_EVENT and preexisting_order_intent:
+                    # Reject only orders accepted before the withdrawal request.
+                    # Orders accepted later are not retroactively disqualifying.
                     outcome, reason, snapshot = (
                         "rejected", "withdrawal_active_orders",
                         dict(runtime.account_snapshot),
                     )
-                elif event_type == WITHDRAWAL_REQUEST_EVENT and any(
-                    self._decimal(runtime.account_snapshot, field) != ZERO
-                    for field in ("floating_pnl", "used_margin", "pending_margin")
-                ):
-                    outcome, reason, snapshot = (
-                        "rejected", "withdrawal_account_not_flat",
-                        dict(runtime.account_snapshot),
-                    )
+                elif event_type == "withdrawal_rejection" and preexisting_order_intent:
+                    # The admin RPC checked remote orders under the account lock.
+                    # This catches a local-first order that had not synced yet.
+                    raise ValueError("withdrawal_rejection_order_precedes_review")
                 else:
                     outcome, reason, snapshot = self._apply_event(
                         event_type, payload, runtime.account_snapshot,
