@@ -43,6 +43,8 @@ async def main() -> None:
         if symbol not in market_states
         or market_states[symbol].get("marketState") != "open"
         or market_states[symbol].get("stale") is True
+        or not isinstance(market_states[symbol].get("quoteAgeSeconds"), (int, float))
+        or market_states[symbol].get("quoteAgeSeconds", 999999) > QUOTE_MAX_AGE_SECONDS
     )
     if unavailable_markets:
         raise RuntimeError(
