@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+from trustmoney_engine.domain import MarketQuote
+from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.runtime.manager import RuntimeManager
+from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.trading.calculations import validate_quote_freshness
+from trustmoney_engine.trading.intake import _order_from_dict, _order_to_dict
+from trustmoney_engine.trading.processor import OrderProcessor
+
+logger = logging.getLogger(__name__)
+
+
+class AccountMarketProcessor:
+    """Processes every accepted tick against complete, fresh per-account quote sets."""
+
+    def __init__(
+        self,
+        store: SQLiteStore,
+        runtimes: RuntimeManager,
+        market_state: MarketState,
+        processor: OrderProcessor,
+        *,
+        max_queue_size: int = 10_000,
+    ) -> None:
+        if max_queue_size < 1:
+            raise ValueError("market_tick_queue_size_must_be_positive")
+        self.store = store
+        self.runtimes = runtimes
+        self.market_state = market_state
+        self.processor = processor
+        self._queue: asyncio.Queue[dict[str, MarketQuote]] = asyncio.Queue(maxsize=max_queue_size)
+        self._task: asyncio.Task[None] | None = None
+        self._stopping = False
+        self._fatal_error: str | None = None
+        self._committed_accounts = 0
+        self._skipped_accounts = 0
+        self._committed_transitions = 0
+
+    @property
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    @property
+    def fatal_error(self) -> str | None:
+        return self._fatal_error
+
+    @property
+    def queue_depth(self) -> int:
+        return self._queue.qsize()
+
+    @property
+    def metrics(self) -> dict[str, int]:
+        return {
+            "committed_accounts": self._committed_accounts,
+            "skipped_accounts": self._skipped_accounts,
+            "committed_transitions": self._committed_transitions,
+        }
+
+    def notify_quote(self, quote: MarketQuote) -> None:
+        """Capture an immutable quote-set snapshot for ordered tick processing."""
+        if self._fatal_error is not None or self._stopping:
+            return
+        snapshot = self.market_state.snapshot()
+        try:
+            self._queue.put_nowait(snapshot)
+        except asyncio.QueueFull:
+            self._fatal_error = "market_tick_queue_overflow"
+            logger.critical(
+                "market_tick_queue_overflow",
+                extra={"max_queue_size": self._queue.maxsize, "symbol": quote.symbol},
+            )
+
+    async def start(self) -> None:
+        if self.is_running:
+            raise RuntimeError("market_tick_processor_already_started")
+        self._stopping = False
+        self._task = asyncio.create_task(self._run(), name="trustmoney-market-tick-processor")
+
+    async def stop(self) -> None:
+        self._stopping = True
+        task = self._task
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self._task = None
+
+    async def _run(self) -> None:
+        while not self._stopping:
+            snapshot = await self._queue.get()
+            try:
+                if self._fatal_error is not None:
+                    return
+                await self.process_snapshot(snapshot)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - fail closed after an account processing fault
+                self._fatal_error = f"{type(exc).__name__}:{exc}"
+                logger.exception(
+                    "market_tick_processing_stopped",
+                    extra={"error_type": type(exc).__name__},
+                )
+                return
+            finally:
+                self._queue.task_done()
+
+    async def process_snapshot(
+        self,
+        quotes: dict[str, MarketQuote],
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, int]:
+        current_time = now or datetime.now(UTC)
+        committed = 0
+        skipped = 0
+        transitions_count = 0
+
+        for user_id in self.store.list_users_with_active_orders():
+            async with self.runtimes.account_lock(user_id):
+                runtime = self.runtimes.get_or_load(user_id)
+                raw_orders = runtime.active_orders
+                if not raw_orders:
+                    continue
+                orders = tuple(_order_from_dict(item) for item in raw_orders)
+                required_symbols = {order.symbol for order in orders}
+                account_quotes: dict[str, MarketQuote] = {}
+                quotes_ready = True
+                for symbol in required_symbols:
+                    quote = quotes.get(symbol)
+                    if quote is None:
+                        quotes_ready = False
+                        break
+                    try:
+                        validate_quote_freshness(
+                            quote,
+                            self.processor.quote_staleness_seconds,
+                            current_time,
+                        )
+                    except ValueError:
+                        quotes_ready = False
+                        break
+                    account_quotes[symbol] = quote
+                if not quotes_ready:
+                    skipped += 1
+                    continue
+
+                decision = self.processor.evaluate_quotes(
+                    snapshot=runtime.account_snapshot,
+                    orders=orders,
+                    quotes=account_quotes,
+                    now=current_time,
+                )
+                old_by_id = {order.id: order for order in orders}
+                changed_orders = [
+                    _order_to_dict(order)
+                    for order in decision.orders
+                    if old_by_id[order.id] != order
+                ]
+                if (
+                    decision.account_snapshot == runtime.account_snapshot
+                    and not changed_orders
+                ):
+                    continue
+
+                account_version, local_version = self.store.account_versions(user_id)
+                sync_events: list[dict[str, Any]] = []
+                for index, transition in enumerate(decision.transitions):
+                    request_id = str(uuid4())
+                    is_pending_fill = transition.reason == "pending_filled"
+                    operation = "pending_fill" if is_pending_fill else "close_order"
+                    event_type = "sync_pending_fill" if is_pending_fill else "sync_order"
+                    order_payload = _order_to_dict(transition.order)
+                    sync_payload = {
+                        "request_id": request_id,
+                        "operation": operation,
+                        "user_id": user_id,
+                        "account_id": transition.order.account_id,
+                        "expected_account_version": account_version + index,
+                        "local_version": local_version + index + 1,
+                        "account_snapshot": decision.account_snapshot,
+                        "order": order_payload,
+                        "reason": transition.reason,
+                    }
+                    sync_events.append({
+                        "request_id": request_id,
+                        "event_type": event_type,
+                        "payload": sync_payload,
+                    })
+
+                new_local_version = local_version + max(1, len(sync_events))
+                did_commit = self.store.commit_market_tick(
+                    user_id=user_id,
+                    account_id=str(runtime.account_snapshot["id"]),
+                    account_snapshot=decision.account_snapshot,
+                    expected_account_version=account_version,
+                    expected_local_version=local_version,
+                    new_local_version=new_local_version,
+                    changed_orders=changed_orders,
+                    sync_events=sync_events,
+                    now=current_time.isoformat(),
+                )
+                if did_commit:
+                    self.runtimes.refresh(user_id)
+                    committed += 1
+                    transitions_count += len(sync_events)
+
+        self._committed_accounts += committed
+        self._skipped_accounts += skipped
+        self._committed_transitions += transitions_count
+        return {
+            "committed_accounts": committed,
+            "skipped_accounts": skipped,
+            "committed_transitions": transitions_count,
+        }
