@@ -707,3 +707,61 @@ def test_unknown_market_state_blocks_account_execution(tmp_path: Path) -> None:
     assert store.list_active_orders("u1")[0]["status"] == "open"
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+
+def test_market_reopen_executes_pending_and_sl_tp_on_first_fresh_quote(tmp_path: Path) -> None:
+    pending = _open_order(
+        id="p1",
+        status="pending",
+        order_type="limit",
+        margin="66.66666667",
+        commission="0",
+        pending_price="2010",
+        entry_price=None,
+    )
+    account = _snapshot()
+    account["used_margin"] = "66.66666667"
+    account["pending_margin"] = "66.66666667"
+    account["free_margin"] = "866.66666666"
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=pending, snapshot=account
+    )
+    sl_order = _open_order(id="o2", stop_loss="2010")
+    store.save_order(
+        "o2", "u1", "a1", "open", 1, sl_order, datetime.now(UTC).isoformat()
+    )
+    runtimes.refresh("u1")
+
+    now = datetime.now(UTC)
+    closed_quote = _quote(now, "2009", "2009.5")
+    assert state.update(closed_quote, local_received_at=now)
+    assert state.set_market_state(
+        "XAUUSD", "closed", checked_at=now + timedelta(milliseconds=1)
+    )
+    assert not state.update(
+        _quote(now + timedelta(seconds=1), "2009", "2009.5"),
+        local_received_at=now + timedelta(seconds=1),
+    )
+
+    reopened_at = now + timedelta(seconds=2)
+    assert state.set_market_state("XAUUSD", "open", checked_at=reopened_at)
+    live_at = reopened_at + timedelta(milliseconds=1)
+    assert state.update(
+        _quote(live_at, "2009", "2009.5"), local_received_at=live_at
+    )
+
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=live_at + timedelta(milliseconds=1)
+        )
+    )
+
+    assert result["committed_transitions"] == 2
+    with store.reader() as db:
+        statuses = {
+            row["order_id"]: row["status"]
+            for row in db.execute("SELECT order_id,status FROM orders").fetchall()
+        }
+        event_count = db.execute("SELECT count(*) FROM outbox").fetchone()[0]
+    assert statuses == {"p1": "open", "o2": "closed"}
+    assert event_count == 2
