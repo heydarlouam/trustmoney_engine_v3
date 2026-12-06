@@ -123,12 +123,19 @@ RPC only in a separate reviewed migration.
 - Recovery fails closed on order/margin/version mismatches, malformed state,
   non-liquidation negative balances, and external balance changes racing a
   queued liquidation. It does not change order request IDs or Supabase schema.
-- Branch CI run `47700054222`: 158 tests, Ruff, and Mypy passed. This is branch
-  verification only; it is not merged, deployed, or live-PostgREST verified.
-- The live PostgREST smoke was intentionally not run because its workflow
-  creates disposable records in the live Supabase project. Isolated HTTP
-  verification remains required before treating this recovery path as fully
-  integration-verified.
+- Latest branch Engine CI run `47701884714` on commit
+  `ae2d10d49ecc5a0b935c69eebf09736114484ad6` passed: 158 tests, Ruff, and
+  Mypy (26 source files). The job and all quality steps completed successfully.
+- A live direct-SQL Supabase probe on `trustmoney_tm` verified the exact account-
+  version conflict response, successful version-rebased order sync preserving
+  a concurrent +100 balance mutation, exact-payload idempotency, and bootstrap
+  of the resulting active order. Its disposable fixture was fully cleaned up.
+- This did not exercise HTTP PostgREST or a live Python Engine/SQLite Outbox
+  dispatcher. The PostgREST workflow has not been run for this branch because
+  it writes disposable records to the live project. These remain explicit
+  integration gaps; the recovery is not yet fully integration-verified.
+- PR #24 remains draft, unmerged, and undeployed. No schema, Worker, or
+  pre-existing Supabase production data was changed.
 
 - Supabase disconnect, latency, timeout, rate limit, and reconnect fault injection.
 - Price Worker disconnect/reconnect, stale quote, and market-state loss.
