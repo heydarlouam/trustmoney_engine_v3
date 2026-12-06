@@ -90,9 +90,9 @@ class AccountBootstrapService:
             self.runtimes.refresh(user_id)
             return True
 
-    async def reconcile_active_accounts(self) -> int:
+    async def _reconcile_users(self, user_ids: list[str]) -> int:
         reconciled = 0
-        for user_id in self.store.list_users_with_account_snapshots():
+        for user_id in user_ids:
             try:
                 if await self.reconcile_active_account(user_id):
                     reconciled += 1
@@ -103,6 +103,16 @@ class AccountBootstrapService:
                     type(exc).__name__,
                 )
         return reconciled
+
+    async def reconcile_active_accounts(self) -> int:
+        """Frequently reconcile accounts with active local orders."""
+        return await self._reconcile_users(self.store.list_users_with_active_orders())
+
+    async def reconcile_idle_accounts(self) -> int:
+        """Less frequently reconcile durable accounts without active local orders."""
+        return await self._reconcile_users(
+            self.store.list_users_with_idle_account_snapshots()
+        )
 
     def _apply_bootstrap(
         self, user_id: str, bootstrap: dict[str, Any], now: datetime
@@ -227,12 +237,19 @@ class AccountSnapshotReconciler:
     """Periodically reconciles every durable local account snapshot with Supabase."""
 
     def __init__(
-        self, bootstrap: AccountBootstrapService, *, interval_seconds: float = 2.0
+        self,
+        bootstrap: AccountBootstrapService,
+        *,
+        interval_seconds: float = 2.0,
+        idle_interval_seconds: float = 30.0,
     ) -> None:
         if interval_seconds < 0.5 or interval_seconds > 60:
             raise ValueError("account_reconcile_interval_invalid")
+        if idle_interval_seconds < 5 or idle_interval_seconds > 3600:
+            raise ValueError("idle_account_reconcile_interval_invalid")
         self.bootstrap = bootstrap
         self.interval_seconds = interval_seconds
+        self.idle_interval_seconds = idle_interval_seconds
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
 
@@ -261,6 +278,12 @@ class AccountSnapshotReconciler:
         self._task = None
 
     async def run(self) -> None:
+        loop = asyncio.get_running_loop()
+        last_idle_reconcile = loop.time() - self.idle_interval_seconds
         while not self._stopping:
             await self.bootstrap.reconcile_active_accounts()
+            now = loop.time()
+            if now - last_idle_reconcile >= self.idle_interval_seconds:
+                await self.bootstrap.reconcile_idle_accounts()
+                last_idle_reconcile = loop.time()
             await asyncio.sleep(self.interval_seconds)
