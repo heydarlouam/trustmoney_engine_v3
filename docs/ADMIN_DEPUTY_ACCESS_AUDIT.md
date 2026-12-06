@@ -134,3 +134,18 @@ ORDER BY n.nspname, p.proname;
 ## Current decision
 
 The live migration history confirms that the Admin/Deputy mutation guard migrations (20261206083008 and 20261206083221) and the direct financial cutover migrations (20261206112321 and 20261206112802) are already applied. The remaining access gap is global management SELECT visibility for Deputy and Admin on profiles, accounts, orders, balance history, and the three event tables. The proposed read-only migration is staged in this PR but has not been applied to production.
+
+
+## GitHub Actions isolated JWT/PostgREST regression
+
+The branch now includes an isolated PostgreSQL + PostgREST integration harness:
+
+- `scripts/admin_deputy_rls_fixture.sql` creates a disposable schema and three synthetic active identities (Admin, Deputy, User) in the GitHub Actions PostgreSQL service container.
+- The job applies the **exact** `20261206120000_admin_deputy_management_read_access.sql` migration to that disposable database only.
+- `scripts/supabase_admin_deputy_rls_postgrest_smoke.py` signs short-lived HS256 JWTs and calls the local PostgREST HTTP endpoint.
+- Admin and Deputy must each read all three fixture rows from all seven management tables.
+- User must read only their own profile, account, order, and balance-history rows, and must see no rows in the three management event tables.
+- Deputy INSERT/UPDATE/DELETE must be rejected on all seven tables.
+- This job does not connect to or mutate the live Supabase project. The existing production PostgREST smoke job remains separate.
+
+This test is intended to verify the migration's RLS behavior through actual signed JWTs over HTTP, not merely catalog metadata. The run result must be green before merging PR #15.
