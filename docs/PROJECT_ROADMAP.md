@@ -1,11 +1,11 @@
 # TrustMoney Engine V3 — Project Goals & Live Progress
 
 Last reviewed: 2026-12-06  
-Repository: \`heydarlouam/trustmoney_engine_v3\`  
-Current main: \`d321dfff979abcb08a21c7074b48d43526abc82c\`  
+Repository: `heydarlouam/trustmoney_engine_v3`  
+Current main: `d321dfff979abcb08a21c7074b48d43526abc82c`  
 Operating target: **Single Engine instance**
 
-This dashboard is reconciled against the live Supabase catalog and current main code. Historical phase notes remain in \`docs/IMPLEMENTATION_STATUS.md\`.
+This dashboard is reconciled against the live Supabase catalog and current main code. Historical phase notes remain in `docs/IMPLEMENTATION_STATUS.md`.
 
 ## 1. Product goal
 
@@ -22,7 +22,7 @@ Finish and verify one reliable Python demo-trading Engine. Supabase remains the 
 | Market prices | BiQuote → Cloudflare Price Worker / Durable Object → Engine; never stored in Supabase |
 | Deposits, withdrawals and Admin financial changes | Flutter ↔ Supabase directly |
 | Account balance used by trading | Engine bootstraps/reconciles authoritative Supabase snapshot |
-| Order intent | Engine SQLite intake plus Supabase reservation in existing \`order_events\` |
+| Order intent | Engine SQLite intake plus Supabase reservation in existing `order_events` |
 | Cloudflare Order Worker | Deferred until Single Engine release gates close |
 | Partial Close | Deferred |
 
@@ -30,11 +30,11 @@ Finish and verify one reliable Python demo-trading Engine. Supabase remains the 
 
 | Item | Current verified state |
 |---|---|
-| Main commit | \`d321dfff\` |
+| Main commit | `d321dfff` |
 | PR #12 financial cutover | Merged |
 | PR #21 market-state integration | Merged |
-| Engine CI on main | Run \`47676310913\`, success |
-| Supabase PostgREST + management JWT/RLS | Run \`47676310905\`, success |
+| Engine CI on main | Run `47676310913`, success |
+| Supabase PostgREST + management JWT/RLS | Run `47676310905`, success |
 | PR #21 Engine test suite | 149 tests, Ruff and Mypy passed |
 | Live Supabase migrations | 33 |
 | Migration SQL sources in repository | 17 |
@@ -71,10 +71,10 @@ Completed in main through PR #12. Engine financial-event worker and receipt orch
 Completed in main through PR #21. Worker PRs #2/#3 and Engine PR #21 are merged. Worker publishes feed transitions and authoritative per-symbol market state; Engine invalidates stale sessions, supports mixed market states, persists valuation marks and gates atomic liquidation.
 
 Evidence:
-- Worker + Engine live mixed-market smoke: \`47675679527\`.
-- Controlled local Worker + Engine disconnect/reconnect: \`47675679509\`.
-- Engine CI for PR #21: \`47675679534\`, 149 tests, Ruff and Mypy passed.
-- Latest main CI and PostgREST/RLS: \`47676310913\` and \`47676310905\`, both success.
+- Worker + Engine live mixed-market smoke: `47675679527`.
+- Controlled local Worker + Engine disconnect/reconnect: `47675679509`.
+- Engine CI for PR #21: `47675679534`, 149 tests, Ruff and Mypy passed.
+- Latest main CI and PostgREST/RLS: `47676310913` and `47676310905`, both success.
 
 ## 6. Remaining Single Engine release gates
 
@@ -83,7 +83,7 @@ Evidence:
 3. **Concurrency:** deterministic race test for pending fill versus SL/TP modification.
 4. **Network resilience:** Supabase outage, timeout, rate limit, reconnect and ambiguous response fault injection.
 5. **Restore and soak:** SQLite backup/restore reconciliation and sustained mixed-load/soak tests.
-6. **Market queue capacity:** Engine queue is currently unbounded; \`max_queue_size\` only triggers a warning. Add backpressure/capacity enforcement.
+6. **Market queue capacity:** Engine queue is currently unbounded; `max_queue_size` only triggers a warning. Add backpressure/capacity enforcement.
 7. **Security and operations:** final SECURITY DEFINER/request-boundary review, monitoring, queue-age visibility and operational runbook.
 8. **Flutter/deployment:** confirm synchronous financial response handling; verify Engine deployment and old-runtime shutdown.
 9. **Migration reproducibility:** recover 16 missing original migration SQL sources verbatim or prove a canonical schema baseline on an isolated database.
@@ -100,9 +100,9 @@ Evidence:
 
 - Decimal-only financial calculations.
 - Leverage comes from the account snapshot (default 300).
-- \`equity = balance + floating_pnl\`.
-- \`free_margin = equity - used_margin - pending_margin\`.
-- \`margin_level = equity / used_margin * 100\`, or NULL when used margin is zero.
+- `equity = balance + floating_pnl`.
+- `free_margin = equity - used_margin - pending_margin`.
+- `margin_level = equity / used_margin * 100`, or NULL when used margin is zero.
 - Market buy uses ask; market sell uses bid. Closing buy uses bid; closing sell uses ask.
 - Stop Loss is evaluated before Take Profit.
 - Closed/unknown markets reject market execution/manual close and defer pending triggers/SLTP until first fresh tick after reopen.
