@@ -241,21 +241,32 @@ class AccountMarketProcessor:
             status = market_states.get(symbol, "unknown")
             live_quote = quotes.get(symbol)
             stored_quote = stored_quotes.get(symbol)
-            latest_known_quote = (
-                live_quote
-                if live_quote is not None
+            same_persisted_mark = (
+                live_quote is not None
+                and stored_quote is not None
+                and live_quote.received_at == stored_quote.received_at
+                and live_quote.timestamp == stored_quote.timestamp
+                and live_quote.bid == stored_quote.bid
+                and live_quote.ask == stored_quote.ask
+                and live_quote.source == stored_quote.source
+            )
+            live_quote_is_latest = (
+                live_quote is not None
                 and (
                     stored_quote is None
-                    or live_quote.received_at >= stored_quote.received_at
+                    or live_quote.received_at > stored_quote.received_at
+                    or same_persisted_mark
                 )
-                else stored_quote
+            )
+            latest_known_quote = (
+                live_quote if live_quote_is_latest else stored_quote
             )
             valuation_quote: MarketQuote | None = None
             if status == "closed":
                 closed_symbols.add(symbol)
                 blocked_symbols.add(symbol)
                 valuation_quote = latest_known_quote
-            elif status == "open" and live_quote is not None:
+            elif status == "open" and live_quote_is_latest:
                 try:
                     validate_quote_freshness(
                         live_quote, self.processor.quote_staleness_seconds, current_time
