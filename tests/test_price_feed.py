@@ -263,3 +263,31 @@ def test_market_readiness_reports_closed_symbols_without_calling_them_stale() ->
     assert report["status"] == "closed_markets"
     assert report["closed_symbols"] == ["XAUUSD"]
     assert report["stale_symbols"] == []
+
+
+def test_handshake_publishes_restored_closed_quote_for_durable_valuation() -> None:
+    restored_quotes = []
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws", state, on_quote=restored_quotes.append
+    )
+    cached = tick(symbol="XAUUSD", received="2026-12-05T02:30:00Z")
+    cached["marketState"] = "closed"
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "marketStates": {
+            "XAUUSD": {
+                "marketState": "closed",
+                "checkedAt": "2026-12-05T02:32:58Z",
+                "source": "BiQuote",
+            }
+        },
+        "prices": {"XAUUSD": cached},
+    }
+
+    assert client.handle_message(json.dumps(handshake))
+    assert len(restored_quotes) == 1
+    assert restored_quotes[0].symbol == "XAUUSD"
+    assert restored_quotes[0].engine_received_at is None
