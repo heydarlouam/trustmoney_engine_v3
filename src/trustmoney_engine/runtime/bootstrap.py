@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Protocol
 
 from trustmoney_engine.runtime.manager import AccountRuntime, RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
+
+logger = logging.getLogger(__name__)
 
 
 class BootstrapClient(Protocol):
@@ -12,18 +17,22 @@ class BootstrapClient(Protocol):
 
 
 class AccountNotEligible(RuntimeError):
-    pass
+    """Raised when an account cannot place a new trading order."""
 
 
 class AccountReconciliationPending(RuntimeError):
-    pass
+    """Raised when local and Supabase account/order state cannot be reconciled safely."""
 
 
 class AccountBootstrapService:
-    """Implements the conditional Supabase read policy for new order requests."""
+    """Hydrates and reconciles the durable local account snapshot from Supabase."""
 
-    def __init__(self, store: SQLiteStore, runtimes: RuntimeManager,
-                 supabase: BootstrapClient) -> None:
+    def __init__(
+        self,
+        store: SQLiteStore,
+        runtimes: RuntimeManager,
+        supabase: BootstrapClient,
+    ) -> None:
         self.store = store
         self.runtimes = runtimes
         self.supabase = supabase
@@ -31,61 +40,148 @@ class AccountBootstrapService:
     async def prepare_new_order(
         self, user_id: str, current_request_id: str | None = None
     ) -> AccountRuntime:
-        # A withdrawal awaiting admin review does not freeze trading.
-        # Its amount has already been deducted from the account balance.
-
-        # Existing local positions are processed from the durable Engine state.
-        # Do not fetch the account snapshot from Supabase on every new order.
-        local_orders = self.store.list_active_orders(user_id)
-        if local_orders:
-            if self.store.has_unresolved_outbox(user_id):
-                raise AccountReconciliationPending(
-                    "local_supabase_sync_must_complete_first"
-                )
-            if self.store.has_pending_financial_events(user_id):
-                raise AccountReconciliationPending("financial_event_must_be_applied_first")
-            runtime = self.runtimes.get_or_load(user_id)
-            self._assert_trading_eligible(runtime.account_snapshot)
-            return runtime
-
-        # With no local open/pending orders, reconcile before accepting another order.
-        # A terminal order whose Supabase ACK is unresolved can still appear active remotely.
         if self.store.has_unresolved_work(user_id, current_request_id):
-            raise AccountReconciliationPending("local_sync_or_intake_work_is_unresolved")
+            raise AccountReconciliationPending("previous_account_work_pending")
 
         bootstrap = await self.supabase.bootstrap_account(user_id)
-        if not bootstrap.get("profile_exists") or not bootstrap.get("account_exists"):
-            raise AccountNotEligible("profile_or_trading_account_missing")
-
-        profile = bootstrap.get("profile") or {}
-        account = bootstrap.get("account") or {}
-        snapshot = dict(account)
-        snapshot["profile_active"] = bool(profile.get("is_active", False))
-        snapshot["profile_role"] = profile.get("role")
-        snapshot["can_trade"] = bool(bootstrap.get("can_trade", False))
-        snapshot["withdrawal_review_pending"] = bool(
-            bootstrap.get("withdrawal_review_pending", False)
-        )
-
-        account_id = str(account["id"])
-        version = int(account["account_version"])
-        now = datetime.now(UTC).isoformat()
-        self.store.save_bootstrap_state(
-            user_id=user_id,
-            account_id=account_id,
-            snapshot=snapshot,
-            account_version=version,
-            active_orders=list(bootstrap.get("active_orders", [])),
-            financial_events=list(bootstrap.get("unresolved_financial_events", [])),
-            now=now,
-        )
-
-        if bootstrap.get("unresolved_financial_events"):
-            raise AccountReconciliationPending("financial_event_must_be_applied_first")
-
-        runtime = self.runtimes.get_or_load(user_id)
+        runtime = self._apply_bootstrap(user_id, bootstrap, datetime.now(UTC))
         self._assert_trading_eligible(runtime.account_snapshot)
         return runtime
+
+    async def reconcile_active_account(self, user_id: str) -> bool:
+        """Refresh external balance/version without replacing local open orders or live PnL."""
+        bootstrap = await self.supabase.bootstrap_account(user_id)
+        self._validate_bootstrap(bootstrap)
+
+        async with self.runtimes.account_lock(user_id):
+            if self.store.has_unresolved_outbox(user_id):
+                return False
+            local_orders = self.store.list_active_orders(user_id)
+            if not local_orders:
+                return False
+
+            account = bootstrap["account"]
+            remote_orders = bootstrap.get("active_orders", [])
+            self._assert_remote_orders_match(local_orders, remote_orders)
+            self.store.reconcile_account_snapshot(
+                user_id=user_id,
+                account_id=str(account["id"]),
+                remote_snapshot=self._snapshot(bootstrap),
+                remote_account_version=int(account["account_version"]),
+                now=datetime.now(UTC).isoformat(),
+            )
+            self.runtimes.refresh(user_id)
+            return True
+
+    async def reconcile_active_accounts(self) -> int:
+        reconciled = 0
+        for user_id in self.store.list_users_with_active_orders():
+            try:
+                if await self.reconcile_active_account(user_id):
+                    reconciled += 1
+            except Exception as exc:  # noqa: BLE001 - keep other accounts progressing
+                logger.warning(
+                    "account_snapshot_reconciliation_failed user_id=%s error=%s",
+                    user_id,
+                    type(exc).__name__,
+                )
+        return reconciled
+
+    def _apply_bootstrap(
+        self, user_id: str, bootstrap: dict[str, Any], now: datetime
+    ) -> AccountRuntime:
+        self._validate_bootstrap(bootstrap)
+        account = bootstrap["account"]
+        account_id = str(account["id"])
+        account_version = int(account["account_version"])
+        snapshot = self._snapshot(bootstrap)
+        active_orders = bootstrap.get("active_orders", [])
+        if not isinstance(active_orders, list):
+            raise AccountReconciliationPending("bootstrap_active_orders_invalid")
+
+        local_orders = self.store.list_active_orders(user_id)
+        if local_orders:
+            self._assert_remote_orders_match(local_orders, active_orders)
+            try:
+                self.store.reconcile_account_snapshot(
+                    user_id=user_id,
+                    account_id=account_id,
+                    remote_snapshot=snapshot,
+                    remote_account_version=account_version,
+                    now=now.isoformat(),
+                )
+            except (ValueError, KeyError) as exc:
+                raise AccountReconciliationPending(str(exc)) from exc
+        else:
+            try:
+                self.store.save_bootstrap_state(
+                    user_id=user_id,
+                    account_id=account_id,
+                    snapshot=snapshot,
+                    account_version=account_version,
+                    active_orders=active_orders,
+                    now=now.isoformat(),
+                )
+            except (ValueError, KeyError) as exc:
+                raise AccountReconciliationPending(str(exc)) from exc
+
+        return self.runtimes.refresh(user_id)
+
+    @staticmethod
+    def _validate_bootstrap(bootstrap: dict[str, Any]) -> None:
+        if not bootstrap.get("profile_exists") or not bootstrap.get("account_exists"):
+            raise AccountNotEligible("account_not_eligible")
+        account = bootstrap.get("account")
+        if not isinstance(account, dict):
+            raise AccountReconciliationPending("bootstrap_account_invalid")
+        if not account.get("id") or int(account.get("account_version", 0)) < 1:
+            raise AccountReconciliationPending("bootstrap_account_identity_invalid")
+
+    @staticmethod
+    def _snapshot(bootstrap: dict[str, Any]) -> dict[str, Any]:
+        account = bootstrap["account"]
+        profile = bootstrap.get("profile") or {}
+        snapshot = dict(account)
+        snapshot["profile_active"] = bool(profile.get("is_active", False))
+        snapshot["profile_role"] = str(profile.get("role", ""))
+        snapshot["can_trade"] = bool(bootstrap.get("can_trade", False))
+        return snapshot
+
+    @staticmethod
+    def _numeric_equal(left: Any, right: Any) -> bool:
+        if left is None or right is None:
+            return left is None and right is None
+        try:
+            return Decimal(str(left)) == Decimal(str(right))
+        except Exception:
+            return False
+
+    @classmethod
+    def _assert_remote_orders_match(
+        cls, local_orders: list[dict[str, Any]], remote_orders: list[dict[str, Any]]
+    ) -> None:
+        if not isinstance(remote_orders, list):
+            raise AccountReconciliationPending("bootstrap_active_orders_invalid")
+        local_by_id = {str(order.get("id")): order for order in local_orders}
+        remote_by_id = {str(order.get("id")): order for order in remote_orders}
+        if set(local_by_id) != set(remote_by_id):
+            raise AccountReconciliationPending("remote_active_order_set_mismatch")
+
+        numeric_fields = (
+            "size", "margin", "commission", "pending_price",
+            "entry_price", "stop_loss", "take_profit",
+        )
+        stable_fields = (
+            "status", "version", "symbol", "side", "order_type", "leverage",
+        )
+        for order_id, local in local_by_id.items():
+            remote = remote_by_id[order_id]
+            for field in stable_fields:
+                if local.get(field) != remote.get(field):
+                    raise AccountReconciliationPending("remote_active_order_state_mismatch")
+            for field in numeric_fields:
+                if not cls._numeric_equal(local.get(field), remote.get(field)):
+                    raise AccountReconciliationPending("remote_active_order_terms_mismatch")
 
     @staticmethod
     def _assert_trading_eligible(snapshot: dict[str, Any]) -> None:
@@ -93,9 +189,52 @@ class AccountBootstrapService:
             raise AccountNotEligible("profile_role_read_only")
         if not snapshot.get("profile_active", False):
             raise AccountNotEligible("profile_inactive")
+        if not snapshot.get("can_trade", False):
+            raise AccountNotEligible("account_not_eligible")
         if not snapshot.get("is_active", False):
-            raise AccountNotEligible("trading_account_inactive")
+            raise AccountNotEligible("account_inactive")
         if snapshot.get("liquidation_status") != "active":
-            raise AccountNotEligible("account_liquidated_or_liquidating")
-        if snapshot.get("can_trade") is False:
-            raise AccountNotEligible("account_not_tradable")
+            raise AccountNotEligible("account_not_active")
+
+
+class AccountSnapshotReconciler:
+    """Periodically reconciles Supabase balance/version for accounts with open orders."""
+
+    def __init__(
+        self, bootstrap: AccountBootstrapService, *, interval_seconds: float = 2.0
+    ) -> None:
+        if interval_seconds < 0.5 or interval_seconds > 60:
+            raise ValueError("account_reconcile_interval_invalid")
+        self.bootstrap = bootstrap
+        self.interval_seconds = interval_seconds
+        self._task: asyncio.Task[None] | None = None
+        self._stopping = False
+
+    @property
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def start(self) -> None:
+        if self.is_running:
+            raise RuntimeError("account_snapshot_reconciler_already_started")
+        self._stopping = False
+        self._task = asyncio.create_task(
+            self.run(), name="trustmoney-account-snapshot-reconciler"
+        )
+
+    async def stop(self) -> None:
+        self._stopping = True
+        task = self._task
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self._task = None
+
+    async def run(self) -> None:
+        while not self._stopping:
+            await self.bootstrap.reconcile_active_accounts()
+            await asyncio.sleep(self.interval_seconds)
