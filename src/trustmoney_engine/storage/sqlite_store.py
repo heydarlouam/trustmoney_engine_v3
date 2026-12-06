@@ -4,7 +4,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS engine_meta (
     value TEXT NOT NULL
 );
 """
+
+
+def _now_text() -> str:
+    return datetime.now(UTC).isoformat()
 
 
 def _json_dumps(value: Any) -> str:
@@ -347,8 +351,16 @@ class SQLiteStore:
             ).fetchall()
             return [json.loads(row["order_json"], parse_float=Decimal) for row in rows]
 
-    def accept_request(self, request_id: str, user_id: str, operation: str,
-                       payload: dict[str, Any], now: str) -> dict[str, Any]:
+    def accept_request(
+        self,
+        request_id: str,
+        user_id: str,
+        operation: str,
+        payload: dict[str, Any],
+        now: str,
+        *,
+        order_intent_registered: bool = True,
+    ) -> dict[str, Any]:
         """Durably accepts an intent into the local intake queue; it does not create an outbox sync yet."""
         response = {"request_id": request_id, "state": "accepted_for_processing"}
         encoded_response = json.dumps(response, separators=(",", ":"))
@@ -379,7 +391,8 @@ class SQLiteStore:
                    ) VALUES(?,?,?,?,?,?,?,?,?)""",
                 (
                     request_id,user_id,operation,encoded_payload,"accepted",now,
-                    0 if operation == "place_order" else 1,now,now,
+                    1 if order_intent_registered or operation != "place_order" else 0,
+                    now,now,
                 ),
             )
         return response
