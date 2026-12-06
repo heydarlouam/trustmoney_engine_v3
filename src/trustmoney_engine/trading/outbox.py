@@ -12,11 +12,30 @@ logger = logging.getLogger(__name__)
 
 
 class OutboxSyncClient(Protocol):
+    async def bootstrap_account(self, user_id: str) -> dict[str, Any]: ...
+
     async def sync_order(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
     async def sync_pending_fill(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
     async def sync_liquidation(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+
+
+def _is_account_version_conflict(error: Exception) -> bool:
+    """Match only the explicit Postgres invariant raised by the sync RPC."""
+    response = getattr(error, "response", None)
+    if response is None or getattr(response, "status_code", None) != 400:
+        return False
+    try:
+        body = response.json()
+    except (ValueError, TypeError):
+        return False
+    return (
+        isinstance(body, dict)
+        and body.get("code") == "P0001"
+        and isinstance(body.get("message"), str)
+        and body["message"].startswith("Account version conflict:")
+    )
 
 
 class OutboxDispatcher:
@@ -122,7 +141,33 @@ class OutboxDispatcher:
             return "delivered"
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - retry exact payload after ambiguous outcomes
+        except Exception as exc:  # noqa: BLE001 - classify only explicit invariant conflicts
+            if _is_account_version_conflict(exc):
+                try:
+                    if self.runtimes is None:
+                        await self._recover_account_version_conflict(user_id, request_id)
+                    else:
+                        async with self.runtimes.account_lock(user_id):
+                            await self._recover_account_version_conflict(user_id, request_id)
+                    self._last_error = None
+                    logger.warning(
+                        "supabase_outbox_account_version_conflict_rebased",
+                        extra={"request_id": request_id, "user_id": user_id},
+                    )
+                    return "failed"
+                except Exception as recovery_error:  # noqa: BLE001 - unsafe recovery stays blocked
+                    error = (
+                        "AccountVersionConflictRecoveryError: "
+                        f"{type(recovery_error).__name__}: {recovery_error}"
+                    )
+                    self._last_error = error
+                    self.store.fail_outbox(request_id, error, retry_delay_seconds=30)
+                    logger.error(
+                        "supabase_outbox_account_version_recovery_blocked",
+                        extra={"request_id": request_id, "error_type": type(recovery_error).__name__},
+                    )
+                    return "failed"
+
             error = f"{type(exc).__name__}: {exc}"
             self._last_error = error
             self.store.fail_outbox(request_id, error, retry_delay_seconds=5)
@@ -131,6 +176,23 @@ class OutboxDispatcher:
                 extra={"request_id": request_id, "error_type": type(exc).__name__},
             )
             return "failed"
+
+    async def _recover_account_version_conflict(
+        self, user_id: str, request_id: str
+    ) -> None:
+        bootstrap = await self.supabase.bootstrap_account(user_id)
+        if not isinstance(bootstrap, dict):
+            raise ValueError("outbox_recovery_bootstrap_response_invalid")
+        rebased_count = self.store.rebase_outbox_account_version(
+            user_id=user_id,
+            request_id=request_id,
+            bootstrap=bootstrap,
+            now=datetime.now(UTC).isoformat(),
+        )
+        if rebased_count < 1:
+            raise ValueError("outbox_recovery_no_events_rebased")
+        if self.runtimes is not None:
+            self.runtimes.refresh(user_id)
 
     async def _dispatch(
         self, event_type: str, payload: dict[str, Any]
