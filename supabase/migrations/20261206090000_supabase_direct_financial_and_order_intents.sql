@@ -391,7 +391,7 @@ $old$;
            AND v_existing_event.requested_by=v_admin_id
            AND v_existing_event.payload->>'decision'=p_decision
            AND v_existing_event.payload->>'admin_note' IS NOT DISTINCT FROM p_admin_note THEN
-            RETURN v_existing_event.result || pg_catalog.jsonb_build_object('idempotent',true);
+            RETURN v_existing_event.result || pg_catalog.jsonb_build_object('status','completed','idempotent',true);
         END IF;
         RAISE EXCEPTION 'Request ID already used with different transaction review data';
     END IF;
@@ -547,7 +547,7 @@ $old$;
            AND v_existing_event.payload=jsonb_build_object(
                'delta',p_delta,'reason',pg_catalog.btrim(p_reason)
            ) THEN
-            RETURN v_existing_event.result || pg_catalog.jsonb_build_object('idempotent',true);
+            RETURN v_existing_event.result || pg_catalog.jsonb_build_object('status','completed','idempotent',true);
         END IF;
         RAISE EXCEPTION 'Request ID already used with different balance adjustment data';
     END IF;
@@ -605,7 +605,7 @@ $old$;
         RAISE EXCEPTION 'Financial event does not exist';
     END IF;
     IF v_event.status='completed' THEN
-        RETURN v_event.result || pg_catalog.jsonb_build_object('idempotent',true);
+        RETURN v_event.result || pg_catalog.jsonb_build_object('status','completed','idempotent',true);
     END IF;
     IF v_event.status <> 'failed' THEN
         RAISE EXCEPTION 'Only failed financial events can be retried';
@@ -696,7 +696,7 @@ $old$;
     );
 
     RETURN v_apply_result || pg_catalog.jsonb_build_object(
-        'retried_by',v_admin_id,'idempotent',false
+        'status','completed','retried_by',v_admin_id,'idempotent',false
     );
 $new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
