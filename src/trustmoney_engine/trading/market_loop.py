@@ -81,6 +81,10 @@ class AccountMarketProcessor:
         """Capture an immutable quote-set snapshot for ordered tick processing."""
         if self._stopping:
             return
+        self.store.save_market_valuation(
+            quote,
+            (quote.engine_received_at or datetime.now(UTC)).isoformat(),
+        )
         snapshot = (
             self.market_state.snapshot(),
             self.market_state.market_states_snapshot(),
