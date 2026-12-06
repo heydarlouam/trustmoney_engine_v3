@@ -13,15 +13,17 @@ Approved Supabase project ref: `jjzrgbbobhpjjduegeal` (region: ap-southeast-2).
 - The repository remains Public. GitHub Actions artifacts in a Public repository
   may be downloadable by anyone who can read the repository. Treat the uploaded
   artifact as public ciphertext, not private storage.
-- The database dump is encrypted with `age` using authenticated
-  XChaCha20-Poly1305 encryption and a memory-hard scrypt passphrase KDF.
-- Only the encrypted `.age` file and its SHA-256 checksum are uploaded. The
-  plaintext dump and decrypted validation copy are removed from the runner.
+- The dump is encrypted with GnuPG symmetric AES-256 using the repository secret
+  `BACKUP_ENCRYPTION_PASSPHRASE`. Modern GnuPG enforces authenticated MDC integrity.
+- A temporary passphrase file is created with restrictive permissions on the ephemeral
+  hosted runner, used only for encryption/decryption validation, and deleted afterward.
+- Only the encrypted `.gpg` file and its SHA-256 checksum are uploaded. The plaintext
+  dump and decrypted validation copy are removed from the runner.
 - Confidentiality therefore depends on keeping
   `BACKUP_ENCRYPTION_PASSPHRASE` secret and using a long, unique random value.
   Never place the passphrase in the repository, workflow logs, issues, or PRs.
 - The workflow refuses to run unless `SUPABASE_DB_URL` contains the approved
-  production project ref.
+  production project ref and the passphrase contains at least 32 bytes.
 - No database schema or data is changed by this backup workflow.
 - This is a logical PostgreSQL dump, not a Supabase-managed point-in-time snapshot.
   It does not replace a tested restore to a separate Supabase project.
@@ -48,7 +50,7 @@ Configure these in **Settings → Secrets and variables → Actions → Reposito
    Remember that the encrypted artifact itself may be publicly downloadable.
 
 Artifact contains:
-- `trustmoney-production.dump.age`: authenticated, passphrase-encrypted PostgreSQL custom dump.
+- `trustmoney-production.dump.gpg`: GnuPG AES-256 encrypted PostgreSQL custom dump.
 - `SHA256SUMS`: checksum of the encrypted archive.
 
 ## Restore procedure (separate, controlled environment)
@@ -58,11 +60,15 @@ trusted machine and verify it:
 
 ```bash
 sha256sum -c SHA256SUMS
-age --decrypt --output trustmoney-production.dump trustmoney-production.dump.age
+gpg --batch --yes --pinentry-mode loopback \
+  --passphrase-file /secure/path/backup-passphrase \
+  --output trustmoney-production.dump \
+  --decrypt trustmoney-production.dump.gpg
 pg_restore --list trustmoney-production.dump
 ```
 
-When prompted, enter the value of `BACKUP_ENCRYPTION_PASSPHRASE`.
+The passphrase file should contain the value of `BACKUP_ENCRYPTION_PASSPHRASE`,
+be readable only by the restoring operator, and must never be committed.
 A successful `pg_restore --list` confirms archive readability, not a successful
 database restore. A real restore drill must target a separate disposable PostgreSQL /
 Supabase project and be reviewed independently.
