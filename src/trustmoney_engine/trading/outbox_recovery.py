@@ -261,7 +261,7 @@ def rebase_account_outbox(
             None
             if expected_used == 0
             else (equity / expected_used * decimal.Decimal(100)).quantize(
-                decimal.Decimal("0.00000001")
+                decimal.Decimal("0.00000001"), rounding=decimal.ROUND_HALF_UP
             )
         )
         actual_level = snapshot.get("margin_level")
@@ -290,7 +290,9 @@ def rebase_account_outbox(
             else (
                 _decimal(snapshot["equity"], "event_equity")
                 / used * decimal.Decimal(100)
-            ).quantize(decimal.Decimal("0.00000001"))
+            ).quantize(
+                decimal.Decimal("0.00000001"), rounding=decimal.ROUND_HALF_UP
+            )
         )
         rebased_events.append(updated)
 
