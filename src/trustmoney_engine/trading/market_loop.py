@@ -12,7 +12,6 @@ from trustmoney_engine.marketdata.state import MarketState, MarketStatus
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.calculations import validate_quote_freshness
-from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.intake import _order_from_dict, _order_to_dict
 from trustmoney_engine.trading.processor import OrderProcessor
 
@@ -229,7 +228,6 @@ class AccountMarketProcessor:
         orders = tuple(_order_from_dict(item) for item in raw_orders)
         open_symbols = {order.symbol for order in orders if order.status == "open"}
         pending_symbols = {order.symbol for order in orders if order.status == "pending"}
-        required_symbols = open_symbols | pending_symbols
         stored_quotes = self.store.load_market_valuations()
         account_quotes: dict[str, MarketQuote] = {}
         closed_symbols: set[str] = set()
@@ -304,31 +302,20 @@ class AccountMarketProcessor:
             orders=orders,
             quotes=account_quotes,
             now=current_time,
-            closed_symbols=closed_symbols,
+            closed_symbols=closed_symbols | liquidation_blocked_symbols,
         )
         if provisional_equity <= 0:
-            liquidation_quotes: dict[str, MarketQuote] = {}
-            liquidation_closed_symbols: set[str] = set()
-            for symbol in INSTRUMENTS:
-                status = market_states.get(symbol, "unknown")
-                quote = quotes.get(symbol)
-                if quote is None:
-                    quotes_ready = False
-                    break
-                if status == "closed":
-                    liquidation_closed_symbols.add(symbol)
-                elif status == "open":
-                    try:
-                        validate_quote_freshness(
-                            quote, self.processor.quote_staleness_seconds, current_time
-                        )
-                    except ValueError:
-                        quotes_ready = False
-                        break
-                else:
-                    quotes_ready = False
-                    break
-                liquidation_quotes[symbol] = quote
+            if liquidation_blocked_symbols:
+                skipped += 1
+                return {
+                    "committed_accounts": committed,
+                    "skipped_accounts": skipped,
+                    "committed_transitions": transitions_count,
+                }
+            liquidation_quotes = {
+                symbol: account_quotes[symbol] for symbol in open_symbols
+            }
+            liquidation_closed_symbols = closed_symbols & open_symbols
             if not quotes_ready:
                 skipped += 1
                 return {
@@ -418,6 +405,7 @@ class AccountMarketProcessor:
             quotes=account_quotes,
             now=current_time,
             closed_symbols=closed_symbols,
+            blocked_symbols=blocked_symbols,
         )
         old_by_id = {order.id: order for order in orders}
         changed_orders = [
