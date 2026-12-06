@@ -1,11 +1,12 @@
-# Supabase-Owned Financial Workflow Cutover
+# Supabase-owned financial workflow — current cutover record
 
-Status: migration applied to live project; PR #12 is ready for review; PostgREST acceptance and Engine deployment remain pending.
+Status: **implemented and merged** through PR #12. Live migrations are applied.  
+Main commit: \`d321dfff\` · Last verified: 2026-12-06  
+Engine runtime deployment and Flutter consumer confirmation remain separate release gates.
+
 Applied migrations:
-- `20261206112321_supabase_direct_financial_and_order_intents`
-- `20261206112802_fix_order_intent_client_request_type`
-
-Related PR: [#12 — Move financial workflows into Supabase](https://github.com/heydarlouam/trustmoney_engine_v3/pull/12)
+- \`20261206112321_supabase_direct_financial_and_order_intents\`
+- \`20261206112802_fix_order_intent_client_request_type\`
 
 ## Ownership after cutover
 
@@ -16,125 +17,81 @@ Related PR: [#12 — Move financial workflows into Supabase](https://github.com/
 | Withdrawal request/debit | Flutter → Supabase | None |
 | Withdrawal approval/rejection/refund | Admin → Supabase | None |
 | Admin balance adjustment | Admin → Supabase | None |
-| Failed financial event retry | Admin → Supabase | None |
+| Failed legacy financial event retry | Admin → Supabase | None |
 | Account bootstrap | Supabase → Engine | Load authoritative profile/account/active orders |
 | Balance/version reconciliation | Supabase → Engine | Merge remote balance/version while preserving local live PnL and active orders |
 | Order intent registration | Engine → Supabase | Reserve local-first place-order intent |
 | Order execution and sync | Engine → Supabase | Calculate, persist locally, synchronize order result |
 
-Supabase remains the authority for financial balance mutation and transaction history. The Engine is not a financial-event queue consumer.
+Supabase is the only financial balance mutation authority. Engine is not a financial-event queue consumer.
 
 ## Financial RPC behavior
 
 ### User requests
 
-- `request_deposit_v1`: validates active user/account and wallet; creates a pending deposit transaction. It does not change balance.
-- `request_withdrawal_v1`: validates active user/account, available balance, zero used/pending margin and floating PnL, no active orders, and no pending local-first place-order intent. It creates the transaction and financial event and applies the debit in the same Supabase transaction.
-- A withdrawal response now includes `engine_processing_required=false`, its final request outcome, account version, and account snapshot. The debit does not wait for Engine availability.
-- If the withdrawal cannot be applied due to insufficient balance, Supabase rejects the request atomically and does not leave a pending withdrawal transaction.
+- \`request_deposit_v1\`: validates active user/account and wallet; creates a pending deposit transaction without changing balance.
+- \`request_withdrawal_v1\`: validates active user/account, available balance, flat account/margin conditions, no open/pending orders and no registered pending place-order intent. It creates the transaction and applies the debit synchronously in the same Supabase transaction.
+- Withdrawal response indicates Engine processing is not required and returns the authoritative account result/version.
+- A rejected withdrawal does not leave a partially applied debit or an orphan pending transaction.
 
 ### Admin actions
 
-- `admin_review_transaction_v1`: approves/rejects a pending deposit or withdrawal synchronously. Deposit approval changes balance; deposit rejection is status-only; withdrawal approval is status-only after the debit; withdrawal rejection refunds once and is blocked while positions, pending orders, or pending order intents exist.
-- `admin_enqueue_balance_adjustment_v1`: locks the account and applies the delta synchronously.
-- `admin_retry_failed_financial_event_v1`: applies a failed legacy event synchronously. Withdrawal retries are guarded against active orders and pending order intents; legacy withdrawal-request retries also revalidate flat-account and balance requirements.
-- All three management mutation RPCs require an active Admin. Deputy is view-only.
+- \`admin_review_transaction_v1\`: active Admin only. Deposit approval changes balance; deposit rejection is status-only; withdrawal approval is status-only after the debit; withdrawal rejection refunds once and is guarded against active positions/orders and registered pending order intents at decision time.
+- \`admin_enqueue_balance_adjustment_v1\`: active Admin only; locks the account and applies the signed delta synchronously.
+- \`admin_retry_failed_financial_event_v1\`: active Admin only; revalidates eligible failed legacy events and processes them synchronously.
+- Deputy is read-only and is denied all three mutation RPCs and both user financial request RPCs.
 
 ### Exactly-once and transaction integrity
 
 - Account → Transaction → Financial Event is the lock order for financial mutation paths.
-- The Supabase function computes balance, equity, free margin, margin level, account version, transaction status, balance history, and durable result inside one database transaction.
-- RPC retries with the same request ID and identical input return the stored result. Reusing an ID with different input fails.
-- Withdrawal rejection and retry cannot race past a registered local-first order intent.
-- No new Supabase tables are created. Existing `financial_events`, `transactions`, and `balance_history` remain.
+- Supabase computes balance, equity, free margin, margin level, account version, transaction status, balance history and the durable result inside one database transaction.
+- Same-request replay returns the stored result without a second balance mutation. Reusing an ID with conflicting input is rejected.
+- The existing \`financial_events\` table is an internal audit/result ledger. The current Engine does not poll, claim, lease, retry or apply its events.
+- Five legacy Engine financial RPC definitions remain for compatibility/history but have no API-role EXECUTE grants.
 
 ## Engine-side order-intent reservation
 
-The Engine persists a `place_order` request in SQLite first, then registers the same request ID and terms in Supabase through `engine_register_order_intent_v1`. The intake worker cannot claim a place-order request until the Supabase reservation is confirmed.
-
-- `engine_register_order_intent_v1` is service-role-only and validates active profile/account identity and order-intent shape.
-- `engine_reject_order_intent_v1` is service-role-only and marks a failed local intent rejected in the existing `order_events` table.
-- `sync_engine_order_result_v1` consumes the matching pending intent and converts it to a completed synchronization receipt. Exact request identity and order terms must match.
-- Supabase withdrawal request and withdrawal rejection lock the same account row and check for pending place-order intents. This serializes the race with order registration.
-- Failed local intake can be retried: SQLite resets its reservation state, the Engine re-registers the same request ID, and Supabase reopens the matching rejected intent idempotently.
-
-The existing `order_events` table is reused. No new queue table is introduced.
+- The Engine persists a \`place_order\` request in SQLite, then calls \`engine_register_order_intent_v1\` before returning HTTP 202 and before the Intake worker can claim it.
+- The reservation is stored in the existing \`order_events\` table as a pending place-order intent.
+- \`engine_reject_order_intent_v1\` marks an unrecoverable local intent rejected.
+- \`sync_engine_order_result_v1\` consumes the matching pending intent and converts it to a completed synchronization receipt.
+- Withdrawal request and withdrawal rejection lock the same account row and check registered pending place-order intents. This serializes the Supabase-visible reservation with financial mutation.
+- The reservation is not a general queue that Engine polls.
 
 ## Account snapshot reconciliation
 
-- `AccountBootstrapService.prepare_new_order` fetches the latest Supabase snapshot before processing a new order.
-- `AccountSnapshotReconciler` polls accounts with active local orders every two seconds.
-- A remote balance/version update is merged into SQLite without overwriting local floating PnL or local order state.
-- The remote active-order set, identity, status, version, symbol, side, type, leverage, size, margin, commission, and price/protection terms are compared with local active orders.
-- Account identity, margin, order-set, or order-term conflicts fail closed and are logged; they are not silently overwritten.
-- The local account snapshot remains durable even when there are no active orders. The next order bootstrap refreshes it from Supabase.
+- \`AccountBootstrapService.prepare_new_order\` fetches the latest Supabase snapshot before processing a new order.
+- \`AccountSnapshotReconciler\` polls accounts with active local orders every two seconds.
+- Remote balance/version updates are merged into SQLite without overwriting local floating PnL or local order state.
+- Remote active-order identity, status, version, symbol, side, type, leverage, size, margin, commission and price/protection terms are compared with local active orders.
+- Account identity, order-set, order-term and version conflicts fail closed.
+- Local account snapshots remain durable when no active orders exist; the next order bootstrap refreshes the snapshot.
 
 ## Legacy Engine financial RPC permissions
 
-The migration revokes `service_role` execute access from:
+The live database revokes API-role execution from:
+- \`engine_claim_financial_events_v1\`
+- \`engine_complete_financial_event_v1\`
+- \`engine_fail_financial_event_v1\`
+- \`engine_renew_financial_event_v1\`
+- \`engine_apply_financial_event_v1\`
 
-- `engine_claim_financial_events_v1`
-- `engine_complete_financial_event_v1`
-- `engine_fail_financial_event_v1`
-- `engine_renew_financial_event_v1`
-- `engine_apply_financial_event_v1`
+The definitions remain in PostgreSQL for controlled compatibility/history. The internal financial apply function is owner-only and is called from Supabase SECURITY DEFINER functions. Current Engine service-role access remains limited to bootstrap, order-intent register/reject, and order/pending-fill/liquidation synchronization.
 
-The function definitions remain for controlled rollback/history, but Engine service-role clients cannot invoke them after cutover. The internal `private.apply_financial_event_now_v1` helper is also not executable by API roles; it is called only inside Supabase SECURITY DEFINER RPCs.
+## Verification evidence
 
-Engine service-role access remains for bootstrap, order/pending-fill/liquidation synchronization, and order-intent register/reject operations.
+- PR #12 merged: 2026-12-06 12:53 UTC.
+- Engine CI on current main commit \`d321dfff\`: run \`47676310913\`, success.
+- Current main PostgREST + management JWT/RLS integration: run \`47676310905\`, success.
+- The latest PostgREST workflow passed bootstrap, order/pending-fill/liquidation synchronization and idempotency, direct financial request/review/adjustment/retry, and Admin/Deputy/User RLS checks.
+- No disposable test rows remained after the integration workflow; seven instrument rows remain.
+- No production schema or data changes were made during the current read-only audit.
 
-## Verification
+## Remaining release gates
 
-### Migration dry run and live apply
+1. Confirm Flutter consumes synchronous financial RPC response fields and does not wait for Engine processing.
+2. Confirm the new Engine runtime is deployed and the old runtime is stopped; deployment is not verified by this repository audit.
+3. Add deterministic concurrent tests for withdrawal/order-intent registration and Admin withdrawal rejection versus a newly registered order intent.
+4. Add account-version conflict recovery for an external financial mutation racing an unresolved Engine Outbox event. Current Outbox retries the exact old payload while the reconciler blocks on unresolved Outbox work; automatic recovery is not complete.
+5. Keep the existing financial tables and history. Do not restore Engine financial queue access or add new tables.
 
-On 2026-12-06, the migration was executed inside a transaction with the cutover audit SQL and then rolled back. Result:
-
-- Migration DDL and function rewrites completed without error.
-- `scripts/engine_financial_removal_audit.sql` returned `PASS`.
-- 5 legacy financial RPCs identified.
-- 10 public tables retained.
-- 8 `order_events` indexes after adding the pending place-order index.
-- The dry run was rolled back without changing live schema.
-- The migration was subsequently applied using the Supabase migration workflow and is recorded as `20261206112321`.
-- Post-apply `scripts/engine_financial_removal_audit.sql` returned `PASS` against the live database.
-
-### First live integration finding and correction
-
-The first PostgREST run reached the order synchronization tests and found a PostgreSQL type mismatch: `orders.client_request_id` is `text`, while the sync function parsed the request ID as `uuid`. The comparison failed with `operator does not exist: text = uuid`.
-
-Corrective migration `20261206112802_fix_order_intent_client_request_type` was applied. It changes both intent-match comparisons to compare `client_request_id` with `v_request_id::text`. The post-apply SQL audit verifies both casts and returns `PASS`.
-
-The complete rerun passed: workflow `47644175627` verified bootstrap, order/pending-fill/liquidation synchronization and idempotency, direct financial request/review/adjustment/retry, Deputy restrictions, legacy Engine financial RPC revocation, tampered/orphan event guards, exact-once balance changes, and disposable-user cleanup. After cleanup, profiles, accounts, orders, order events, transactions, financial events, balance history, and wallets all returned to zero rows; seven instruments remained.
-
-### Required final acceptance
-
-1. Engine CI: all tests, Ruff, Mypy.
-2. Real PostgREST integration:
-   - direct deposit request and Admin approval/rejection;
-   - synchronous withdrawal debit, approval, rejection/refund;
-   - direct balance adjustment and failed-event retry;
-   - idempotent replay at each public RPC boundary;
-   - Deputy denial and Admin success using real JWTs;
-   - service_role denied legacy Engine financial RPCs;
-   - forged Deputy-requested, tampered amount, and orphan-transaction events fail without account mutation;
-   - order intent versus withdrawal and withdrawal-rejection race;
-   - cleanup of all disposable Auth users and rows.
-3. Execute `scripts/engine_financial_removal_audit.sql` after migration.
-4. Confirm no pending/processing legacy financial events remain and stop the old Engine version before deploying the new one.
-5. Confirm Flutter handles synchronous RPC responses and does not wait for Engine financial-event processing.
-
-## Verified result
-
-- Engine CI `47643406550`: 122 tests passed, Ruff passed, Mypy passed.
-- Supabase PostgREST integration `47644175627`: all three HTTP test steps passed.
-- Post-apply financial cutover audit: `PASS`.
-- Post-test data cleanup: zero disposable rows in profiles, accounts, orders, order_events, transactions, financial_events, balance_history, and wallets; seven instruments retained.
-- PR #12 is ready for review but not merged. The new Engine runtime has not been deployed.
-
-## Cutover safety
-
-- Do not apply the migration while an old Engine financial worker is still running.
-- Before cutover, inspect pending/processing/failed legacy `financial_events`; reconcile or explicitly resolve them. Do not silently drop them.
-- Stop the old Engine, apply the reviewed migration, run the post-migration audit and PostgREST smoke, then deploy the new Engine.
-- Do not delete Supabase financial tables, transaction history, or Flutter flows.
-- The migration is applied, but PR #12 remains a draft until the real PostgREST integration test passes and the Flutter RPC response contract is reviewed. Do not deploy the new Engine yet.
