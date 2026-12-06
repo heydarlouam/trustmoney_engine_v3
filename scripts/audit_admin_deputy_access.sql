@@ -141,6 +141,67 @@ BEGIN
     RAISE EXCEPTION 'Management event tables have unexpected DML grants: %', v_bad;
   END IF;
 
+
+  -- Financial processing has been cut over to synchronous Supabase RPCs.
+  -- Never re-grant the legacy Engine financial queue endpoints to service_role.
+  SELECT string_agg(x.function_name, ', ' ORDER BY x.function_name) INTO v_bad
+  FROM (
+    SELECT p.proname AS function_name, p.oid
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND (p.proname, pg_get_function_identity_arguments(p.oid)) IN (
+        ('engine_claim_financial_events_v1', 'p_worker_id text, p_batch_size integer, p_lease_seconds integer'),
+        ('engine_complete_financial_event_v1', 'p_request_id uuid, p_worker_id text, p_outcome text, p_reason text, p_expected_account_version bigint, p_account_snapshot jsonb'),
+        ('engine_fail_financial_event_v1', 'p_request_id uuid, p_worker_id text, p_error text, p_retry_delay_seconds integer'),
+        ('engine_renew_financial_event_v1', 'p_request_id uuid, p_worker_id text, p_lease_seconds integer'),
+        ('engine_apply_financial_event_v1', 'p_request_id uuid, p_worker_id text, p_expected_account_version bigint, p_reject_reason text')
+      )
+  ) x
+  WHERE has_function_privilege('service_role', x.oid, 'EXECUTE')
+     OR has_function_privilege('authenticated', x.oid, 'EXECUTE')
+     OR has_function_privilege('anon', x.oid, 'EXECUTE');
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'Legacy Engine financial RPCs must remain inaccessible: %', v_bad;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'private'
+      AND p.proname = 'apply_financial_event_now_v1'
+      AND p.prosecdef
+      AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE')
+      AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'Private synchronous financial apply helper is missing or externally executable';
+  END IF;
+
+  -- Engine retains only the service RPCs required for bootstrap, order intent,
+  -- and trading result synchronization.
+  SELECT string_agg(x.function_name, ', ' ORDER BY x.function_name) INTO v_bad
+  FROM (
+    SELECT p.proname AS function_name, p.oid
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname IN (
+        'engine_bootstrap_account_v1',
+        'engine_register_order_intent_v1',
+        'engine_reject_order_intent_v1',
+        'sync_engine_order_result_v1',
+        'sync_engine_pending_fill_v1',
+        'sync_engine_liquidation_result_v1'
+      )
+  ) x
+  WHERE NOT has_function_privilege('service_role', x.oid, 'EXECUTE')
+     OR has_function_privilege('authenticated', x.oid, 'EXECUTE')
+     OR has_function_privilege('anon', x.oid, 'EXECUTE');
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'Required Engine service RPC grants are missing or overexposed: %', v_bad;
+  END IF;
+
   RAISE NOTICE 'Admin/Deputy catalog security contract checks passed';
 END
 $audit$;
