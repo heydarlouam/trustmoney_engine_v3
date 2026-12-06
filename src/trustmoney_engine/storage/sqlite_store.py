@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from trustmoney_engine.domain import MarketQuote
+from trustmoney_engine.trading.outbox_recovery import rebase_account_outbox
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS account_snapshots (
@@ -931,6 +932,114 @@ class SQLiteStore:
                     "DELETE FROM orders WHERE order_id=? AND user_id=?",
                     (str(order_id),row["user_id"]),
                 )
+
+    def rebase_outbox_account_version(
+        self,
+        *,
+        user_id: str,
+        request_id: str,
+        bootstrap: dict[str, Any],
+        now: str,
+    ) -> int:
+        """Atomically rebase all unresolved events after a confirmed version conflict."""
+        account = bootstrap.get("account")
+        remote_orders = bootstrap.get("active_orders")
+        if not isinstance(account, dict) or not isinstance(remote_orders, list):
+            raise ValueError("outbox_recovery_bootstrap_invalid")
+        with self.transaction() as db:
+            stored = db.execute(
+                """SELECT account_id,snapshot_json,account_version,local_version
+                   FROM account_snapshots WHERE user_id=?""",
+                (user_id,),
+            ).fetchone()
+            if stored is None:
+                raise ValueError("outbox_recovery_local_account_missing")
+            account_id = str(stored["account_id"])
+            local_snapshot = _load_json_object(stored["snapshot_json"])
+            local_snapshot["id"] = account_id
+            local_snapshot["account_version"] = int(stored["account_version"])
+            if str(account.get("id")) != account_id:
+                raise ValueError("outbox_recovery_account_identity_mismatch")
+
+            rows = db.execute(
+                """SELECT outbox_id,request_id,event_type,payload_json,status
+                   FROM outbox WHERE user_id=? AND status<>'delivered'
+                   ORDER BY outbox_id""",
+                (user_id,),
+            ).fetchall()
+            if not rows or str(rows[0]["request_id"]) != request_id:
+                raise ValueError("outbox_recovery_fifo_head_mismatch")
+            if rows[0]["status"] != "processing":
+                raise ValueError("outbox_recovery_head_not_processing")
+
+            events: list[dict[str, Any]] = []
+            for row in rows:
+                payload = json.loads(row["payload_json"], parse_float=Decimal)
+                if not isinstance(payload, dict):
+                    raise ValueError("outbox_recovery_payload_invalid")
+                if str(payload.get("account_id") or account_id) != account_id:
+                    raise ValueError("outbox_recovery_payload_account_mismatch")
+                events.append({
+                    "request_id": str(row["request_id"]),
+                    "event_type": str(row["event_type"]),
+                    "status": str(row["status"]),
+                    "payload": payload,
+                })
+
+            local_order_rows = db.execute(
+                """SELECT order_json FROM orders
+                   WHERE user_id=? AND account_id=? AND status IN ('open','pending')
+                   ORDER BY order_id""",
+                (user_id, account_id),
+            ).fetchall()
+            local_orders = [_load_json_object(row["order_json"]) for row in local_order_rows]
+            merged, rebased = rebase_account_outbox(
+                local_snapshot=local_snapshot,
+                remote_account=account,
+                remote_orders=remote_orders,
+                local_orders=local_orders,
+                events=events,
+            )
+
+            db.execute(
+                """UPDATE account_snapshots
+                   SET snapshot_json=?,account_version=?,local_version=local_version+1,updated_at=?
+                   WHERE user_id=? AND account_id=? AND account_version=?""",
+                (
+                    _json_dumps(merged),
+                    int(account["account_version"]),
+                    now,
+                    user_id,
+                    account_id,
+                    int(stored["account_version"]),
+                ),
+            )
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                raise ValueError("outbox_recovery_snapshot_update_conflict")
+
+            for event in rebased:
+                db.execute(
+                    """UPDATE outbox SET payload_json=?
+                       WHERE request_id=? AND user_id=? AND status=?""",
+                    (
+                        _json_dumps(event["payload"]),
+                        event["request_id"],
+                        user_id,
+                        event["status"],
+                    ),
+                )
+                if db.execute("SELECT changes()").fetchone()[0] != 1:
+                    raise ValueError("outbox_recovery_event_update_conflict")
+
+            db.execute(
+                """UPDATE outbox SET status='pending',lease_expires_at=NULL,
+                   next_attempt_at=?,last_error=NULL
+                   WHERE request_id=? AND user_id=? AND status='processing'""",
+                (now, request_id, user_id),
+            )
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                raise ValueError("outbox_recovery_head_release_conflict")
+            return len(rebased)
 
     def pending_outbox_count(self, user_id: str) -> int:
         with self.reader() as db:
