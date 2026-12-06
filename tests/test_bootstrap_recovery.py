@@ -304,7 +304,7 @@ def test_periodic_reconciler_updates_active_account_snapshot(tmp_path: Path) -> 
         BootstrapFake(_bootstrap(account=remote, active_orders=[_order()])),
     )
 
-    reconciled = asyncio.run(service.reconcile_idle_accounts())
+    reconciled = asyncio.run(service.reconcile_active_accounts())
 
     assert reconciled == 1
     account = store.load_account("u1")
@@ -376,7 +376,7 @@ def test_periodic_reconciliation_hydrates_remote_active_orders_when_local_is_fla
         BootstrapFake(_bootstrap(account=remote, active_orders=[_order()])),
     )
 
-    reconciled = asyncio.run(service.reconcile_active_accounts())
+    reconciled = asyncio.run(service.reconcile_idle_accounts())
 
     assert reconciled == 1
     assert [item["id"] for item in store.list_active_orders("u1")] == ["o1"]
@@ -404,7 +404,7 @@ def test_periodic_reconciliation_skips_accounts_with_unresolved_intake_work(
     fake = BootstrapFake(_bootstrap(account=idle, active_orders=[]))
     service = AccountBootstrapService(store, RuntimeManager(store), fake)
 
-    reconciled = asyncio.run(service.reconcile_active_accounts())
+    reconciled = asyncio.run(service.reconcile_idle_accounts())
 
     assert reconciled == 0
     assert fake.calls == 0
