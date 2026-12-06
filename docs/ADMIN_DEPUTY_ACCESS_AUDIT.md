@@ -60,6 +60,12 @@ The live database currently gives Deputy global visibility only on `transactions
 
 Therefore, if the product requirement is that Deputy can inspect the same administration/account-management information as Admin but cannot change anything, the current read policies do **not** fully implement that requirement. This is a read-scope gap, not a confirmed mutation bypass.
 
+## Confirmed Deputy visibility scope
+
+The product owner confirmed that Deputy must see the same management data as Admin, while remaining completely read-only. This includes all profiles, trading accounts, orders, balance history, transactions, and financial/order/liquidation event queues and results.
+
+The proposed migration adds a narrowly scoped SECURITY DEFINER predicate that checks only the caller's active profile role. It uses an empty search_path and disables row_security only inside that helper, owned by postgres, to avoid recursive RLS when the profiles table itself is queried. The helper is read-only and executable by authenticated users; it grants no table mutation privilege.
+
 ## Required target policy
 
 - Admin: may read the full administration/account-management dataset and may invoke only explicitly authorized admin mutation RPCs.
