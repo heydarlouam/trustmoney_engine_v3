@@ -525,8 +525,10 @@ class SQLiteStore:
 
         with self.transaction() as db:
             cursor = db.execute(
-                """UPDATE intake_queue SET status='accepted',attempts=0,lease_expires_at=NULL,
-                   next_attempt_at=?,last_error=NULL,updated_at=?
+                """UPDATE intake_queue
+                   SET status='accepted',attempts=0,lease_expires_at=NULL,
+                       order_intent_state=CASE WHEN operation='place_order' THEN 0 ELSE order_intent_state END,
+                       next_attempt_at=?,last_error=NULL,updated_at=?
                    WHERE request_id=? AND status='failed'""",
                 (datetime.now(UTC).isoformat(),datetime.now(UTC).isoformat(),request_id),
             )
