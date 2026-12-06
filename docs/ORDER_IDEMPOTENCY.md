@@ -46,8 +46,10 @@ GitHub Actions Engine CI:
 - Tests: **166 passed**
 - Ruff: passed
 - Mypy: passed
+- Push run: 47706941708
+- PR run: 47706947088
 
-Regression tests cover replay after market closure, no duplicate registration after success, no resurrection of a rejected/failed intent, changed-payload conflict, and retry after an ambiguous registration timeout.
+Regression tests cover replay after market closure, no duplicate registration after success, no resurrection of a rejected/failed intent, changed-payload conflict, retry after an ambiguous registration timeout, and exactly-once local Intake processing when a completed request is replayed.
 
 Existing live PostgREST integration run 47644175627 verified exact idempotent replay for both engine_register_order_intent_v1 and sync_engine_order_result_v1. No new live mutating Supabase test was run in this phase because the Supabase RPC contract was unchanged.
 
