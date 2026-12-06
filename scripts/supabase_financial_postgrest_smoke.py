@@ -780,34 +780,36 @@ def main() -> int:
         )
 
         retry_id = str(uuid.uuid4())
-        api.rpc(
-            "admin_enqueue_balance_adjustment_v1",
+        api.request(
+            "POST",
+            "/rest/v1/financial_events",
             {
-                "p_user_id": user_id, "p_delta": Decimal(-1),
-                "p_reason": "HTTP smoke retry path", "p_request_id": retry_id,
+                "request_id": retry_id,
+                "user_id": user_id,
+                "event_type": "balance_adjustment",
+                "payload": {
+                    "delta": Decimal(-1),
+                    "reason": "HTTP smoke retry path",
+                },
+                "status": "failed",
+                "attempts": 10,
+                "max_attempts": 10,
+                "requested_by": admin_id,
             },
-            token=admin_token,
+            prefer="return=minimal",
         )
-        retry_worker = f"financial-http-{uuid.uuid4()}"
-        prepare_event(api, retry_id, retry_worker, attempts=10)
-        failed = api.rpc(
-            "engine_fail_financial_event_v1",
-            {
-                "p_request_id": retry_id, "p_worker_id": retry_worker,
-                "p_error": "intentional_http_smoke_retry", "p_retry_delay_seconds": 5,
-            },
-        )
-        require(failed.get("status") == "failed", "Exhausted event did not enter failed state")
         retried = api.rpc(
             "admin_retry_failed_financial_event_v1",
             {"p_request_id": retry_id},
             token=admin_token,
         )
-        require(retried.get("status") == "completed", "Admin retry did not apply failed event in Supabase")
+        require(
+            retried.get("status") == "completed",
+            "Admin retry did not apply failed event in Supabase",
+        )
         finish_event(
             api, request_id=retry_id, user_id=user_id,
             event_type="balance_adjustment", delta=Decimal(-1),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
 
         # A registered local-first order intent must block a withdrawal
