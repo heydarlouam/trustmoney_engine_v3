@@ -7,14 +7,21 @@ before applying the Admin/Deputy read-access migration.
 
 Approved Supabase project ref: `jjzrgbbobhpjjduegeal` (region: ap-southeast-2).
 
-## Important safety gates
+## Security model for this Public repository
 
-- The workflow is manual only; it does not run on push or pull request events.
-- It checks that this GitHub repository is **Private before it accesses the database**.
-  If the repository is still Public, the workflow stops before using the DB URL.
-- It refuses to run unless `SUPABASE_DB_URL` contains the approved project ref.
-- The plaintext dump is never uploaded as an artifact and is removed after encryption.
-- The encrypted artifact and SHA-256 checksum are retained for 90 days.
+- The workflow is manual only and can run only from the `main` branch.
+- The repository remains Public. GitHub Actions artifacts in a Public repository
+  may be downloadable by anyone who can read the repository. Treat the uploaded
+  artifact as public ciphertext, not private storage.
+- The database dump is encrypted with `age` using authenticated
+  XChaCha20-Poly1305 encryption and a memory-hard scrypt passphrase KDF.
+- Only the encrypted `.age` file and its SHA-256 checksum are uploaded. The
+  plaintext dump and decrypted validation copy are removed from the runner.
+- Confidentiality therefore depends on keeping
+  `BACKUP_ENCRYPTION_PASSPHRASE` secret and using a long, unique random value.
+  Never place the passphrase in the repository, workflow logs, issues, or PRs.
+- The workflow refuses to run unless `SUPABASE_DB_URL` contains the approved
+  production project ref.
 - No database schema or data is changed by this backup workflow.
 - This is a logical PostgreSQL dump, not a Supabase-managed point-in-time snapshot.
   It does not replace a tested restore to a separate Supabase project.
@@ -25,26 +32,23 @@ Configure these in **Settings → Secrets and variables → Actions → Reposito
 
 1. `SUPABASE_DB_URL`: PostgreSQL connection URI for the approved production project.
    Use the database connection string, not the anon or service-role API key.
-2. `BACKUP_ENCRYPTION_PASSPHRASE`: a long, unique random passphrase (at least 32 random
-   bytes). Store it outside GitHub as well; without it the encrypted dump cannot be
-   decrypted. Never put it in this repository, workflow logs, or PR comments.
-
-Do not run the workflow while the repository is Public. First change repository
-visibility to **Private**, then confirm the two secrets exist.
+2. `BACKUP_ENCRYPTION_PASSPHRASE`: a long, unique random passphrase (at least 32
+   random bytes). Store it outside GitHub as well; without it the encrypted dump
+   cannot be decrypted. Never put it in this repository, workflow logs, or PR comments.
 
 ## Run
 
 1. Open **Actions → Encrypted Production Database Backup**.
-2. Choose **Run workflow** on the approved backup branch.
+2. Choose **Run workflow** with branch `main`.
 3. Confirm the job reports:
-   - repository visibility verified: private;
    - target project reference verified;
    - encrypted archive created and cryptographically verified;
    - artifact upload succeeded.
 4. Download the artifact and retain it securely with the passphrase stored separately.
+   Remember that the encrypted artifact itself may be publicly downloadable.
 
 Artifact contains:
-- `trustmoney-production.dump.enc`: AES-256-CBC/PBKDF2 encrypted PostgreSQL custom dump.
+- `trustmoney-production.dump.age`: authenticated, passphrase-encrypted PostgreSQL custom dump.
 - `SHA256SUMS`: checksum of the encrypted archive.
 
 ## Restore procedure (separate, controlled environment)
@@ -54,13 +58,11 @@ trusted machine and verify it:
 
 ```bash
 sha256sum -c SHA256SUMS
-openssl enc -d -aes-256-cbc -pbkdf2 \
-  -in trustmoney-production.dump.enc \
-  -out trustmoney-production.dump \
-  -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+age --decrypt --output trustmoney-production.dump trustmoney-production.dump.age
 pg_restore --list trustmoney-production.dump
 ```
 
+When prompted, enter the value of `BACKUP_ENCRYPTION_PASSPHRASE`.
 A successful `pg_restore --list` confirms archive readability, not a successful
 database restore. A real restore drill must target a separate disposable PostgreSQL /
 Supabase project and be reviewed independently.
@@ -68,8 +70,8 @@ Supabase project and be reviewed independently.
 ## Migration gate
 
 Do not apply `20261206120000_admin_deputy_management_read_access.sql` until:
-- this workflow has completed successfully after the repository is Private;
-- the encrypted artifact and checksum have been downloaded and retained;
+- this workflow has completed successfully;
+- the encrypted artifact and checksum have been downloaded and retained securely;
 - the exact migration SHA/commit has been rechecked against the isolated RLS test;
 - the existing Production policies and the two earlier access migrations have been
   audited to rule out duplicate/conflicting changes.
