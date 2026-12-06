@@ -1,7 +1,9 @@
 # Supabase-Owned Financial Workflow Cutover
 
 Status: migration applied to live project; PR #12 is ready for review; PostgREST acceptance and Engine deployment remain pending.
-Applied migration: `20261206112321_supabase_direct_financial_and_order_intents`.
+Applied migrations:
+- `20261206112321_supabase_direct_financial_and_order_intents`
+- `20261206112802_fix_order_intent_client_request_type`
 
 Related PR: [#12 — Move financial workflows into Supabase](https://github.com/heydarlouam/trustmoney_engine_v3/pull/12)
 
@@ -95,6 +97,12 @@ On 2026-12-06, the migration was executed inside a transaction with the cutover 
 - The dry run was rolled back without changing live schema.
 - The migration was subsequently applied using the Supabase migration workflow and is recorded as `20261206112321`.
 - Post-apply `scripts/engine_financial_removal_audit.sql` returned `PASS` against the live database.
+
+### First live integration finding and correction
+
+The first PostgREST run reached the order synchronization tests and found a PostgreSQL type mismatch: `orders.client_request_id` is `text`, while the sync function parsed the request ID as `uuid`. The comparison failed with `operator does not exist: text = uuid`.
+
+Corrective migration `20261206112802_fix_order_intent_client_request_type` was applied. It changes both intent-match comparisons to compare `client_request_id` with `v_request_id::text`. The post-apply SQL audit now verifies both casts and returns `PASS`. The complete PostgREST workflow must be rerun to prove the fix and proceed to the financial test stage.
 
 ### Required final acceptance
 
