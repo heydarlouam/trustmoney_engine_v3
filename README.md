@@ -55,10 +55,14 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   Stale/unknown symbols may use their last known mark for complete account
   valuation, but never for execution; fresh symbols continue processing
   independently. A symbol with no known mark blocks full account valuation.
-- **Market-state behavior (Worker integration pending):** Closed markets retain
-  the last valid quote; Pending triggers and SL/TP are deferred; open symbols
-  continue processing; market orders and manual closes are rejected for
-  closed/unknown markets; pending orders may be registered while closed.
+- **Market-state behavior:** The Price Worker now emits upstream
+  `feed_status` transitions and gates market-state refreshes on a healthy
+  SignalR session. Engine phase-3 consumes those events, invalidates market
+  sessions on feed loss, and allows unrelated fresh symbols to continue.
+  Closed-market Pending triggers and SL/TP are deferred; the first fresh tick
+  after reopen is the first tradable price. Market orders and manual closes are
+  rejected for closed/unknown markets; pending orders may be registered while
+  closed.
 - **Liquidation:** Account-level liquidation when equity is non-positive. Every
   open position symbol must have a fresh live quote or a retained last quote with
   an explicit closed-market state. A stale/unknown open symbol blocks the entire
@@ -134,11 +138,15 @@ Do not copy mainline baseline counts forward as branch results.
 
 ## Release gates still open
 
-1. Confirm Flutter handles the synchronous financial RPC responses; PR #12 is
+1. Confirm Flutter handles synchronous financial RPC responses; PR #12 is
    merged, PostgREST acceptance and legacy Engine RPC revocation are verified.
-2. Update and deploy the Price Worker market-state contract described in
-   `docs/MARKET_STATE_CONTRACT.md`; test open/closed/reopen, stale suppression,
-   pending/SLTP deferral, gap execution, and liquidation provenance end-to-end.
+   Flutter repository/consumer code is not currently available through the
+   connected GitHub repositories, so this remains an external confirmation.
+2. Complete the Worker/Engine market-state integration: Worker feed-status
+   patch is merged and live HTTP/WebSocket smoke passed; Engine phase-3 PR #21
+   remains in review. Run upstream disconnect/reconnect and open/closed/reopen
+   acceptance, including pending/SLTP deferral, gap execution, and liquidation
+   provenance end-to-end.
 3. Complete instrument boundary/precision cases and a true concurrent race between
    pending fill and SL/TP modification.
 4. Run network chaos, crash/recovery, sustained mixed load, and SQLite restore drills.
