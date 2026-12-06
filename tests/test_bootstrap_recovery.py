@@ -307,6 +307,10 @@ def test_periodic_reconciler_updates_active_account_snapshot(tmp_path: Path) -> 
         user_id="u1", account_id="a1", snapshot=_snapshot(), account_version=7,
         active_orders=[_order()], now=now,
     )
+    local = _snapshot()
+    local["floating_pnl"] = Decimal("12.50000000")
+    _set_metrics(local)
+    store.save_account("u1", "a1", local, 7, now, local_version=2)
     remote = _snapshot()
     remote["balance"] = Decimal("1050.00000000")
     remote["account_version"] = 8
@@ -323,7 +327,11 @@ def test_periodic_reconciler_updates_active_account_snapshot(tmp_path: Path) -> 
     account = store.load_account("u1")
     assert account is not None
     assert account["balance"] == Decimal("1050.00000000")
+    assert account["floating_pnl"] == Decimal("12.50000000")
+    assert account["equity"] == Decimal("1062.50000000")
+    assert account["free_margin"] == Decimal("995.83333333")
     assert account["account_version"] == 8
+    assert [item["id"] for item in store.list_active_orders("u1")] == ["o1"]
 
 
 def test_deputy_role_is_read_only_even_if_bootstrap_claims_can_trade() -> None:
