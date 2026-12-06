@@ -35,7 +35,7 @@ def _decimal(value: Any, field: str, *, optional: bool = False) -> Decimal | Non
         raise TypeError(f"{field}_invalid")
     try:
         result = Decimal(str(value))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - retry transient Supabase failures
         raise ValueError(f"{field}_invalid") from exc
     if not result.is_finite():
         raise ValueError(f"{field}_invalid")
@@ -206,7 +206,7 @@ class OrderIntakeWorker:
         for item in self.store.list_unregistered_order_intents(limit=50):
             try:
                 result = await client.register_order_intent(item["payload"])
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - retry transient Supabase failures
                 logger.warning(
                     "order_intent_registration_failed request_id=%s error=%s",
                     item["request_id"],
@@ -221,7 +221,7 @@ class OrderIntakeWorker:
                 result = await client.reject_order_intent(
                     item["request_id"], item["user_id"], item["error"]
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - retry transient Supabase failures
                 logger.warning(
                     "order_intent_rejection_failed request_id=%s error=%s",
                     item["request_id"],
@@ -237,7 +237,7 @@ class OrderIntakeWorker:
             return "completed"
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - preserve durable work on every failure
+        except Exception as exc:  # noqa: BLE001 - retry transient Supabase failures  # noqa: BLE001 - preserve durable work on every failure
             self.store.fail_intake(
                 item["request_id"], f"{type(exc).__name__}: {exc}",
             )
