@@ -245,3 +245,160 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
 
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0
+
+
+def test_duplicate_order_request_replays_receipt_without_reregistering_or_market_gate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "x" * 40
+    body = {
+        "request_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "account_id": str(uuid4()),
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "market",
+        "size": "0.01",
+    }
+
+    class CountingSupabase:
+        def __init__(self) -> None:
+            self.register_calls = 0
+
+        async def register_order_intent(
+            self, _payload: dict[str, object]
+        ) -> dict[str, object]:
+            self.register_calls += 1
+            return {"status": "pending", "idempotent": self.register_calls > 1}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    fake = CountingSupabase()
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: fake
+    )
+    app = create_app(
+        tmp_path / "idempotent.sqlite3",
+        token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    headers = {"X-Worker-Token": token}
+
+    with TestClient(app) as client:
+        app.state.market_state.set_market_state(
+            "XAUUSD", "open", checked_at=datetime.now(UTC)
+        )
+        first = client.post("/internal/v1/order-intents", json=body, headers=headers)
+        assert first.status_code == 202, first.text
+        assert fake.register_calls == 1
+
+        # The market may close after acceptance; a retry must replay the
+        # original acceptance instead of applying current-state validation.
+        app.state.market_state.set_market_state(
+            "XAUUSD", "closed", checked_at=datetime.now(UTC)
+        )
+        replay = client.post("/internal/v1/order-intents", json=body, headers=headers)
+        assert replay.status_code == 202, replay.text
+        assert replay.json() == first.json()
+        assert fake.register_calls == 1
+
+        # A previously rejected local intent must not be resurrected by an
+        # API replay. Only the explicit failed-intake retry path may re-register.
+        store = SQLiteStore(tmp_path / "idempotent.sqlite3")
+        with store.transaction() as db:
+            db.execute(
+                """UPDATE intake_queue SET status='failed',order_intent_state=2
+                   WHERE request_id=?""",
+                (body["request_id"],),
+            )
+        rejected_replay = client.post(
+            "/internal/v1/order-intents", json=body, headers=headers
+        )
+        assert rejected_replay.status_code == 202, rejected_replay.text
+        assert rejected_replay.json() == first.json()
+        assert fake.register_calls == 1
+
+        changed = {**body, "size": "0.02"}
+        conflict = client.post(
+            "/internal/v1/order-intents", json=changed, headers=headers
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"] == "request_id_reused_with_different_payload"
+        assert fake.register_calls == 1
+
+    with SQLiteStore(tmp_path / "idempotent.sqlite3").reader() as db:
+        assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
+
+
+def test_duplicate_order_request_retries_only_an_unconfirmed_intent_registration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "x" * 40
+    body = {
+        "request_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "account_id": str(uuid4()),
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "market",
+        "size": "0.01",
+    }
+
+    class FlakySupabase:
+        def __init__(self) -> None:
+            self.register_calls = 0
+
+        async def register_order_intent(
+            self, _payload: dict[str, object]
+        ) -> dict[str, object]:
+            self.register_calls += 1
+            if self.register_calls == 1:
+                raise TimeoutError("simulated registration timeout")
+            return {"status": "pending", "idempotent": True}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    fake = FlakySupabase()
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: fake
+    )
+    app = create_app(
+        tmp_path / "registration-retry.sqlite3",
+        token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    headers = {"X-Worker-Token": token}
+
+    with TestClient(app) as client:
+        app.state.market_state.set_market_state(
+            "XAUUSD", "open", checked_at=datetime.now(UTC)
+        )
+        first = client.post("/internal/v1/order-intents", json=body, headers=headers)
+        assert first.status_code == 503
+        assert fake.register_calls == 1
+
+        app.state.market_state.set_market_state(
+            "XAUUSD", "closed", checked_at=datetime.now(UTC)
+        )
+        replay = client.post("/internal/v1/order-intents", json=body, headers=headers)
+        assert replay.status_code == 202, replay.text
+        assert fake.register_calls == 2
+
+        store = SQLiteStore(tmp_path / "registration-retry.sqlite3")
+        assert store.order_intent_registration_state(body["request_id"]) == 1
+        with store.reader() as db:
+            assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
+            assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
