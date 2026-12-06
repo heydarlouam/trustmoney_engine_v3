@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `main`  
+Current branch: `fix/account-snapshot-reconciliation` (Draft PR #25 stacked on Draft PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (order HTTP lifecycle coverage).  
 Supabase: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
@@ -142,6 +142,24 @@ RPC only in a separate reviewed migration.
 - PR #24 remains draft, unmerged, and undeployed. No schema, Worker, or
   pre-existing Supabase production data was changed.
 
+- Account snapshot reconciliation is hardened on the unmerged branch
+  fix/account-snapshot-reconciliation: active-order accounts reconcile every
+  2 seconds; flat/idle snapshots reconcile every 30 seconds.
+- The per-account lock is acquired before the remote bootstrap request, and
+  accounts with unresolved Intake or Outbox work are skipped. Active local
+  orders and local floating PnL are preserved; remote active orders missing
+  from local operational state are atomically hydrated.
+- Bootstrap validation checks account identity/version, account formulas, and
+  used/pending margin against active-order margins. Unsafe or malformed state
+  fails closed. Decimal account metrics use ROUND_HALF_UP.
+- Engine CI run 47704771555 on commit
+  3c6e26146f59017d28ac6b571ff779a8219d9835 passed 164 tests, Ruff, and Mypy.
+  This phase did not run a live mutating Supabase test; the bootstrap function
+  contract was inspected read-only and tests used real SQLite with a fake
+  bootstrap client.
+- No Supabase schema/data, SQLite schema, Cloudflare Worker, or deployment was
+  changed. Draft PR #25 is stacked on Draft PR #24; both remain unmerged.
+
 - Supabase disconnect, latency, timeout, rate limit, and reconnect fault injection.
 - Price Worker disconnect/reconnect, stale quote, and market-state loss.
 - Hard-kill/restart under concurrent order and financial activity.
@@ -149,7 +167,7 @@ RPC only in a separate reviewed migration.
   Outbox backlog.
 - Multi-host fencing is not implemented; current process lock is same-host local
   filesystem only.
-- SQLite backup restore and Supabase reconciliation drills.
+- SQLite backup/restore drills and post-restore cross-system reconciliation (separate from the periodic account snapshot reconciler now covered by PR #25).
 - Queue age, retry, dead-letter, lease expiry, and recovery monitoring/runbook.
 - Test claim/lease-renewal RPCs in a safe isolated environment. The live smoke
   intentionally does not claim the global queue because it could lease real-user
