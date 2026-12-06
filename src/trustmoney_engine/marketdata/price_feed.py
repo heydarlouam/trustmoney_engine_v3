@@ -201,11 +201,6 @@ class PriceFeedClient:
             self._feed_status = feed_status or "live"
             feed_is_healthy = self._feed_status in {"live", "subscribed"}
             if not feed_is_healthy:
-                handshake_time_value = payload.get("timestamp")
-                handshake_time = (
-                    _timestamp(handshake_time_value, "timestamp")
-                    if handshake_time_value is not None else self._clock()
-                )
                 self.state.mark_all_unknown()
 
             market_states = payload.get("marketStates", {})
