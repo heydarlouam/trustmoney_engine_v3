@@ -628,3 +628,82 @@ def test_liquidation_uses_closed_last_quote_and_persists_price_provenance(
     assert provenance["engine_received_at"] == old.isoformat()
     assert provenance["source"] == "BiQuote"
     assert payload["price_provenance"]["BTCUSD"]["price_basis"] == "live_market"
+
+
+
+def test_closed_market_defers_pending_fill_and_sl_tp_until_reopened(tmp_path: Path) -> None:
+    pending = _open_order(
+        id="p1",
+        status="pending",
+        order_type="limit",
+        margin="66.66666667",
+        commission="0",
+        pending_price="2010",
+        entry_price=None,
+    )
+    account = _snapshot()
+    account["used_margin"] = "0"
+    account["pending_margin"] = "66.66666667"
+    account["free_margin"] = "933.33333333"
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=pending, snapshot=account
+    )
+    sl_order = _open_order(
+        id="o2",
+        stop_loss="2010",
+        margin="66.66666667",
+    )
+    store.save_order(
+        "o2", "u1", "a1", "open", 1, sl_order, datetime.now(UTC).isoformat()
+    )
+    runtimes.refresh("u1")
+
+    now = datetime.now(UTC)
+    quote = _quote(now, "2009", "2009.5")
+    assert state.update(quote, local_received_at=now)
+    assert state.set_market_state(
+        "XAUUSD", "closed", checked_at=now + timedelta(milliseconds=1)
+    )
+
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now + timedelta(seconds=2)
+        )
+    )
+
+    assert result == {
+        "committed_accounts": 1,
+        "skipped_accounts": 0,
+        "committed_transitions": 0,
+    }
+    active = {item["id"]: item for item in store.list_active_orders("u1")}
+    assert active["p1"]["status"] == "pending"
+    assert active["o2"]["status"] == "open"
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+
+def test_unknown_market_state_blocks_account_execution(tmp_path: Path) -> None:
+    store, _, state, market_processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    quote = _quote(now)
+    assert state.update(quote, local_received_at=now)
+    assert state.set_market_state(
+        "XAUUSD", "unknown", checked_at=now + timedelta(milliseconds=1)
+    )
+
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now + timedelta(seconds=1)
+        )
+    )
+
+    assert result == {
+        "committed_accounts": 0,
+        "skipped_accounts": 1,
+        "committed_transitions": 0,
+    }
+    assert store.load_account("u1") == _snapshot()
+    assert store.list_active_orders("u1")[0]["status"] == "open"
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
