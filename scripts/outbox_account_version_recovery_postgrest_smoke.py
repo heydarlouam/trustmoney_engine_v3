@@ -13,7 +13,7 @@ from trustmoney_engine.integrations.supabase import SupabaseEngineClient
 from trustmoney_engine.storage.sqlite_store import SQLiteStore, _json_dumps
 from trustmoney_engine.trading.outbox import OutboxDispatcher
 
-from scripts.supabase_postgrest_integration_smoke import (
+from supabase_postgrest_integration_smoke import (
     INITIAL_BALANCE,
     SmokeError,
     SupabaseHTTP,
