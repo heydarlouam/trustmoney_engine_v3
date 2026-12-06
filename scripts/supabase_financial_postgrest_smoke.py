@@ -4,7 +4,6 @@ import json
 import os
 import sys
 import uuid
-from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from urllib.error import HTTPError, URLError
