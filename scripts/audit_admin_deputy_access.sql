@@ -86,6 +86,61 @@ BEGIN
     RAISE EXCEPTION 'Deputy mutation guard missing or changed: %', v_bad;
   END IF;
 
+
+  -- The read-only management predicate must be tightly scoped and hardened.
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'private'
+      AND p.proname = 'is_active_management_viewer_v1'
+      AND p.prosecdef
+      AND p.proconfig @> ARRAY['search_path=""', 'row_security=off']
+      AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'Hardened management read predicate is missing or unsafe';
+  END IF;
+
+  -- Each management table must have the Deputy/Admin SELECT policy.
+  SELECT string_agg(t.table_name, ', ' ORDER BY t.table_name) INTO v_bad
+  FROM (VALUES
+    ('profiles'), ('trading_accounts'), ('orders'), ('balance_history'),
+    ('financial_events'), ('order_events'), ('liquidation_events')
+  ) AS t(table_name)
+  WHERE NOT EXISTS (
+    SELECT 1 FROM pg_policies p
+    WHERE p.schemaname = 'public'
+      AND p.tablename = t.table_name
+      AND p.policyname = t.table_name || '_select_management'
+      AND p.cmd = 'SELECT'
+      AND p.qual ILIKE '%is_active_management_viewer_v1%'
+  );
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'Missing management read policies: %', v_bad;
+  END IF;
+
+  -- Authenticated users need SELECT on event tables, but still no DML.
+  IF NOT has_table_privilege('authenticated', 'public.financial_events', 'SELECT')
+     OR NOT has_table_privilege('authenticated', 'public.order_events', 'SELECT')
+     OR NOT has_table_privilege('authenticated', 'public.liquidation_events', 'SELECT') THEN
+    RAISE EXCEPTION 'Authenticated SELECT grants for management event tables are missing';
+  END IF;
+
+  SELECT string_agg(c.relname, ', ' ORDER BY c.relname) INTO v_bad
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+    AND c.relname IN ('financial_events', 'order_events', 'liquidation_events')
+    AND (
+      has_table_privilege('authenticated', c.oid, 'INSERT')
+      OR has_table_privilege('authenticated', c.oid, 'UPDATE')
+      OR has_table_privilege('authenticated', c.oid, 'DELETE')
+    );
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'Management event tables have unexpected DML grants: %', v_bad;
+  END IF;
+
   RAISE NOTICE 'Admin/Deputy catalog security contract checks passed';
 END
 $audit$;
