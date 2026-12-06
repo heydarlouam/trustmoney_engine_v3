@@ -5,7 +5,7 @@ on:
   push:
     branches: ["main", "work/remove-engine-financial-workflow", "work/admin-deputy-access-audit-v2"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "work/remove-engine-financial-workflow"]
 
 concurrency:
   group: supabase-postgrest-smoke
