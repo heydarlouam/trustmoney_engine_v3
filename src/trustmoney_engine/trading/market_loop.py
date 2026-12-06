@@ -240,11 +240,21 @@ class AccountMarketProcessor:
         for symbol in open_symbols:
             status = market_states.get(symbol, "unknown")
             live_quote = quotes.get(symbol)
+            stored_quote = stored_quotes.get(symbol)
+            latest_known_quote = (
+                live_quote
+                if live_quote is not None
+                and (
+                    stored_quote is None
+                    or live_quote.received_at >= stored_quote.received_at
+                )
+                else stored_quote
+            )
             valuation_quote: MarketQuote | None = None
             if status == "closed":
                 closed_symbols.add(symbol)
                 blocked_symbols.add(symbol)
-                valuation_quote = live_quote or stored_quotes.get(symbol)
+                valuation_quote = latest_known_quote
             elif status == "open" and live_quote is not None:
                 try:
                     validate_quote_freshness(
@@ -254,11 +264,11 @@ class AccountMarketProcessor:
                 except ValueError:
                     blocked_symbols.add(symbol)
                     liquidation_blocked_symbols.add(symbol)
-                    valuation_quote = stored_quotes.get(symbol) or live_quote
+                    valuation_quote = latest_known_quote
             else:
                 blocked_symbols.add(symbol)
                 liquidation_blocked_symbols.add(symbol)
-                valuation_quote = stored_quotes.get(symbol) or live_quote
+                valuation_quote = latest_known_quote
 
             if valuation_quote is None:
                 quotes_ready = False
@@ -316,14 +326,6 @@ class AccountMarketProcessor:
                 symbol: account_quotes[symbol] for symbol in open_symbols
             }
             liquidation_closed_symbols = closed_symbols & open_symbols
-            if not quotes_ready:
-                skipped += 1
-                return {
-                    "committed_accounts": committed,
-                    "skipped_accounts": skipped,
-                    "committed_transitions": transitions_count,
-                }
-
             liquidation_id = str(uuid4())
             liquidation_request_id = str(uuid4())
             liquidation = self.processor.liquidate_account(
