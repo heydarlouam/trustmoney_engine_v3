@@ -68,7 +68,7 @@ Evidence:
 | SQLite durability and crash recovery | Implemented and tested | WAL, durable intake/Outbox, lease recovery, single-process lock |
 | Market open/closed handling in Engine | Implemented; Worker integration pending | Closed-market SL/TP and pending triggers are deferred; reopening uses first tradable price |
 | Price Worker market-state protocol | Pending external Worker implementation | Review the user's Worker code before finalizing the contract |
-| Deposit/withdrawal processing in Engine | **Removal requested; not yet removed** | Current code still contains a financial-event worker and related queue/receipt integration |
+| Deposit/withdrawal processing in Engine | **Removed on review branch; Supabase cutover pending** | Engine financial worker/receipt orchestration removed; synchronous Supabase RPC migration and privilege revocation require final CI/PostgREST verification before deployment |
 | Flutter/Supabase financial flow | Supabase-owned | Must remain independent of Engine availability |
 | Partial Close | Deferred | Future feature; not a current release blocker |
 | Multi-Engine / multi-host operation | Deferred | Current single-host process lock is intentional for this phase |
@@ -78,16 +78,21 @@ Evidence:
 
 ### Phase A — Remove financial workflow from Engine
 
-1. Remove the Engine financial-event polling/claim/lease/renew/fail/apply worker.
-2. Remove financial-event orchestration from Engine startup and shutdown.
-3. Remove withdrawal-specific local-first checks and financial-event blockers from order intake, where they are only needed by the removed Engine workflow.
-4. Remove Engine-only financial receipt/queue persistence and obsolete adapter methods after confirming no non-financial behavior depends on them.
-5. Keep Supabase as the sole authority for deposit, withdrawal, refund, approval/rejection, and administrative balance changes.
-6. Keep the minimum account bootstrap/reconciliation path needed for trading. Ensure account-version conflicts and external balance changes are reconciled safely, including while local orders are active.
-7. Update tests and docs; run the full suite, lint, type checks, and relevant real PostgREST integration tests.
-8. Do not delete Supabase financial tables, RPCs, transaction history, or Flutter flows as part of this Engine cleanup.
+Implementation is in review on PR #12 (`work/remove-engine-financial-workflow`).
 
-**Completion criteria:** no financial-event worker is started by Engine; no Engine path claims or applies deposit/withdrawal events; Flutter/Supabase can complete financial operations while Engine is offline; and Engine cannot continue trading from a stale account balance after a financial account-version change.
+1. Remove the Engine financial-event polling/claim/lease/renew/fail/apply worker and its startup/shutdown lifecycle.
+2. Remove financial-event receipts and financial-specific blockers from Engine SQLite and order intake.
+3. Keep Supabase as the sole authority for deposit, withdrawal debit/refund, approval/rejection, and Admin balance adjustment.
+4. Move withdrawal request debit, Admin review, balance adjustment, and failed-event retry into synchronous Supabase RPC transactions.
+5. Revoke `service_role` execution of the legacy Engine financial claim/complete/fail/renew/apply RPCs. Keep their definitions for controlled rollback/history; they are not an Engine API after cutover.
+6. Reuse the existing `order_events` table to reserve local-first `place_order` intents. Serialize intent registration, withdrawal requests, and withdrawal rejection with the account row lock.
+7. Keep account bootstrap and periodic balance/version reconciliation. Preserve local active orders and live floating PnL; fail closed on account/order identity or terms mismatches.
+8. Keep Supabase financial tables, transaction history, and Flutter financial RPCs. No new Supabase tables are added.
+9. Verify direct Supabase RPCs, role restrictions, idempotency, exact-once balance history, order-intent/withdrawal races, and cleanup with real PostgREST integration tests.
+
+**Current review evidence:** branch CI previously passed 121 Engine tests, Ruff, and Mypy before the latest hardening changes. The migration plus `scripts/engine_financial_removal_audit.sql` passed a read-only transactional dry run against the live project (including rollback). Latest branch CI and PostgREST integration must be rerun after the final edits.
+
+**Completion criteria:** no financial-event worker or financial queue dependency is started by Engine; legacy financial RPCs are not executable by `service_role`; Flutter/Supabase can complete financial operations while Engine is offline; order placement and withdrawal/rejection races are serialized; and Engine reconciles authoritative balance/version changes without replacing local active orders or live PnL.
 
 ### Phase B — Complete Single Engine trading acceptance
 
