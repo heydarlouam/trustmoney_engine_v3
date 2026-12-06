@@ -983,16 +983,19 @@ class SQLiteStore:
                     raise ValueError("outbox_recovery_user_identity_mismatch")
                 if str(payload.get("account_id")) != account_id:
                     raise ValueError("outbox_recovery_payload_account_mismatch")
-                expected_rpc_type = {
-                    "sync_order": {
-                        "place_order", "close_order", "cancel_order",
-                        "modify_order", "reject_pending_order",
-                    },
-                    "sync_pending_fill": {"pending_fill"},
-                    "sync_liquidation": {"liquidation"},
-                }.get(str(row["event_type"]), set())
-                if payload.get("event_type") not in expected_rpc_type:
-                    raise ValueError("outbox_recovery_event_type_mismatch")
+                if row["event_type"] == "sync_liquidation":
+                    if payload.get("event_type") not in {None, "liquidation"}:
+                        raise ValueError("outbox_recovery_event_type_mismatch")
+                else:
+                    expected_rpc_type = {
+                        "sync_order": {
+                            "place_order", "close_order", "cancel_order",
+                            "modify_order", "reject_pending_order",
+                        },
+                        "sync_pending_fill": {"pending_fill"},
+                    }.get(str(row["event_type"]), set())
+                    if payload.get("event_type") not in expected_rpc_type:
+                        raise ValueError("outbox_recovery_event_type_mismatch")
                 events.append({
                     "request_id": str(row["request_id"]),
                     "event_type": str(row["event_type"]),
