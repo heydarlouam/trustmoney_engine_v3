@@ -93,14 +93,14 @@ def test_client_requires_exact_worker_handshake_identity() -> None:
     assert client.is_handshaken
 
 
-def test_market_readiness_requires_all_seven_fresh_symbols_and_handshake() -> None:
+def test_market_readiness_requires_transport_handshake_and_fresh_open_market() -> None:
     state = MarketState(max_age_seconds=5)
     client = PriceFeedClient("wss://example.invalid/ws", state)
     client._connected = True
     assert market_readiness(state, client)["status"] == "awaiting_handshake"
     handshake = json.dumps({"type": "connected", "service": "trustmoney-price-hub", "provider": "BiQuote"})
     assert client.handle_message(handshake)
-    assert market_readiness(state, client)["status"] == "missing_symbols"
+    assert market_readiness(state, client)["status"] == "unknown_market_states"
     symbols = ("XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30")
     now = datetime.now(UTC)
     for symbol in symbols:
@@ -259,8 +259,8 @@ def test_market_readiness_reports_closed_symbols_without_calling_them_stale() ->
             )
             state.update(quote, local_received_at=now)
     report = market_readiness(state, client)
-    assert report["ready"] is False
-    assert report["status"] == "closed_markets"
+    assert report["ready"] is True
+    assert report["status"] == "ready"
     assert report["closed_symbols"] == ["XAUUSD"]
     assert report["stale_symbols"] == []
 
@@ -291,3 +291,157 @@ def test_handshake_publishes_restored_closed_quote_for_durable_valuation() -> No
     assert len(restored_quotes) == 1
     assert restored_quotes[0].symbol == "XAUUSD"
     assert restored_quotes[0].engine_received_at is None
+
+
+
+def test_feed_disconnect_invalidates_market_state_but_preserves_last_quote() -> None:
+    now = datetime.now(UTC)
+    old = now - timedelta(hours=2)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    cached = tick(symbol="XAUUSD", received=old.isoformat())
+    cached["marketState"] = "closed"
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+        "marketStates": {
+            "XAUUSD": {
+                "marketState": "closed",
+                "checkedAt": (old + timedelta(seconds=1)).isoformat(),
+                "source": "BiQuote",
+            }
+        },
+        "prices": {"XAUUSD": cached},
+        "timestamp": (old + timedelta(seconds=2)).isoformat(),
+    }
+
+    assert client.handle_message(json.dumps(handshake))
+    assert state.market_status("XAUUSD") == "closed"
+    assert state.get_last_valid("XAUUSD").received_at == old
+
+    disconnected_at = now
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "disconnected",
+        "timestamp": disconnected_at.isoformat(),
+    }))
+
+    assert state.market_status("XAUUSD") == "unknown"
+    assert state.snapshot()["XAUUSD"].received_at == old
+    with pytest.raises(ValueError, match="last_known_quote_only_available_for_closed_market"):
+        state.get_last_valid("XAUUSD")
+    with pytest.raises(ValueError, match="market_state_unavailable"):
+        state.get_fresh("XAUUSD", now=now)
+
+
+def test_stale_closed_state_cannot_override_newer_feed_disconnect() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+    }))
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "disconnected",
+        "timestamp": now.isoformat(),
+    }))
+    client.handle_message(json.dumps({
+        "type": "market_state",
+        "symbol": "XAUUSD",
+        "marketState": "closed",
+        "checkedAt": (now - timedelta(milliseconds=1)).isoformat(),
+        "source": "BiQuote",
+    }))
+    assert state.market_status("XAUUSD") == "unknown"
+
+
+def test_subscribed_feed_reestablishes_closed_market_after_status_refresh() -> None:
+    now = datetime.now(UTC)
+    old = now - timedelta(hours=1)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    cached = tick(symbol="XAUUSD", received=old.isoformat())
+    cached["marketState"] = "closed"
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+        "marketStates": {
+            "XAUUSD": {
+                "marketState": "closed",
+                "checkedAt": (old + timedelta(seconds=1)).isoformat(),
+                "source": "BiQuote",
+            }
+        },
+        "prices": {"XAUUSD": cached},
+        "timestamp": (old + timedelta(seconds=2)).isoformat(),
+    }
+    assert client.handle_message(json.dumps(handshake))
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "disconnected",
+        "timestamp": now.isoformat(),
+    }))
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "subscribed",
+        "timestamp": (now + timedelta(seconds=1)).isoformat(),
+    }))
+    assert state.market_status("XAUUSD") == "unknown"
+
+    client.handle_message(json.dumps({
+        "type": "market_state",
+        "symbol": "XAUUSD",
+        "marketState": "closed",
+        "checkedAt": (now + timedelta(seconds=2)).isoformat(),
+        "source": "BiQuote",
+    }))
+    assert state.market_status("XAUUSD") == "closed"
+    assert state.get_last_valid("XAUUSD").received_at == old
+
+
+def test_feed_live_status_alone_does_not_open_symbols_without_live_ticks() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "disconnected",
+        "timestamp": now.isoformat(),
+    }))
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "live",
+        "timestamp": (now + timedelta(seconds=1)).isoformat(),
+    }))
+    assert state.market_status("XAUUSD") == "unknown"
+    with pytest.raises(ValueError, match="market_state_unavailable"):
+        state.get_fresh("XAUUSD", now=now + timedelta(seconds=2))
+
+
+def test_closed_tick_is_ignored_while_upstream_feed_is_disconnected() -> None:
+    now = datetime.now(UTC)
+    old = now - timedelta(minutes=10)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "disconnected",
+        "timestamp": old.isoformat(),
+    }))
+    cached = tick(symbol="XAUUSD", received=old.isoformat())
+    cached["marketState"] = "closed"
+    client.handle_message(json.dumps(cached))
+    assert state.market_status("XAUUSD") == "unknown"
+    assert "XAUUSD" not in state.snapshot()
