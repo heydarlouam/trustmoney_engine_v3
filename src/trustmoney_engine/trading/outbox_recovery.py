@@ -13,7 +13,7 @@ _ORDER_FIELDS = (
     "id", "account_id", "user_id", "symbol", "side", "order_type",
     "size", "status", "pending_price", "entry_price", "take_profit",
     "stop_loss", "leverage", "margin", "commission", "version",
-    "liquidation_id", "execution_request_id",
+    "liquidation_id", "execution_request_id", "client_request_id",
 )
 
 
@@ -255,9 +255,12 @@ def rebase_account_outbox(
         else (merged["equity"] / merged["used_margin"] * Decimal(100)).quantize(Decimal("0.00000001"))
     )
     merged["account_version"] = remote_version
-    for key in ("is_active", "liquidation_status", "leverage", "profile_active", "profile_role", "can_trade"):
+    for key in ("is_active", "leverage", "profile_active", "profile_role", "can_trade"):
         if key in remote_account:
             merged[key] = remote_account[key]
+    if not any(event["payload"].get("event_type") == "liquidation" for event in events):
+        if "liquidation_status" in remote_account:
+            merged["liquidation_status"] = remote_account["liquidation_status"]
 
     if _decimal(merged["balance"], "merged_balance") != local_balance + external_delta:
         raise ValueError("outbox_recovery_balance_reconciliation_failed")
