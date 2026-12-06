@@ -287,6 +287,7 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
         },
     }
     remote = _remote_account()
+    remote["balance"] = Decimal("1000")
     remote.update({
         "used_margin": Decimal("66.66666667"),
         "pending_margin": Decimal(60),
