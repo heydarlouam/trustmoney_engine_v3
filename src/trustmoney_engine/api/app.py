@@ -15,11 +15,10 @@ from trustmoney_engine.integrations.supabase import SupabaseEngineClient
 from trustmoney_engine.marketdata.price_feed import PriceFeedClient
 from trustmoney_engine.marketdata.readiness import market_readiness
 from trustmoney_engine.marketdata.state import MarketState
-from trustmoney_engine.runtime.bootstrap import AccountBootstrapService
+from trustmoney_engine.runtime.bootstrap import AccountBootstrapService, AccountSnapshotReconciler
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.process_lock import SQLiteProcessLock
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
-from trustmoney_engine.trading.financial import FinancialEventWorker
 from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.intake import OrderIntakeWorker
 from trustmoney_engine.trading.market_loop import AccountMarketProcessor
@@ -104,6 +103,7 @@ def create_app(
             order_processor,
             market_state,
             INSTRUMENTS,
+            order_intent_client=supabase_client,
             readiness=lambda: (
                 price_client is not None
                 and price_client.is_connected
@@ -122,12 +122,9 @@ def create_app(
         if supabase_client is not None
         else None
     )
-    financial_worker = (
-        FinancialEventWorker(
-            store, runtimes, supabase_client, market_state, order_processor,
-            max_concurrency=max_concurrent_accounts,
-        )
-        if supabase_client is not None
+    account_reconciler = (
+        AccountSnapshotReconciler(bootstrap, interval_seconds=2.0)
+        if bootstrap is not None
         else None
     )
 
@@ -138,7 +135,7 @@ def create_app(
         app.state.market_tick_processor = market_processor
         app.state.order_intake_worker = intake_worker
         app.state.outbox_dispatcher = outbox_dispatcher
-        app.state.financial_event_worker = financial_worker
+        app.state.account_snapshot_reconciler = account_reconciler
         process_lock = SQLiteProcessLock(database_path)
         process_lock.acquire()
         app.state.process_lock = process_lock
@@ -155,8 +152,8 @@ def create_app(
                     if report["ready"] is True:
                         break
                     await asyncio.sleep(0.1)
-            if financial_worker is not None:
-                await financial_worker.start()
+            if account_reconciler is not None:
+                await account_reconciler.start()
             if intake_worker is not None:
                 await intake_worker.start()
             yield
@@ -166,8 +163,8 @@ def create_app(
                     await intake_worker.stop()
             finally:
                 try:
-                    if financial_worker is not None:
-                        await financial_worker.stop()
+                    if account_reconciler is not None:
+                        await account_reconciler.stop()
                 finally:
                     try:
                         if outbox_dispatcher is not None:
@@ -240,6 +237,22 @@ def create_app(
                 payload=payload,
                 now=now,
             )
+            if intent.operation == "place_order":
+                if supabase_client is None:
+                    raise HTTPException(
+                        status_code=503, detail="order_intent_registration_unavailable"
+                    )
+                try:
+                    reservation = await supabase_client.register_order_intent(payload)
+                except Exception as registration_error:
+                    raise HTTPException(
+                        status_code=503, detail="order_intent_registration_unavailable"
+                    ) from registration_error
+                if reservation.get("status") not in {"pending", "completed"}:
+                    raise HTTPException(
+                        status_code=503, detail="order_intent_registration_unavailable"
+                    )
+                store.mark_order_intent_registered(str(intent.request_id))
             if intake_worker is not None:
                 intake_worker.notify_new_work()
             return result
