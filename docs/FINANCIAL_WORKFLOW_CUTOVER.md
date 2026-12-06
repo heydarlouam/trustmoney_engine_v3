@@ -1,6 +1,7 @@
 # Supabase-Owned Financial Workflow Cutover
 
-Status: implementation in review; migration not yet applied to the live project.
+Status: migration applied to live project; PostgREST acceptance and Engine deployment remain pending.
+Applied migration: `20261206112321_supabase_direct_financial_and_order_intents`.
 
 Related PR: [#12 — Move financial workflows into Supabase](https://github.com/heydarlouam/trustmoney_engine_v3/pull/12)
 
@@ -82,7 +83,7 @@ Engine service-role access remains for bootstrap, order/pending-fill/liquidation
 
 ## Verification
 
-### Read-only migration dry run
+### Migration dry run and live apply
 
 On 2026-12-06, the migration was executed inside a transaction with the cutover audit SQL and then rolled back. Result:
 
@@ -91,7 +92,9 @@ On 2026-12-06, the migration was executed inside a transaction with the cutover 
 - 5 legacy financial RPCs identified.
 - 10 public tables retained.
 - 8 `order_events` indexes after adding the pending place-order index.
-- No live schema change was committed by this dry run.
+- The dry run was rolled back without changing live schema.
+- The migration was subsequently applied using the Supabase migration workflow and is recorded as `20261206112321`.
+- Post-apply `scripts/engine_financial_removal_audit.sql` returned `PASS` against the live database.
 
 ### Required final acceptance
 
@@ -116,4 +119,4 @@ On 2026-12-06, the migration was executed inside a transaction with the cutover 
 - Before cutover, inspect pending/processing/failed legacy `financial_events`; reconcile or explicitly resolve them. Do not silently drop them.
 - Stop the old Engine, apply the reviewed migration, run the post-migration audit and PostgREST smoke, then deploy the new Engine.
 - Do not delete Supabase financial tables, transaction history, or Flutter flows.
-- The migration is not yet applied to the live database. PR #12 remains a draft until final tests pass and the RPC response contract is reviewed.
+- The migration is applied, but PR #12 remains a draft until the real PostgREST integration test passes and the Flutter RPC response contract is reviewed. Do not deploy the new Engine yet.
