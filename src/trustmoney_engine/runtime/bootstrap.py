@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
 from trustmoney_engine.runtime.manager import AccountRuntime, RuntimeManager
@@ -153,7 +153,7 @@ class AccountBootstrapService:
             return left is None and right is None
         try:
             return Decimal(str(left)) == Decimal(str(right))
-        except Exception:
+        except (InvalidOperation, TypeError, ValueError):
             return False
 
     @classmethod
