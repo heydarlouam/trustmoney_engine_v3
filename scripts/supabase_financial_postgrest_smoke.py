@@ -234,6 +234,23 @@ def review(
     )
 
 
+def expect_admin_only_denial(
+    api: SupabaseHTTP,
+    function_name: str,
+    payload: dict[str, Any],
+    deputy_token: str,
+) -> None:
+    try:
+        api.rpc(function_name, payload, token=deputy_token)
+    except SmokeError as exc:
+        require(
+            "Active admin role is required" in str(exc),
+            f"{function_name} returned an unexpected Deputy denial",
+        )
+        return
+    raise SmokeError(f"Deputy unexpectedly executed {function_name}")
+
+
 def transaction_status(api: SupabaseHTTP, transaction_id: str) -> str:
     found = rows(
         api, "transactions",
@@ -307,9 +324,15 @@ def main() -> int:
         user_ids.append(user_id)
         admin_id, admin_email, admin_password = create_user(api, "admin")
         user_ids.append(admin_id)
+        deputy_id, deputy_email, deputy_password = create_user(api, "deputy")
+        user_ids.append(deputy_id)
         api.request(
             "PATCH", f"/rest/v1/profiles?id=eq.{quote(admin_id)}",
             {"role": "admin", "is_active": True}, prefer="return=minimal",
+        )
+        api.request(
+            "PATCH", f"/rest/v1/profiles?id=eq.{quote(deputy_id)}",
+            {"role": "deputy", "is_active": True}, prefer="return=minimal",
         )
         api.request(
             "PATCH", f"/rest/v1/trading_accounts?user_id=eq.{quote(user_id)}",
@@ -323,6 +346,70 @@ def main() -> int:
         )
         user_token = sign_in(api, user_email, user_password)
         admin_token = sign_in(api, admin_email, admin_password)
+        deputy_token = sign_in(api, deputy_email, deputy_password)
+
+        # A service-role delivery must reject a financial mutation requested
+        # by a Deputy, even if a forged/legacy event reaches the Engine RPC.
+        deputy_event_id = str(uuid.uuid4())
+        deputy_worker = f"financial-http-{uuid.uuid4()}"
+        deputy_lease = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+        api.request(
+            "POST", "/rest/v1/financial_events",
+            {
+                "request_id": deputy_event_id,
+                "user_id": user_id,
+                "event_type": "balance_adjustment",
+                "payload": {"delta": Decimal(1), "reason": "deputy authorization test"},
+                "status": "processing",
+                "attempts": 1,
+                "max_attempts": 10,
+                "worker_id": deputy_worker,
+                "locked_at": datetime.now(UTC).isoformat(),
+                "lease_expires_at": deputy_lease,
+                "last_attempt_at": datetime.now(UTC).isoformat(),
+                "requested_by": deputy_id,
+            },
+            prefer="return=minimal",
+        )
+        before_deputy_apply = account(api, user_id)
+        try:
+            api.rpc(
+                "engine_apply_financial_event_v1",
+                {
+                    "p_request_id": deputy_event_id,
+                    "p_worker_id": deputy_worker,
+                    "p_expected_account_version": int(before_deputy_apply["account_version"]),
+                    "p_reject_reason": None,
+                },
+            )
+            raise SmokeError("Engine applied a Deputy-requested financial mutation")
+        except SmokeError as exc:
+            require(
+                "Active admin role is required" in str(exc),
+                "Engine financial apply returned an unexpected Deputy authorization error",
+            )
+        after_deputy_apply = account(api, user_id)
+        require(
+            after_deputy_apply["balance"] == before_deputy_apply["balance"]
+            and after_deputy_apply["account_version"] == before_deputy_apply["account_version"],
+            "Deputy-requested Engine event changed the account",
+        )
+
+        expect_admin_only_denial(
+            api, "admin_enqueue_balance_adjustment_v1",
+            {
+                "p_user_id": user_id, "p_delta": Decimal(1),
+                "p_reason": "Deputy must be read only",
+                "p_request_id": str(uuid.uuid4()),
+            },
+            deputy_token,
+        )
+        expect_admin_only_denial(
+            api, "admin_retry_failed_financial_event_v1",
+            {"p_request_id": str(uuid.uuid4())},
+            deputy_token,
+        )
+
         wallet_rows = api.request(
             "POST", "/rest/v1/wallets",
             {
@@ -362,6 +449,25 @@ def main() -> int:
         )
         require(duplicate.get("idempotent") is True, "Deposit request replay was not idempotent")
         tx_id = str(deposit["transaction_id"])
+        deputy_visible = api.request(
+            "GET",
+            f"/rest/v1/transactions?id=eq.{quote(tx_id)}&select=id",
+            token=deputy_token,
+        )
+        require(
+            isinstance(deputy_visible, list) and len(deputy_visible) == 1,
+            "Deputy could not read another user's transaction",
+        )
+        expect_admin_only_denial(
+            api, "admin_review_transaction_v1",
+            {
+                "p_transaction_id": tx_id,
+                "p_decision": "approve",
+                "p_request_id": str(uuid.uuid4()),
+                "p_admin_note": "Deputy must be read only",
+            },
+            deputy_token,
+        )
         review_id = str(uuid.uuid4())
         review(api, admin_token, tx_id, "approve", review_id)
         finish_event(
@@ -697,6 +803,8 @@ def main() -> int:
         require(Decimal(str(final["balance"])) == Decimal("992.25000000"),
                 "Final disposable account balance mismatch")
         passed = True
+        print("PASS: Deputy can read transactions but cannot review, adjust, or retry financial events.")
+        print("PASS: Engine financial apply rejects events requested by Deputy without changing balances.")
         print("PASS: authenticated deposit request and duplicate-request idempotency.")
         print("PASS: deposit approval and rejection over PostgREST HTTP.")
         print("PASS: withdrawal request/debit, approval, rejection, and exact-once refund.")
