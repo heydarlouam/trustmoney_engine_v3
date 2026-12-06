@@ -105,7 +105,7 @@ Implementation is in review on PR #12 (`work/remove-engine-financial-workflow`).
 
 
 
-**Phase B progress — 2026-12-06:** Worker PR #1 and Engine PR #21 remain open; neither is merged or deployed. Engine phase-3 branch adds durable per-symbol valuation marks in SQLite, valuation-only handling for stale/unknown symbols, independent processing of fresh symbols, and an account-wide liquidation gate that requires valid marks for every open position. Engine CI run `47669368548` passed 132 tests, Ruff, and Mypy. The final added test revision is commit `323db57ed3170bc9790eec5bffa81640e8e34afc`; its Engine CI run `47669374968` passed. Live Worker/BiQuote integration and explicit merge/deploy approval remain open.
+**Phase B progress — 2026-12-06:** Worker PR #1 and Engine PR #21 remain open; neither is merged or deployed. Engine phase-3 branch adds durable per-symbol valuation marks in SQLite, valuation-only handling for stale/unknown symbols, independent processing of fresh symbols, and an account-wide liquidation gate that requires valid marks for every open position. Final Engine commit: `d5950a925732c661a1be4edc29dd04263d654649`. Engine CI run `47669685996` passed 133 tests, Ruff, and Mypy. Supabase PostgREST integration run `47669690985` passed the existing bootstrap, order/pending-fill/liquidation, and financial RPC acceptance checks; no Supabase schema changes were made. Live Worker/BiQuote integration and explicit merge/deploy approval remain open.
 
 ### Explicitly out of scope for this phase
 
