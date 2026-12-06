@@ -47,7 +47,7 @@ def _same_order(left: dict[str, Any], right: dict[str, Any]) -> bool:
             continue
         a, b = left.get(field), right.get(field)
         if field in {"size", "pending_price", "entry_price", "take_profit",
-                     "stop_loss", "margin", "commission", "pnl"}:
+                     "stop_loss", "margin", "commission"}:
             if a is None or b is None:
                 if a is not b:
                     return False
@@ -95,7 +95,6 @@ def rebase_account_outbox(
     balance_delta = Decimal(0)
     used_delta = Decimal(0)
     pending_delta = Decimal(0)
-    event_deltas: list[tuple[Decimal, Decimal, Decimal]] = []
     previous_expected_version = local_version
 
     for event in events:
@@ -210,7 +209,6 @@ def rebase_account_outbox(
         balance_delta += event_balance
         used_delta += event_used
         pending_delta += event_pending
-        event_deltas.append((event_balance, event_used, event_pending))
 
     if set(state) != set(expected_local):
         raise ValueError("outbox_recovery_final_order_set_mismatch")
