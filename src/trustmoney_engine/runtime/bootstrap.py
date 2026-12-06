@@ -177,6 +177,10 @@ class AccountBootstrapService:
     def _assert_account_matches_orders(
         cls, snapshot: dict[str, Any], active_orders: list[dict[str, Any]]
     ) -> None:
+        if not isinstance(active_orders, list) or any(
+            not isinstance(order, dict) for order in active_orders
+        ):
+            raise AccountReconciliationPending("bootstrap_active_orders_invalid")
         try:
             balance = Decimal(str(snapshot["balance"]))
             floating = Decimal(str(snapshot["floating_pnl"]))
