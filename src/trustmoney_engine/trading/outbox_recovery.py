@@ -12,7 +12,7 @@ _ACCOUNT_FIELDS = (
 _ORDER_FIELDS = (
     "id", "account_id", "user_id", "symbol", "side", "order_type",
     "size", "status", "pending_price", "entry_price", "take_profit",
-    "stop_loss", "leverage", "margin", "commission", "pnl", "version",
+    "stop_loss", "leverage", "margin", "commission", "version",
     "liquidation_id", "execution_request_id",
 )
 
