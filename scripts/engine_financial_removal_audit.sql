@@ -1,5 +1,5 @@
 -- Read-only verification of the Supabase-owned financial workflow cutover.
--- Run after migration 20261206090000_supabase_direct_financial_and_order_intents.
+-- Run after migration 20261206112321_supabase_direct_financial_and_order_intents.
 -- This script performs no data or schema mutations.
 
 DO $audit$
