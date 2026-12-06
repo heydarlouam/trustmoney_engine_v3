@@ -194,6 +194,8 @@ def create_app(
             response.status_code = 503
         return report
 
+    request_acceptance_lock = asyncio.Lock()
+
     @app.post("/internal/v1/order-intents", status_code=202)
     async def accept_order_intent(
         intent: OrderIntent,
@@ -201,63 +203,86 @@ def create_app(
     ) -> dict[str, str]:
         if x_worker_token is None or not hmac.compare_digest(x_worker_token, worker_token):
             raise HTTPException(status_code=401, detail="unauthorized_worker")
-        if intake_worker is None or not intake_worker.is_running:
-            raise HTTPException(status_code=503, detail="order_intake_unavailable")
-        if intent.operation == "place_order" and intent.order_type == "market":
-            status = market_state.market_status(intent.symbol or "")
-            if status == "closed":
-                raise HTTPException(status_code=409, detail="market_closed")
-            if status != "open":
-                raise HTTPException(status_code=409, detail="market_state_unavailable")
-        if intent.operation == "close_order":
-            try:
-                runtime = runtimes.get_or_load(str(intent.user_id))
-                raw_order = next(
-                    (item for item in runtime.active_orders
-                     if str(item.get("id")) == str(intent.order_id)),
-                    None,
-                )
-            except KeyError:
-                raw_order = None
-            if raw_order is not None:
-                status = market_state.market_status(str(raw_order.get("symbol", "")))
-                if status == "closed":
-                    raise HTTPException(
-                        status_code=409, detail="market_closed_manual_close_not_allowed"
-                    )
-                if status != "open":
-                    raise HTTPException(status_code=409, detail="market_state_unavailable")
-        now = datetime.now(UTC).isoformat()
+
         payload = intent.model_dump(mode="json", exclude_unset=True)
         try:
-            result = store.accept_request(
-                request_id=str(intent.request_id),
-                user_id=str(intent.user_id),
-                operation=intent.operation,
-                payload=payload,
-                now=now,
-                order_intent_registered=intent.operation != "place_order",
-            )
-            if intent.operation == "place_order":
-                if supabase_client is None:
-                    raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
-                    )
-                try:
-                    reservation = await supabase_client.register_order_intent(payload)
-                except Exception as registration_error:
-                    raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
-                    ) from registration_error
-                if reservation.get("status") not in {"pending", "completed"}:
-                    raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
-                    )
-                store.mark_order_intent_registered(str(intent.request_id))
-            if intake_worker is not None:
-                intake_worker.notify_new_work()
-            return result
+            # Serialize the receipt lookup and first acceptance so concurrent retries
+            # cannot observe a missing receipt and race through mutable market checks.
+            async with request_acceptance_lock:
+                existing = store.get_request_receipt(
+                    request_id=str(intent.request_id),
+                    user_id=str(intent.user_id),
+                    operation=intent.operation,
+                    payload=payload,
+                )
+                if existing is not None:
+                    if intake_worker is not None:
+                        intake_worker.notify_new_work()
+                    return existing
+
+                if intake_worker is None or not intake_worker.is_running:
+                    raise HTTPException(status_code=503, detail="order_intake_unavailable")
+
+                if intent.operation == "place_order" and intent.order_type == "market":
+                    status = market_state.market_status(intent.symbol or "")
+                    if status == "closed":
+                        raise HTTPException(status_code=409, detail="market_closed")
+                    if status != "open":
+                        raise HTTPException(status_code=409, detail="market_state_unavailable")
+                if intent.operation == "close_order":
+                    try:
+                        runtime = runtimes.get_or_load(str(intent.user_id))
+                        raw_order = next(
+                            (item for item in runtime.active_orders
+                             if str(item.get("id")) == str(intent.order_id)),
+                            None,
+                        )
+                    except KeyError:
+                        raw_order = None
+                    if raw_order is not None:
+                        status = market_state.market_status(str(raw_order.get("symbol", "")))
+                        if status == "closed":
+                            raise HTTPException(
+                                status_code=409,
+                                detail="market_closed_manual_close_not_allowed",
+                            )
+                        if status != "open":
+                            raise HTTPException(
+                                status_code=409, detail="market_state_unavailable"
+                            )
+
+                result = store.accept_request(
+                    request_id=str(intent.request_id),
+                    user_id=str(intent.user_id),
+                    operation=intent.operation,
+                    payload=payload,
+                    now=datetime.now(UTC).isoformat(),
+                    order_intent_registered=intent.operation != "place_order",
+                )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        # Only the request that created the receipt performs the initial reservation.
+        # A retry returns the durable receipt above and never repeats this side effect.
+        if intent.operation == "place_order":
+            if supabase_client is None:
+                raise HTTPException(
+                    status_code=503, detail="order_intent_registration_unavailable"
+                )
+            try:
+                reservation = await supabase_client.register_order_intent(payload)
+            except Exception as registration_error:
+                raise HTTPException(
+                    status_code=503, detail="order_intent_registration_unavailable"
+                ) from registration_error
+            if reservation.get("status") not in {"pending", "completed"}:
+                raise HTTPException(
+                    status_code=503, detail="order_intent_registration_unavailable"
+                )
+            store.mark_order_intent_registered(str(intent.request_id))
+
+        if intake_worker is not None:
+            intake_worker.notify_new_work()
+        return result
 
     return app

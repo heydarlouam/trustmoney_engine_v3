@@ -417,6 +417,31 @@ class SQLiteStore:
             ).fetchall()
             return [json.loads(row["order_json"], parse_float=Decimal) for row in rows]
 
+    def get_request_receipt(
+        self,
+        request_id: str,
+        user_id: str,
+        operation: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Return a prior acceptance receipt, validating the request identity and payload."""
+        with self.reader() as db:
+            existing = db.execute(
+                """SELECT r.user_id,r.operation,r.response_json,q.payload_json
+                   FROM request_receipts AS r
+                   LEFT JOIN intake_queue AS q ON q.request_id=r.request_id
+                   WHERE r.request_id=?""",
+                (request_id,),
+            ).fetchone()
+        if existing is None:
+            return None
+        if existing["user_id"] != user_id or existing["operation"] != operation:
+            raise ValueError("request_id_reused_with_different_identity")
+        previous_payload = json.loads(existing["payload_json"] or "{}")
+        if previous_payload != payload:
+            raise ValueError("request_id_reused_with_different_payload")
+        return _load_json_object(existing["response_json"])
+
     def accept_request(
         self,
         request_id: str,

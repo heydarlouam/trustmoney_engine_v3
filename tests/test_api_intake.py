@@ -245,3 +245,81 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
 
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0
+
+
+
+def test_order_intent_replay_returns_original_receipt_before_market_checks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "x" * 40
+    database = tmp_path / "engine.sqlite3"
+    register_calls: list[dict[str, object]] = []
+
+    class RecordingSupabase:
+        async def register_order_intent(
+            self, payload: dict[str, object]
+        ) -> dict[str, object]:
+            register_calls.append(dict(payload))
+            return {"status": "pending", "idempotent": False}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient",
+        lambda *_args, **_kwargs: RecordingSupabase(),
+    )
+    app = create_app(
+        database, token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    user_id = str(uuid4())
+    account_id = str(uuid4())
+    headers = {"X-Worker-Token": token}
+
+    with TestClient(app) as client:
+        app.state.market_state.set_market_state(
+            "XAUUSD", "open", checked_at=datetime.now(UTC)
+        )
+        bodies = [
+            {
+                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
+                "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+                "order_type": "market", "size": "0.01",
+            }
+            for _ in range(3)
+        ]
+
+        # Three intentional buys with distinct request IDs are three independent intents.
+        accepted = [
+            client.post("/internal/v1/order-intents", json=body, headers=headers)
+            for body in bodies
+        ]
+        assert [response.status_code for response in accepted] == [202, 202, 202]
+        assert len(register_calls) == 3
+
+        app.state.market_state.set_market_state(
+            "XAUUSD", "closed", checked_at=datetime.now(UTC)
+        )
+        replay = client.post(
+            "/internal/v1/order-intents", json=bodies[0], headers=headers
+        )
+        assert replay.status_code == 202
+        assert replay.json() == accepted[0].json()
+        assert len(register_calls) == 3
+
+        changed_payload = {**bodies[0], "size": "0.02"}
+        reused_id = client.post(
+            "/internal/v1/order-intents", json=changed_payload, headers=headers
+        )
+        assert reused_id.status_code == 409
+        assert reused_id.json()["detail"] == "request_id_reused_with_different_payload"
+        assert len(register_calls) == 3
+
+    with SQLiteStore(database).reader() as db:
+        assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 3
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 3
