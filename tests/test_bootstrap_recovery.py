@@ -323,3 +323,118 @@ def test_deputy_role_is_read_only_even_if_bootstrap_claims_can_trade() -> None:
 
     with pytest.raises(AccountNotEligible, match="profile_role_read_only"):
         AccountBootstrapService._assert_trading_eligible(snapshot)
+
+
+def test_periodic_reconciliation_includes_flat_accounts_with_no_active_orders(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    idle = _snapshot()
+    idle["used_margin"] = Decimal("0")
+    idle["pending_margin"] = Decimal("0")
+    idle["free_margin"] = idle["balance"]
+    idle["margin_level"] = None
+    store.save_bootstrap_state(
+        user_id="u1", account_id="a1", snapshot=idle, account_version=7,
+        active_orders=[], now=now,
+    )
+
+    remote = deepcopy(idle)
+    remote["balance"] = Decimal("1250.00000000")
+    remote["equity"] = remote["balance"]
+    remote["free_margin"] = remote["balance"]
+    remote["account_version"] = 8
+    fake = BootstrapFake(_bootstrap(account=remote, active_orders=[]))
+    service = AccountBootstrapService(store, RuntimeManager(store), fake)
+
+    reconciled = asyncio.run(service.reconcile_active_accounts())
+
+    account = store.load_account("u1")
+    assert reconciled == 1
+    assert fake.calls == 1
+    assert account is not None
+    assert account["balance"] == Decimal("1250.00000000")
+    assert account["account_version"] == 8
+    assert store.list_active_orders("u1") == []
+
+
+def test_periodic_reconciliation_hydrates_remote_active_orders_when_local_is_flat(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    store.save_bootstrap_state(
+        user_id="u1", account_id="a1", snapshot=_snapshot(), account_version=7,
+        active_orders=[], now=now,
+    )
+    remote = _snapshot()
+    remote["account_version"] = 8
+    service = AccountBootstrapService(
+        store,
+        RuntimeManager(store),
+        BootstrapFake(_bootstrap(account=remote, active_orders=[_order()])),
+    )
+
+    reconciled = asyncio.run(service.reconcile_active_accounts())
+
+    assert reconciled == 1
+    assert [item["id"] for item in store.list_active_orders("u1")] == ["o1"]
+    assert store.account_versions("u1")[0] == 8
+
+
+def test_periodic_reconciliation_skips_accounts_with_unresolved_intake_work(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    idle = _snapshot()
+    idle["used_margin"] = Decimal("0")
+    idle["pending_margin"] = Decimal("0")
+    idle["free_margin"] = idle["balance"]
+    idle["margin_level"] = None
+    store.save_bootstrap_state(
+        user_id="u1", account_id="a1", snapshot=idle, account_version=7,
+        active_orders=[], now=now,
+    )
+    store.accept_request(
+        "queued-request", "u1", "place_order", {"request_id": "queued-request"},
+        now, order_intent_registered=False,
+    )
+    fake = BootstrapFake(_bootstrap(account=idle, active_orders=[]))
+    service = AccountBootstrapService(store, RuntimeManager(store), fake)
+
+    reconciled = asyncio.run(service.reconcile_active_accounts())
+
+    assert reconciled == 0
+    assert fake.calls == 0
+    assert store.load_account("u1")["account_version"] == 7
+
+
+def test_periodic_reconciliation_fetches_bootstrap_after_account_lock_is_acquired(
+    tmp_path: Path,
+) -> None:
+    class LockCheckingBootstrap:
+        def __init__(self, runtimes: RuntimeManager) -> None:
+            self.runtimes = runtimes
+            self.calls = 0
+
+        async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
+            assert self.runtimes.account_lock(user_id).locked()
+            self.calls += 1
+            return _bootstrap()
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    store.save_bootstrap_state(
+        user_id="u1", account_id="a1", snapshot=_snapshot(), account_version=7,
+        active_orders=[_order()], now=now,
+    )
+    runtimes = RuntimeManager(store)
+    fake = LockCheckingBootstrap(runtimes)
+    service = AccountBootstrapService(store, runtimes, fake)
+
+    reconciled = asyncio.run(service.reconcile_active_account("u1"))
+
+    assert reconciled is True
+    assert fake.calls == 1
