@@ -89,6 +89,8 @@ class AccountBootstrapService:
 
     @staticmethod
     def _assert_trading_eligible(snapshot: dict[str, Any]) -> None:
+        if snapshot.get("profile_role") == "deputy":
+            raise AccountNotEligible("profile_role_read_only")
         if not snapshot.get("profile_active", False):
             raise AccountNotEligible("profile_inactive")
         if not snapshot.get("is_active", False):
