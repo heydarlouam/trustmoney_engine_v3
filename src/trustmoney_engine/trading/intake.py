@@ -17,6 +17,14 @@ class QuoteSource(Protocol):
     def get_fresh(self, symbol: str, now: datetime | None = None) -> MarketQuote: ...
 
 
+class OrderIntentClient(Protocol):
+    async def register_order_intent(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+
+    async def reject_order_intent(
+        self, request_id: str, user_id: str, error: str
+    ) -> dict[str, Any]: ...
+
+
 def _decimal(value: Any, field: str, *, optional: bool = False) -> Decimal | None:
     if value is None and optional:
         return None
@@ -106,6 +114,7 @@ class OrderIntakeWorker:
         instruments: dict[str, Instrument],
         readiness: Callable[[], bool] | None = None,
         max_concurrency: int = 16,
+        order_intent_client: OrderIntentClient | None = None,
     ) -> None:
         self.store = store
         self.runtimes = runtimes
@@ -117,6 +126,7 @@ class OrderIntakeWorker:
             raise ValueError("intake_max_concurrency_invalid")
         self.readiness = readiness
         self.max_concurrency = max_concurrency
+        self.order_intent_client = order_intent_client or getattr(bootstrap, "supabase", None)
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
         self._wake_event = asyncio.Event()
@@ -170,6 +180,7 @@ class OrderIntakeWorker:
     async def process_batch(self, batch_size: int = 10) -> dict[str, int]:
         if batch_size < 1 or batch_size > 50:
             raise ValueError("intake_batch_size_invalid")
+        await self._synchronize_order_intents()
         # claim_intake selects at most the FIFO head for each user. Never lease
         # more work than this process can execute concurrently.
         claimed = self.store.claim_intake(
@@ -183,6 +194,29 @@ class OrderIntakeWorker:
             "completed": outcomes.count("completed"),
             "retried": outcomes.count("retried"),
         }
+
+    async def _synchronize_order_intents(self) -> None:
+        client = self.order_intent_client
+        if client is None:
+            return
+
+        for item in self.store.list_unregistered_order_intents(limit=50):
+            try:
+                result = await client.register_order_intent(item["payload"])
+            except Exception:
+                continue
+            if result.get("status") in {"pending", "completed"}:
+                self.store.mark_order_intent_registered(item["request_id"])
+
+        for item in self.store.list_failed_order_intents(limit=50):
+            try:
+                result = await client.reject_order_intent(
+                    item["request_id"], item["user_id"], item["error"]
+                )
+            except Exception:
+                continue
+            if result.get("status") in {"rejected", "completed"}:
+                self.store.mark_order_intent_rejected(item["request_id"])
 
     async def _process_claimed(self, item: dict[str, Any]) -> str:
         try:
