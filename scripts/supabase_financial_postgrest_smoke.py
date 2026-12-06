@@ -626,7 +626,7 @@ def main() -> int:
         require(transaction_status(api, str(rejected_deposit["transaction_id"])) == "rejected",
                 "Rejected deposit transaction did not reject")
 
-        # Withdrawal request is queued; Engine debit is applied once before review.
+        # Supabase debits the withdrawal synchronously before admin review.
         withdrawal_request = str(uuid.uuid4())
         withdrawal = api.rpc(
             "request_withdrawal_v1",
@@ -928,11 +928,12 @@ def main() -> int:
         passed = True
         print("PASS: Deputy can read transactions but cannot review, adjust, retry, deposit, or withdraw.")
         print("PASS: Engine bootstrap and local eligibility both deny Deputy trading.")
-        print("PASS: Engine financial apply rejects events requested by Deputy without changing balances.")
+        print("PASS: legacy Engine financial RPC access is revoked from service_role.")
+        print("PASS: forged Deputy-requested financial events cannot be retried by Admin.")
         print("PASS: authenticated deposit request and duplicate-request idempotency.")
         print("PASS: deposit approval and rejection over PostgREST HTTP.")
         print("PASS: withdrawal request/debit, approval, rejection, and exact-once refund.")
-        print("PASS: admin balance adjustment, exhausted-event retry, and completion replay.")
+        print("PASS: admin balance adjustment, failed-event retry, and direct RPC idempotency.")
         print("PASS: local-first and insufficient-balance withdrawals rejected atomically.")
         print("PASS: mismatched transaction payload and orphan transaction links rejected.")
         print("PASS: account balance and transaction states match expected financial deltas.")
