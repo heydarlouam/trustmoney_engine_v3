@@ -64,13 +64,13 @@ jobs:
           test -s backup/archive-contents.txt
 
           # GnuPG symmetric AES-256 encryption; modern GnuPG enforces authenticated MDC integrity.
-          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache \
+          gpg --batch --yes --pinentry-mode loopback \
             --passphrase-file "$passphrase_file" \
             --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
             --output backup/trustmoney-production.dump.gpg \
             backup/trustmoney-production.dump
 
-          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache \
+          gpg --batch --yes --pinentry-mode loopback \
             --passphrase-file "$passphrase_file" \
             --output backup/restore-validation.dump \
             --decrypt backup/trustmoney-production.dump.gpg
@@ -80,6 +80,7 @@ jobs:
 
           sha256sum backup/trustmoney-production.dump.gpg > backup/SHA256SUMS
           rm -f "$passphrase_file" backup/trustmoney-production.dump backup/restore-validation.dump backup/archive-contents.txt
+          gpgconf --kill gpg-agent || true
           rm -rf "$GNUPGHOME"
           echo "Encrypted database archive created and cryptographically verified."
           ls -lh backup/trustmoney-production.dump.gpg backup/SHA256SUMS
