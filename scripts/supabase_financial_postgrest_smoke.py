@@ -392,8 +392,20 @@ def main() -> int:
             "engine_bootstrap_account_v1", {"p_user_id": deputy_id}
         )
         require(
+            deputy_bootstrap.get("profile_exists") is True
+            and deputy_bootstrap.get("account_exists") is True,
+            "Deputy bootstrap fixture is incomplete",
+        )
+        require(
             deputy_bootstrap.get("can_trade") is False,
             "Engine bootstrap marked a Deputy account as tradable",
+        )
+        admin_bootstrap = api.rpc(
+            "engine_bootstrap_account_v1", {"p_user_id": admin_id}
+        )
+        require(
+            admin_bootstrap.get("can_trade") is True,
+            "Engine bootstrap unexpectedly blocked the Admin account",
         )
 
         # A service-role delivery must reject a financial mutation requested
