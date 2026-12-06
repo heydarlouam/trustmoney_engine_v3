@@ -8,19 +8,21 @@ Status: Two Worker safety patches are merged to
   BiQuote REST authoritatively reports that symbol `open`; invalidate all
   market states on upstream loss and refresh immediately after subscription.
 
-The deployed Worker HTTP/WebSocket smoke passed (run `47673950449`): health
-returned `feed=live`, all seven symbols were present in the handshake, and 61
-live ticks were observed from BTCUSD/ETHUSD. Engine mixed-market live smoke also
-passed against the deployed Worker (run `47674802558`): 154 BTCUSD ticks and
-50 ETHUSD ticks, five closed markets, zero Worker/Engine/BiQuote state
-mismatches, and 59.2 seconds of continuous readiness. The production
-disconnect/reconnect subtest was skipped because the
-`PRICE_WORKER_TEST_TOKEN` GitHub Actions secret is not configured.
+The deployed Worker + Engine mixed-market smoke passed on the current
+Worker main (run `47675679527`): 120 BTCUSD and 48 ETHUSD live ticks over 60
+seconds, five closed markets, zero Worker/Engine/BiQuote state mismatches, and
+58.6 seconds of continuous readiness. The controlled local Worker + Engine
+disconnect/reconnect integration also passed (run `47675679509`): all seven
+Engine market states became unknown on upstream disconnect, no market-state
+events were emitted while unhealthy, reconnect restored all seven states, and
+new live ticks arrived only for open symbols. This uses a local test token and
+does not interrupt the production Worker.
 
 Engine-side feed-status consumption, mixed-market readiness, durable valuation
-marks, and atomic liquidation gates are under review on PR #21. A local
-Worker/Engine integration workflow is now validating the controlled
-disconnect/reconnect path without requiring a production secret.
+marks, atomic liquidation gates, and first-live-price execution tests are
+under review on PR #21. Engine CI passed 149 tests, Ruff, and Mypy (run
+`47675679534`); Supabase PostgREST bootstrap/order/financial integration
+passed (run `47675684507`).
 
 ## 1. Price path and symbols
 
