@@ -864,7 +864,7 @@ def test_market_valuation_quotes_survive_sqlite_reopen(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     now = datetime.now(UTC)
     quote = MarketQuote(
-        "BTCUSD", D("44000"), D("44001"), now, now,
+        "BTCUSD", D(44000), D(44001), now, now,
         mid=D("44000.5"), source="BiQuote",
     )
     assert store.save_market_valuation(quote, now.isoformat())
@@ -873,7 +873,7 @@ def test_market_valuation_quotes_survive_sqlite_reopen(tmp_path: Path) -> None:
     reopened = SQLiteStore(tmp_path / "engine.sqlite3")
     restored = reopened.load_market_valuations()["BTCUSD"]
 
-    assert restored.bid == D("44000")
-    assert restored.ask == D("44001")
+    assert restored.bid == D(44000)
+    assert restored.ask == D(44001)
     assert restored.source == "BiQuote"
     assert restored.received_at == now
