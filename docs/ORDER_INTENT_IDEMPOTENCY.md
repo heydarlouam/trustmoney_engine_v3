@@ -15,7 +15,7 @@ HTTP 202 means the intent was durably accepted for processing; it does not mean 
 
 ## Scope
 
-This change affects only request receipt lookup and API acceptance ordering. It does not deduplicate by symbol, side, size, account, or time window. It does not limit the number of intentional orders, change trading calculations, add Supabase schema, or alter the Worker API contract.
+This change affects only request receipt lookup and API acceptance ordering. It does not deduplicate by symbol, side, size, account, or time window. It does not limit the number of intentional orders, change trading calculations, add Supabase schema, or alter the Worker API contract. The concurrency regression uses eight simultaneous HTTP retries for one ID.
 
 ## Verification
 
