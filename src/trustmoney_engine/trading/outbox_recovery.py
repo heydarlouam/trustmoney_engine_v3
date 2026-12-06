@@ -55,7 +55,7 @@ def _same_order(left: dict[str, typing.Any], right: dict[str, typing.Any]) -> bo
             elif _decimal(a, field) != _decimal(b, field):
                 return False
         elif field == "version":
-            if int(a) != int(b):
+            if a is None or b is None or int(a) != int(b):
                 return False
         elif (str(a) if a is not None else None) != (str(b) if b is not None else None):
             return False
