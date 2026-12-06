@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Create a one-time, encrypted PostgreSQL custom-format dump of TrustMoney production
-before applying the Admin/Deputy read-access migration.
+Create an encrypted PostgreSQL custom-format dump of TrustMoney production before the next approved schema change.
+
+The Admin/Deputy global management-read migration `20261206143317_admin_deputy_management_read_access` has already been applied. A backup created now is a post-change backup; it cannot serve as a pre-migration rollback point for that migration.
 
 Approved Supabase project ref: `jjzrgbbobhpjjduegeal` (region: ap-southeast-2).
 
@@ -78,12 +79,11 @@ Supabase project and be reviewed independently.
 
 ## Migration gate
 
-Do not apply `20261206120000_admin_deputy_management_read_access.sql` until:
+The Admin/Deputy global management-read migration `20261206143317_admin_deputy_management_read_access.sql` is already applied; do not reapply it. Before any future schema migration:
 - this workflow has completed successfully;
 - the encrypted artifact and checksum have been downloaded and retained securely;
 - the exact migration SHA/commit has been rechecked against the isolated RLS test;
 - the existing Production policies and the two earlier access migrations have been
   audited to rule out duplicate/conflicting changes.
 
-Do not merge PR #15 or start Phase 3 from this backup workflow. Those remain separate
-release gates.
+This backup workflow does not authorize merging PR #10 or PR #22, deploying Engine, or applying any migration. Those are separate reviewed release gates.
