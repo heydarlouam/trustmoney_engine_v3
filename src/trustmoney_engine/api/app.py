@@ -201,60 +201,75 @@ def create_app(
     ) -> dict[str, str]:
         if x_worker_token is None or not hmac.compare_digest(x_worker_token, worker_token):
             raise HTTPException(status_code=401, detail="unauthorized_worker")
-        if intake_worker is None or not intake_worker.is_running:
-            raise HTTPException(status_code=503, detail="order_intake_unavailable")
-        if intent.operation == "place_order" and intent.order_type == "market":
-            status = market_state.market_status(intent.symbol or "")
-            if status == "closed":
-                raise HTTPException(status_code=409, detail="market_closed")
-            if status != "open":
-                raise HTTPException(status_code=409, detail="market_state_unavailable")
-        if intent.operation == "close_order":
-            try:
-                runtime = runtimes.get_or_load(str(intent.user_id))
-                raw_order = next(
-                    (item for item in runtime.active_orders
-                     if str(item.get("id")) == str(intent.order_id)),
-                    None,
-                )
-            except KeyError:
-                raw_order = None
-            if raw_order is not None:
-                status = market_state.market_status(str(raw_order.get("symbol", "")))
+        request_id = str(intent.request_id)
+        user_id = str(intent.user_id)
+        payload = intent.model_dump(mode="json", exclude_unset=True)
+        is_replay = store.has_request_receipt(request_id)
+
+        # A replay returns the original acceptance even if market/readiness state
+        # has changed since the first delivery. accept_request still validates
+        # that the request ID has the same owner, operation, and exact payload.
+        if not is_replay:
+            if intake_worker is None or not intake_worker.is_running:
+                raise HTTPException(status_code=503, detail="order_intake_unavailable")
+            if intent.operation == "place_order" and intent.order_type == "market":
+                status = market_state.market_status(intent.symbol or "")
                 if status == "closed":
-                    raise HTTPException(
-                        status_code=409, detail="market_closed_manual_close_not_allowed"
-                    )
+                    raise HTTPException(status_code=409, detail="market_closed")
                 if status != "open":
                     raise HTTPException(status_code=409, detail="market_state_unavailable")
+            if intent.operation == "close_order":
+                try:
+                    runtime = runtimes.get_or_load(user_id)
+                    raw_order = next(
+                        (item for item in runtime.active_orders
+                         if str(item.get("id")) == str(intent.order_id)),
+                        None,
+                    )
+                except KeyError:
+                    raw_order = None
+                if raw_order is not None:
+                    status = market_state.market_status(str(raw_order.get("symbol", "")))
+                    if status == "closed":
+                        raise HTTPException(
+                            status_code=409, detail="market_closed_manual_close_not_allowed"
+                        )
+                    if status != "open":
+                        raise HTTPException(status_code=409, detail="market_state_unavailable")
+
         now = datetime.now(UTC).isoformat()
-        payload = intent.model_dump(mode="json", exclude_unset=True)
         try:
             result = store.accept_request(
-                request_id=str(intent.request_id),
-                user_id=str(intent.user_id),
+                request_id=request_id,
+                user_id=user_id,
                 operation=intent.operation,
                 payload=payload,
                 now=now,
                 order_intent_registered=intent.operation != "place_order",
             )
             if intent.operation == "place_order":
-                if supabase_client is None:
+                registration_state = store.order_intent_registration_state(request_id)
+                if registration_state == 0:
+                    if supabase_client is None:
+                        raise HTTPException(
+                            status_code=503, detail="order_intent_registration_unavailable"
+                        )
+                    try:
+                        reservation = await supabase_client.register_order_intent(payload)
+                    except Exception as registration_error:
+                        raise HTTPException(
+                            status_code=503, detail="order_intent_registration_unavailable"
+                        ) from registration_error
+                    if reservation.get("status") not in {"pending", "completed"}:
+                        raise HTTPException(
+                            status_code=503, detail="order_intent_registration_unavailable"
+                        )
+                    store.mark_order_intent_registered(request_id)
+                elif registration_state not in {1, 2}:
                     raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
+                        status_code=409, detail="order_intent_receipt_state_invalid"
                     )
-                try:
-                    reservation = await supabase_client.register_order_intent(payload)
-                except Exception as registration_error:
-                    raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
-                    ) from registration_error
-                if reservation.get("status") not in {"pending", "completed"}:
-                    raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
-                    )
-                store.mark_order_intent_registered(str(intent.request_id))
-            if intake_worker is not None:
+            if intake_worker is not None and intake_worker.is_running:
                 intake_worker.notify_new_work()
             return result
         except ValueError as exc:
