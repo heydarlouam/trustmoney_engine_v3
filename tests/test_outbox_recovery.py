@@ -133,3 +133,176 @@ def test_rebase_requires_contiguous_expected_account_versions() -> None:
             local_orders=[_order()],
             events=[first, second],
         )
+
+
+def test_rebase_supports_pending_fill_with_reserved_margin() -> None:
+    pending = _order()
+    pending.update({
+        "id": "o-pending", "status": "pending", "version": 1,
+        "margin": Decimal("60"), "commission": Decimal(0),
+        "entry_price": None, "pending_price": Decimal("2000"),
+        "execution_request_id": None, "client_request_id": "r-pending",
+    })
+    filled = deepcopy(pending)
+    filled.update({
+        "status": "open", "version": 2, "margin": Decimal("70"),
+        "commission": Decimal("4"), "entry_price": Decimal("2001"),
+        "execution_request_id": "r-fill",
+    })
+    snapshot = {
+        "id": "a1", "account_version": 7, "leverage": 300,
+        "balance": Decimal("996"), "equity": Decimal("1008.5"),
+        "floating_pnl": Decimal("12.5"), "used_margin": Decimal("70"),
+        "free_margin": Decimal("938.5"), "pending_margin": Decimal(0),
+        "margin_level": Decimal("1440.71428571"),
+        "is_active": True, "liquidation_status": "active",
+    }
+    event = {
+        "request_id": "r-fill", "event_type": "sync_pending_fill",
+        "status": "processing",
+        "payload": {
+            "request_id": "r-fill", "event_type": "pending_fill",
+            "user_id": "u1", "account_id": "a1",
+            "expected_account_version": 7, "order": filled,
+            "account_snapshot": {
+                key: snapshot[key] for key in (
+                    "balance", "equity", "floating_pnl", "used_margin",
+                    "free_margin", "pending_margin", "margin_level",
+                )
+            },
+        },
+    }
+    remote = _remote_account()
+    remote.update({
+        "pending_margin": Decimal("60"), "free_margin": Decimal("1040"),
+    })
+
+    merged, rebased = rebase_account_outbox(
+        local_snapshot=snapshot,
+        remote_account=remote,
+        remote_orders=[pending],
+        local_orders=[filled],
+        events=[event],
+    )
+
+    assert merged["balance"] == Decimal("1096")
+    assert merged["used_margin"] == Decimal("70")
+    assert merged["pending_margin"] == Decimal(0)
+    assert rebased[0]["payload"]["account_snapshot"]["margin_level"] == Decimal(
+        "1583.57142857"
+    )
+
+
+def test_rebase_supports_close_order_and_preserves_terminal_balance_delta() -> None:
+    opened = _order()
+    closed = deepcopy(opened)
+    closed.update({
+        "status": "closed", "version": 2, "pnl": Decimal("5"),
+        "exit_price": Decimal("2001"), "close_reason": "manual",
+        "closed_at": "2026-12-07T10:00:00+00:00",
+    })
+    snapshot = {
+        "id": "a1", "account_version": 7, "leverage": 300,
+        "balance": Decimal("1005"), "equity": Decimal("1005"),
+        "floating_pnl": Decimal(0), "used_margin": Decimal(0),
+        "free_margin": Decimal("1005"), "pending_margin": Decimal(0),
+        "margin_level": None, "is_active": True,
+        "liquidation_status": "active",
+    }
+    event = {
+        "request_id": "r-close", "event_type": "sync_order",
+        "status": "processing",
+        "payload": {
+            "request_id": "r-close", "event_type": "close_order",
+            "user_id": "u1", "account_id": "a1",
+            "expected_account_version": 7, "order": closed,
+            "account_snapshot": {
+                key: snapshot[key] for key in (
+                    "balance", "equity", "floating_pnl", "used_margin",
+                    "free_margin", "pending_margin", "margin_level",
+                )
+            },
+        },
+    }
+    remote = _remote_account()
+    remote.update({
+        "used_margin": Decimal("66.66666667"),
+        "free_margin": Decimal("1033.33333333"),
+    })
+
+    merged, rebased = rebase_account_outbox(
+        local_snapshot=snapshot,
+        remote_account=remote,
+        remote_orders=[opened],
+        local_orders=[],
+        events=[event],
+    )
+
+    assert merged["balance"] == Decimal("1105")
+    assert merged["used_margin"] == Decimal(0)
+    assert rebased[0]["payload"]["account_snapshot"]["balance"] == Decimal("1105")
+
+
+def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced() -> None:
+    opened = _order()
+    pending = _order()
+    pending.update({
+        "id": "o-pending", "status": "pending", "version": 1,
+        "margin": Decimal("60"), "commission": Decimal(0),
+        "entry_price": None, "pending_price": Decimal("2000"),
+        "execution_request_id": None, "client_request_id": "r-pending",
+    })
+    closed = deepcopy(opened)
+    closed.update({
+        "status": "closed", "version": 2, "pnl": Decimal("5"),
+        "exit_price": Decimal("2001"), "close_reason": "liquidation",
+        "closed_at": "2026-12-07T10:00:00+00:00", "liquidation_id": "liq-1",
+    })
+    cancelled = deepcopy(pending)
+    cancelled.update({
+        "status": "cancelled", "version": 2, "cancel_reason": "liquidation",
+        "liquidation_id": "liq-1",
+    })
+    snapshot = {
+        "id": "a1", "account_version": 7, "leverage": 300,
+        "balance": Decimal("1005"), "equity": Decimal("1005"),
+        "floating_pnl": Decimal(0), "used_margin": Decimal(0),
+        "free_margin": Decimal("1005"), "pending_margin": Decimal(0),
+        "margin_level": None, "is_active": True,
+        "liquidation_status": "liquidated",
+    }
+    event = {
+        "request_id": "r-liquidation", "event_type": "sync_liquidation",
+        "status": "processing",
+        "payload": {
+            "request_id": "r-liquidation", "event_type": "liquidation",
+            "user_id": "u1", "account_id": "a1", "liquidation_id": "liq-1",
+            "expected_account_version": 7, "orders": [closed, cancelled],
+            "account_snapshot": {
+                key: snapshot[key] for key in (
+                    "balance", "equity", "floating_pnl", "used_margin",
+                    "free_margin", "pending_margin", "margin_level",
+                )
+            },
+        },
+    }
+    remote = _remote_account()
+    remote.update({
+        "used_margin": Decimal("66.66666667"),
+        "pending_margin": Decimal("60"),
+        "free_margin": Decimal("973.33333333"),
+    })
+
+    merged, rebased = rebase_account_outbox(
+        local_snapshot=snapshot,
+        remote_account=remote,
+        remote_orders=[opened, pending],
+        local_orders=[],
+        events=[event],
+    )
+
+    assert merged["balance"] == Decimal("1105")
+    assert merged["liquidation_status"] == "liquidated"
+    assert merged["used_margin"] == Decimal(0)
+    assert merged["pending_margin"] == Decimal(0)
+    assert rebased[0]["payload"]["account_snapshot"]["balance"] == Decimal("1105")
