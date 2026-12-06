@@ -1,8 +1,8 @@
 # Implementation status — TrustMoney Engine V3
 
-Last verified: 2026-12-06  
+Last verified: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `work/remove-engine-financial-workflow` (draft PR #12)  
+Current branch: `fix/outbox-account-version-recovery` (unmerged review branch; no deployment)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
 
 ## Current status — financial cutover review branch (2026-12-06)
@@ -18,6 +18,20 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - PostgREST integration run `47644175627` passed all steps: bootstrap, order/pending-fill/liquidation sync and idempotency, direct financial request/review/adjustment/retry, Deputy restrictions, legacy Engine financial RPC revocation, tampered/orphan event guards, exact-once balance changes, and cleanup.
 - After the run, all disposable rows were confirmed at zero; seven instruments remain.
 - PR #12 is ready for review but not merged. The new Engine has **not** been deployed. Flutter's consumer handling of synchronous RPC response fields still needs confirmation before runtime cutover.
+
+## Current workstream — Outbox account-version conflict recovery (2026-12-07)
+
+- Confirmed failure mode: a Supabase order-sync RPC can reject a queued payload with the explicit PostgreSQL `P0001` message `Account version conflict:`; the previous dispatcher retried the same stale payload, while active-account reconciliation intentionally skipped accounts with unresolved Outbox work.
+- Added explicit classification of only that version-conflict response. Ambiguous timeouts and all other failures continue to replay the exact original request ID and payload; they are not treated as version conflicts.
+- On a confirmed conflict, the dispatcher takes the per-account lock, fetches a fresh Engine bootstrap snapshot, and asks SQLite to atomically validate and rebase the complete unresolved per-user FIFO Outbox sequence.
+- Recovery replays each queued order transition against Supabase's active-order snapshot, verifies the final result against local active orders, checks account/order identities and contiguous account versions, and reconciles the balance, used-margin, and pending-margin deltas.
+- A verified external balance delta is applied consistently to each queued financial snapshot; expected account versions are rebased from the fresh remote version. Request IDs, order transitions, idempotency identity, and event order are preserved.
+- Every event snapshot is checked against the exact equity, free-margin, and margin-level formulas before rewrite. Margin-level rounding matches Engine `ROUND_HALF_UP` behavior.
+- Fail-closed cases include order-state/version mismatch, margin mismatch, malformed payloads, inactive/non-tradable accounts, non-liquidation negative balances, and any external balance change racing a queued liquidation. Liquidation remains blocked for manual review in that last case rather than being applied using a stale balance decision.
+- Added coverage for market placement, pending fill, close, liquidation, unsafe liquidation races, margin mismatch, order replay mismatch, and version-sequence mismatch, plus dispatcher recovery and exact rebased payload delivery.
+- GitHub Engine CI run `47700054222` on commit `24f58ec3221ce3287ab730799ff8689fdf007a09`: **158 tests passed**, Ruff passed, and Mypy passed across 26 source files. One existing Starlette/httpx deprecation warning remains.
+- No Supabase migration, table, production row, Cloudflare Worker, or deployment was changed. The real PostgREST smoke was not run for this branch because its current workflow writes disposable test records to the live project; isolated PostgREST verification remains a separate gate.
+- This work remains on `fix/outbox-account-version-recovery`; it is not merged and is not deployed.
 
 The historical implementation notes below describe the system at their recorded checkpoints. They are retained for audit history and are not the current financial architecture.
 
