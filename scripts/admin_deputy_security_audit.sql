@@ -61,8 +61,8 @@ BEGIN
       AND pg_catalog.pg_get_function_identity_arguments(p.oid)='';
     IF NOT FOUND
        OR v_helper_security_definer IS NOT TRUE
-       OR NOT ('search_path=""' = ANY(v_helper_config))
-       OR NOT ('row_security=off' = ANY(v_helper_config)) THEN
+       OR NOT COALESCE('search_path=""' = ANY(v_helper_config), false)
+       OR NOT COALESCE('row_security=off' = ANY(v_helper_config), false) THEN
         RAISE EXCEPTION 'Management viewer helper security configuration is invalid';
     END IF;
 
