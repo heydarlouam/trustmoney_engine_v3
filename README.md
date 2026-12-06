@@ -51,14 +51,20 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
 - **Market processing:** BiQuote Worker WebSocket client, strict handshake/tick
   validation, out-of-order protection, Engine-local quote freshness, bounded tick
   queue, immutable quote/status snapshots, and bounded account processing.
+  Last-known per-symbol valuation quotes are durable in Engine-local SQLite.
+  Stale/unknown symbols may use their last known mark for complete account
+  valuation, but never for execution; fresh symbols continue processing
+  independently. A symbol with no known mark blocks full account valuation.
 - **Market-state behavior (Worker integration pending):** Closed markets retain
   the last valid quote; Pending triggers and SL/TP are deferred; open symbols
   continue processing; market orders and manual closes are rejected for
   closed/unknown markets; pending orders may be registered while closed.
-- **Liquidation:** Account-level liquidation when equity is non-positive. Open
-  symbols use fresh quotes; closed symbols use their retained last quote. The
-  durable liquidation Outbox payload records per-symbol quote provenance and
-  timestamps. The Worker must emit market-state events before this can be deployed.
+- **Liquidation:** Account-level liquidation when equity is non-positive. Every
+  open position symbol must have a fresh live quote or a retained last quote with
+  an explicit closed-market state. A stale/unknown open symbol blocks the entire
+  atomic liquidation; partial liquidation and guessed prices are prohibited.
+  The durable liquidation Outbox payload records per-symbol quote provenance
+  and timestamps. The Worker must emit market-state events before deployment.
 - **Durable local state:** SQLite WAL + FULL synchronous mode, immediate
   transactions, durable account snapshots, active orders, order-intake queue,
   synchronization Outbox, idempotency receipts, lease recovery, and terminal-order
