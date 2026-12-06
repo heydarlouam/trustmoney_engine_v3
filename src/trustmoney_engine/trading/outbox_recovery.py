@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from copy import deepcopy
-from decimal import Decimal, InvalidOperation
-from typing import Any  # noqa: I001
+from copy import copy.deepcopy
+from decimal import decimal.Decimal, decimal.InvalidOperation
+from typing import typing.Any  # noqa: I001
 
 
 _ACCOUNT_FIELDS = (
@@ -17,20 +17,20 @@ _ORDER_FIELDS = (
 )
 
 
-def _decimal(value: Any, field: str) -> Decimal:
+def _decimal(value: typing.Any, field: str) -> decimal.Decimal:
     if isinstance(value, bool) or value is None:
         raise ValueError(f"outbox_recovery_invalid_{field}")
     try:
-        result = Decimal(str(value))
-    except (InvalidOperation, ValueError) as exc:
+        result = decimal.Decimal(str(value))
+    except (decimal.InvalidOperation, ValueError) as exc:
         raise ValueError(f"outbox_recovery_invalid_{field}") from exc
     if not result.is_finite():
         raise ValueError(f"outbox_recovery_invalid_{field}")
     return result
 
 
-def _order_map(items: list[dict[str, Any]], source: str) -> dict[str, dict[str, Any]]:
-    result: dict[str, dict[str, Any]] = {}
+def _order_map(items: list[dict[str, typing.Any]], source: str) -> dict[str, dict[str, typing.Any]]:
+    result: dict[str, dict[str, typing.Any]] = {}
     for item in items:
         if not isinstance(item, dict) or not item.get("id"):
             raise ValueError(f"outbox_recovery_{source}_order_invalid")
@@ -41,7 +41,7 @@ def _order_map(items: list[dict[str, Any]], source: str) -> dict[str, dict[str, 
     return result
 
 
-def _same_order(left: dict[str, Any], right: dict[str, Any]) -> bool:
+def _same_order(left: dict[str, typing.Any], right: dict[str, typing.Any]) -> bool:
     for field in _ORDER_FIELDS:
         if field not in left and field not in right:
             continue
@@ -63,12 +63,12 @@ def _same_order(left: dict[str, Any], right: dict[str, Any]) -> bool:
 
 def rebase_account_outbox(
     *,
-    local_snapshot: dict[str, Any],
-    remote_account: dict[str, Any],
-    remote_orders: list[dict[str, Any]],
-    local_orders: list[dict[str, Any]],
-    events: list[dict[str, Any]],
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    local_snapshot: dict[str, typing.Any],
+    remote_account: dict[str, typing.Any],
+    remote_orders: list[dict[str, typing.Any]],
+    local_orders: list[dict[str, typing.Any]],
+    events: list[dict[str, typing.Any]],
+) -> tuple[dict[str, typing.Any], list[dict[str, typing.Any]]]:
     """Rebase an ordered, uncommitted local order ledger over a direct Supabase balance mutation.
 
     Only account-version conflicts are eligible. Every order transition is replayed
@@ -92,9 +92,9 @@ def rebase_account_outbox(
 
     state = _order_map(remote_orders, "remote")
     expected_local = _order_map(local_orders, "local")
-    balance_delta = Decimal(0)
-    used_delta = Decimal(0)
-    pending_delta = Decimal(0)
+    balance_delta = decimal.Decimal(0)
+    used_delta = decimal.Decimal(0)
+    pending_delta = decimal.Decimal(0)
     previous_expected_version = local_version
 
     for event in events:
@@ -115,9 +115,9 @@ def rebase_account_outbox(
             raise ValueError("outbox_recovery_snapshot_invalid")
 
         order = payload.get("order")
-        event_balance = Decimal(0)
-        event_used = Decimal(0)
-        event_pending = Decimal(0)
+        event_balance = decimal.Decimal(0)
+        event_used = decimal.Decimal(0)
+        event_pending = decimal.Decimal(0)
 
         if rpc_type == "place_order":
             if not isinstance(order, dict) or not order.get("id"):
@@ -230,9 +230,9 @@ def rebase_account_outbox(
     if _decimal(remote_account.get("pending_margin"), "remote_pending_margin") != baseline_pending:
         raise ValueError("outbox_recovery_remote_pending_margin_mismatch")
 
-    rebased_events: list[dict[str, Any]] = []
+    rebased_events: list[dict[str, typing.Any]] = []
     for index, event in enumerate(events):
-        updated = deepcopy(event)
+        updated = copy.deepcopy(event)
         payload = updated["payload"]
         payload["expected_account_version"] = remote_version + index
         snapshot = payload["account_snapshot"]
@@ -252,7 +252,7 @@ def rebase_account_outbox(
     merged["free_margin"] = merged["equity"] - merged["used_margin"] - merged["pending_margin"]
     merged["margin_level"] = (
         None if merged["used_margin"] == 0
-        else (merged["equity"] / merged["used_margin"] * Decimal(100)).quantize(Decimal("0.00000001"))
+        else (merged["equity"] / merged["used_margin"] * decimal.Decimal(100)).quantize(decimal.Decimal("0.00000001"))
     )
     merged["account_version"] = remote_version
     for key in ("is_active", "leverage", "profile_active", "profile_role", "can_trade"):
