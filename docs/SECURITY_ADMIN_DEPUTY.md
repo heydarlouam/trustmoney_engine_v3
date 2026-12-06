@@ -13,7 +13,7 @@ Live Supabase project: `trustmoney_tm`
 
 ## Audit findings before correction
 
-The live project had 10 public tables, all with RLS enabled, and 7 RLS policies. The policies were SELECT-only; there were no direct authenticated INSERT/UPDATE/DELETE policies on the audited public tables.
+The live project had 10 public tables, all with RLS enabled, and 7 RLS policies. The policies were SELECT-only. The authenticated role also had no INSERT, UPDATE, or DELETE table grants on any of the 10 public tables; direct table mutation is denied independently of the RPC role checks.
 
 The following server-side gaps were found:
 
