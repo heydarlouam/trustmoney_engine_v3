@@ -20,3 +20,13 @@ This change affects only request receipt lookup and API acceptance ordering. It 
 ## Verification
 
 The API regression tests submit three identical Buy intents with distinct IDs and confirm all three are accepted and reserved; replay one after the market changes to closed and confirm the original 202 response is returned without another reservation; reject a changed payload that reuses an ID; and submit concurrent retries of one ID to confirm only one durable intake row and one initial Supabase reservation.
+
+
+## CI evidence
+
+- GitHub Actions push run: `47711072250` — success.
+- GitHub Actions pull request run: `47711076632` — success.
+- Test suite: `152 passed`.
+- Ruff: all checks passed.
+- Mypy: no issues found in 25 source files.
+- CI code head: `451f59cdfb7a0fc41b97106625c1a39b6436b149`. The subsequent branch update only amended this documentation file.
