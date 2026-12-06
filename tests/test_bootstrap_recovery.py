@@ -15,6 +15,7 @@ from trustmoney_engine.runtime.bootstrap import (
     AccountReconciliationPending,
 )
 from trustmoney_engine.runtime.manager import RuntimeManager
+from trustmoney_engine.trading.calculations import account_metrics
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 
 
@@ -38,11 +39,23 @@ def _snapshot() -> dict[str, Any]:
         "used_margin": Decimal("66.66666667"),
         "free_margin": Decimal("933.33333333"),
         "pending_margin": Decimal("0.00000000"),
-        "margin_level": Decimal("1500.00000000"),
+        "margin_level": Decimal("1499.99999993"),
         "leverage": 300, "account_version": 7,
         "liquidation_status": "active", "is_active": True,
     }
 
+
+
+def _set_metrics(account: dict[str, Any]) -> None:
+    equity, free_margin, margin_level = account_metrics(
+        Decimal(str(account["balance"])),
+        Decimal(str(account["floating_pnl"])),
+        Decimal(str(account["used_margin"])),
+        Decimal(str(account["pending_margin"])),
+    )
+    account["equity"] = equity
+    account["free_margin"] = free_margin
+    account["margin_level"] = margin_level
 
 def _bootstrap(
     *,
@@ -212,9 +225,8 @@ def test_active_order_account_reconciliation_uses_remote_balance_and_local_live_
 
     remote = _snapshot()
     remote["balance"] = Decimal("1100.00000000")
-    remote["equity"] = remote["balance"]
-    remote["free_margin"] = remote["balance"] - remote["used_margin"]
     remote["account_version"] = 8
+    _set_metrics(remote)
     fake = BootstrapFake(_bootstrap(account=remote, active_orders=[_order()]))
     service = AccountBootstrapService(store, RuntimeManager(store), fake)
 
@@ -237,6 +249,7 @@ def test_same_account_version_cannot_hide_external_balance_change(tmp_path: Path
     )
     remote = _snapshot()
     remote["balance"] = Decimal("1001.00000000")
+    _set_metrics(remote)
     fake = BootstrapFake(_bootstrap(account=remote, active_orders=[_order()]))
     service = AccountBootstrapService(store, RuntimeManager(store), fake)
 
@@ -295,9 +308,8 @@ def test_periodic_reconciler_updates_active_account_snapshot(tmp_path: Path) -> 
     )
     remote = _snapshot()
     remote["balance"] = Decimal("1050.00000000")
-    remote["equity"] = remote["balance"]
-    remote["free_margin"] = remote["balance"] - remote["used_margin"]
     remote["account_version"] = 8
+    _set_metrics(remote)
     service = AccountBootstrapService(
         store,
         RuntimeManager(store),
@@ -342,9 +354,8 @@ def test_periodic_reconciliation_includes_flat_accounts_with_no_active_orders(
 
     remote = deepcopy(idle)
     remote["balance"] = Decimal("1250.00000000")
-    remote["equity"] = remote["balance"]
-    remote["free_margin"] = remote["balance"]
     remote["account_version"] = 8
+    _set_metrics(remote)
     fake = BootstrapFake(_bootstrap(account=remote, active_orders=[]))
     service = AccountBootstrapService(store, RuntimeManager(store), fake)
 
@@ -438,3 +449,34 @@ def test_periodic_reconciliation_fetches_bootstrap_after_account_lock_is_acquire
 
     assert reconciled is True
     assert fake.calls == 1
+
+
+def test_bootstrap_rejects_remote_account_formula_mismatch(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    remote = _snapshot()
+    remote["equity"] += Decimal("1.00000000")
+    service = AccountBootstrapService(
+        store,
+        RuntimeManager(store),
+        BootstrapFake(_bootstrap(account=remote)),
+    )
+
+    with pytest.raises(AccountReconciliationPending, match="bootstrap_account_metrics_mismatch"):
+        asyncio.run(service.prepare_new_order("u1"))
+
+
+def test_bootstrap_rejects_remote_margin_not_backed_by_active_orders(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    remote = _snapshot()
+    remote["used_margin"] += Decimal("1.00000000")
+    _set_metrics(remote)
+    service = AccountBootstrapService(
+        store,
+        RuntimeManager(store),
+        BootstrapFake(_bootstrap(account=remote)),
+    )
+
+    with pytest.raises(AccountReconciliationPending, match="bootstrap_account_margin_mismatch"):
+        asyncio.run(service.prepare_new_order("u1"))
