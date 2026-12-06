@@ -6,8 +6,13 @@ DO $audit$
 DECLARE
     v_def text;
     v_policy text;
+    v_policy_roles text;
     v_count integer;
     v_oid oid;
+    v_table text;
+    v_policy_name text;
+    v_helper_config text[];
+    v_helper_security_definer boolean;
 BEGIN
     -- Admin-only financial mutations: no Deputy branch or exception.
     FOREACH v_def IN ARRAY ARRAY[
@@ -46,15 +51,94 @@ BEGIN
         RAISE EXCEPTION 'Deputy trading eligibility guard is missing';
     END IF;
 
-    -- Deputy may view the global transaction management surface.
-    SELECT qual INTO v_policy
+    -- Management viewer helper is a tightly-scoped SECURITY DEFINER.
+    SELECT p.prosecdef, p.proconfig
+      INTO v_helper_security_definer, v_helper_config
+    FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='private'
+      AND p.proname='is_active_management_viewer_v1'
+      AND pg_catalog.pg_get_function_identity_arguments(p.oid)='';
+    IF NOT FOUND
+       OR v_helper_security_definer IS NOT TRUE
+       OR NOT ('search_path=""' = ANY(v_helper_config))
+       OR NOT ('row_security=off' = ANY(v_helper_config)) THEN
+        RAISE EXCEPTION 'Management viewer helper security configuration is invalid';
+    END IF;
+
+    v_def := pg_catalog.pg_get_functiondef(
+        'private.is_active_management_viewer_v1()'::regprocedure
+    );
+    IF position('p.is_active = true' in v_def)=0
+       OR position('admin' in lower(v_def))=0
+       OR position('deputy' in lower(v_def))=0 THEN
+        RAISE EXCEPTION 'Management viewer helper does not restrict to active Admin / Deputy';
+    END IF;
+    IF NOT has_function_privilege(
+        'authenticated',
+        'private.is_active_management_viewer_v1()'::regprocedure,
+        'EXECUTE'
+    ) OR has_function_privilege(
+        'anon',
+        'private.is_active_management_viewer_v1()'::regprocedure,
+        'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'Unexpected execute grants on management viewer helper';
+    END IF;
+
+    -- Admin and Deputy receive global SELECT only on the management surface.
+    FOREACH v_policy_name IN ARRAY ARRAY[
+        'profiles:profiles_select_management',
+        'trading_accounts:trading_accounts_select_management',
+        'orders:orders_select_management',
+        'balance_history:balance_history_select_management',
+        'financial_events:financial_events_select_management',
+        'order_events:order_events_select_management',
+        'liquidation_events:liquidation_events_select_management'
+    ] LOOP
+        v_table := split_part(v_policy_name, ':', 1);
+        v_policy_name := split_part(v_policy_name, ':', 2);
+        SELECT qual, array_to_string(roles, ',')
+          INTO v_policy, v_policy_roles
+        FROM pg_catalog.pg_policies
+        WHERE schemaname='public'
+          AND tablename=v_table
+          AND policyname=v_policy_name
+          AND cmd='SELECT';
+        IF v_policy IS DISTINCT FROM 'private.is_active_management_viewer_v1()'
+           OR v_policy_roles IS DISTINCT FROM 'authenticated' THEN
+            RAISE EXCEPTION 'Global management SELECT policy invalid: %.%',v_table,v_policy_name;
+        END IF;
+    END LOOP;
+
+    -- Transactions retain own-user access plus global active Admin / Deputy access.
+    SELECT qual, array_to_string(roles, ',')
+      INTO v_policy, v_policy_roles
     FROM pg_catalog.pg_policies
-    WHERE schemaname='public' AND tablename='transactions'
-      AND policyname='transactions_select_own_or_admin' AND cmd='SELECT';
+    WHERE schemaname='public'
+      AND tablename='transactions'
+      AND policyname='transactions_select_own_or_admin'
+      AND cmd='SELECT';
     IF v_policy IS NULL
+       OR v_policy_roles IS DISTINCT FROM 'authenticated'
        OR position('deputy' in lower(v_policy))=0
-       OR position('admin' in lower(v_policy))=0 THEN
+       OR position('admin' in lower(v_policy))=0
+       OR position('is_active = true' in lower(v_policy))=0 THEN
         RAISE EXCEPTION 'Admin / Deputy transaction read policy is missing';
+    END IF;
+
+    -- No authenticated/anon RLS write policy on the management surface.
+    SELECT count(*) INTO v_count
+    FROM pg_catalog.pg_policies
+    WHERE schemaname='public'
+      AND tablename IN (
+        'profiles','trading_accounts','orders','balance_history',
+        'transactions','financial_events','order_events','liquidation_events'
+      )
+      AND cmd IN ('INSERT','UPDATE','DELETE','ALL')
+      AND roles && ARRAY['anon','authenticated']::name[];
+    IF v_count<>0 THEN
+        RAISE EXCEPTION 'Authenticated / anon write policies detected: %',v_count;
     END IF;
 
     -- Every public base table must have RLS enabled.
