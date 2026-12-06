@@ -109,9 +109,16 @@ Mainline baseline before the financial-removal branch:
 - Repository contained 12 applied migration source files; 16 historical sources
   remained missing. See `docs/SUPABASE_APPLIED_STATE.md`.
 
-The financial-removal branch has its own CI and PostgREST acceptance gate. Do not
-copy mainline baseline counts forward as branch results; update this section only
-after the latest branch run completes.
+Financial-removal branch acceptance:
+- Engine CI run `47643406550`: 122 tests passed, Ruff passed, Mypy passed.
+- Supabase PostgREST run `47644175627`: bootstrap, order/pending-fill/liquidation sync,
+  direct financial RPCs, Admin/Deputy/User authorization, idempotency, exact-once
+  balance changes, legacy Engine financial RPC revocation, and cleanup all passed.
+- Post-test disposable row counts are zero; seven instruments remain.
+- The two financial cutover migrations are applied to live Supabase. PR #12 is
+  ready for review but not merged; the new Engine runtime is not deployed.
+
+Do not copy mainline baseline counts forward as branch results.
 
 ## Release gates still open
 
