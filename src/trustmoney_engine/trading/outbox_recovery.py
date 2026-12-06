@@ -1,4 +1,5 @@
 from __future__ import annotations
+# ruff: noqa: I001
 
 import copy
 import decimal
@@ -258,9 +259,11 @@ def rebase_account_outbox(
     for key in ("is_active", "leverage", "profile_active", "profile_role", "can_trade"):
         if key in remote_account:
             merged[key] = remote_account[key]
-    if not any(event["payload"].get("event_type") == "liquidation" for event in events):
-        if "liquidation_status" in remote_account:
-            merged["liquidation_status"] = remote_account["liquidation_status"]
+    if (
+        not any(event["payload"].get("event_type") == "liquidation" for event in events)
+        and "liquidation_status" in remote_account
+    ):
+        merged["liquidation_status"] = remote_account["liquidation_status"]
 
     if _decimal(merged["balance"], "merged_balance") != local_balance + external_delta:
         raise ValueError("outbox_recovery_balance_reconciliation_failed")
