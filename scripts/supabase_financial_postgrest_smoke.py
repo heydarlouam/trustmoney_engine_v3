@@ -268,6 +268,30 @@ def expect_deputy_read_only_denial(
     raise SmokeError(f"Deputy unexpectedly executed {function_name}")
 
 
+def expect_no_direct_row_mutation(
+    api: SupabaseHTTP,
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None,
+    deputy_token: str,
+) -> None:
+    try:
+        result = api.request(
+            method, path, payload, token=deputy_token,
+            prefer="return=representation",
+        )
+    except SmokeError as exc:
+        require(
+            "HTTP 401" in str(exc) or "HTTP 403" in str(exc),
+            f"Deputy direct {method} returned an unexpected error",
+        )
+        return
+    require(
+        isinstance(result, list) and not result,
+        f"Deputy direct {method} unexpectedly changed a row",
+    )
+
+
 def transaction_status(api: SupabaseHTTP, transaction_id: str) -> str:
     found = rows(
         api, "transactions",
@@ -502,6 +526,26 @@ def main() -> int:
         require(
             isinstance(deputy_visible, list) and len(deputy_visible) == 1,
             "Deputy could not read another user's transaction",
+        )
+        expect_no_direct_row_mutation(
+            api, "PATCH",
+            f"/rest/v1/transactions?id=eq.{quote(tx_id)}",
+            {"status": "completed"},
+            deputy_token,
+        )
+        require(
+            transaction_status(api, tx_id) == "pending",
+            "Deputy direct UPDATE changed transaction status",
+        )
+        expect_no_direct_row_mutation(
+            api, "DELETE",
+            f"/rest/v1/transactions?id=eq.{quote(tx_id)}",
+            None,
+            deputy_token,
+        )
+        require(
+            transaction_status(api, tx_id) == "pending",
+            "Deputy direct DELETE removed the transaction",
         )
         expect_admin_only_denial(
             api, "admin_review_transaction_v1",
