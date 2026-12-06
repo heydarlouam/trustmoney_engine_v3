@@ -28,7 +28,7 @@ The immediate goal is to finish and verify one Engine instance before considerin
 | Account balance used by trading | Engine reads/reconciles the authoritative Supabase account snapshot; it must not calculate deposit/withdrawal deltas |
 | Cloudflare Order Worker | Deferred until the Single Engine acceptance gates are complete |
 | Partial Close | Deferred; not part of the current delivery scope |
-| Market open/closed protocol | Engine-side behavior exists; Worker contract is awaiting the user's implementation/review |
+| Market open/closed protocol | Worker and Engine PRs are open; live integration and deployment gates remain |
 
 **Important boundary:** removing deposit/withdrawal processing from Engine must not remove the Engine's ability to obtain a current authoritative account snapshot. Before this change is complete, the account-version and balance-reconciliation path must be explicitly tested so a Flutter/Supabase deposit or withdrawal cannot leave an active Engine account using a stale balance.
 
@@ -66,7 +66,7 @@ Evidence:
 | Order history synchronization | Implemented and tested | Terminal history retained in Supabase |
 | Account-level liquidation | Implemented and tested | Account-level operation and idempotent Supabase receipt |
 | SQLite durability and crash recovery | Implemented and tested | WAL, durable intake/Outbox, lease recovery, single-process lock |
-| Market open/closed handling in Engine | Implemented; Worker integration pending | Closed-market SL/TP and pending triggers are deferred; reopening uses first tradable price |
+| Market open/closed handling in Engine | Implemented and unit-tested on phase-3 branch | Per-symbol durable valuation marks; stale/unknown symbols are valuation-only; fresh symbols continue; account liquidation remains atomic |
 | Price Worker market-state protocol | Pending external Worker implementation | Review the user's Worker code before finalizing the contract |
 | Deposit/withdrawal processing in Engine | **Removed on review branch; Supabase cutover pending** | Engine financial worker/receipt orchestration removed; synchronous Supabase RPC migration and privilege revocation require final CI/PostgREST verification before deployment |
 | Flutter/Supabase financial flow | Supabase-owned | Must remain independent of Engine availability |
@@ -102,6 +102,10 @@ Implementation is in review on PR #12 (`work/remove-engine-financial-workflow`).
 4. Add a deterministic race test for pending fill versus SL/TP modification.
 5. Run network failure, restart recovery, sustained mixed-load, and SQLite restore/reconciliation tests.
 6. Complete security review and operational runbook.
+
+
+
+**Phase B progress — 2026-12-06:** Worker PR #1 and Engine PR #21 remain open; neither is merged or deployed. Engine phase-3 branch adds durable per-symbol valuation marks in SQLite, valuation-only handling for stale/unknown symbols, independent processing of fresh symbols, and an account-wide liquidation gate that requires valid marks for every open position. Engine CI run `47669368548` passed 132 tests, Ruff, and Mypy. The final added test revision is commit `323db57ed3170bc9790eec5bffa81640e8e34afc`; its Engine CI run `47669374968` passed. Live Worker/BiQuote integration and explicit merge/deploy approval remain open.
 
 ### Explicitly out of scope for this phase
 
