@@ -331,8 +331,8 @@ def test_periodic_reconciliation_includes_flat_accounts_with_no_active_orders(
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     now = datetime.now(UTC).isoformat()
     idle = _snapshot()
-    idle["used_margin"] = Decimal("0")
-    idle["pending_margin"] = Decimal("0")
+    idle["used_margin"] = Decimal(0)
+    idle["pending_margin"] = Decimal(0)
     idle["free_margin"] = idle["balance"]
     idle["margin_level"] = None
     store.save_bootstrap_state(
@@ -389,8 +389,8 @@ def test_periodic_reconciliation_skips_accounts_with_unresolved_intake_work(
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     now = datetime.now(UTC).isoformat()
     idle = _snapshot()
-    idle["used_margin"] = Decimal("0")
-    idle["pending_margin"] = Decimal("0")
+    idle["used_margin"] = Decimal(0)
+    idle["pending_margin"] = Decimal(0)
     idle["free_margin"] = idle["balance"]
     idle["margin_level"] = None
     store.save_bootstrap_state(
