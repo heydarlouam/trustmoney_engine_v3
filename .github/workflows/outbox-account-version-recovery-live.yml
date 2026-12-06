@@ -4,6 +4,14 @@ on:
   push:
     branches:
       - fix/outbox-account-version-recovery
+    paths:
+      - .github/workflows/outbox-account-version-recovery-live.yml
+      - scripts/outbox_account_version_recovery_postgrest_smoke.py
+      - scripts/supabase_postgrest_integration_smoke.py
+      - src/trustmoney_engine/integrations/supabase.py
+      - src/trustmoney_engine/storage/sqlite_store.py
+      - src/trustmoney_engine/trading/outbox.py
+      - src/trustmoney_engine/trading/outbox_recovery.py
   workflow_dispatch:
 
 permissions:
