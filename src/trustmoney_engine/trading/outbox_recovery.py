@@ -305,7 +305,9 @@ def rebase_account_outbox(
     merged["free_margin"] = merged["equity"] - merged["used_margin"] - merged["pending_margin"]
     merged["margin_level"] = (
         None if merged["used_margin"] == 0
-        else (merged["equity"] / merged["used_margin"] * decimal.Decimal(100)).quantize(decimal.Decimal("0.00000001"))
+        else (merged["equity"] / merged["used_margin"] * decimal.Decimal(100)).quantize(
+            decimal.Decimal("0.00000001"), rounding=decimal.ROUND_HALF_UP
+        )
     )
     merged["account_version"] = remote_version
     for key in ("is_active", "leverage", "profile_active", "profile_role", "can_trade"):
