@@ -123,17 +123,22 @@ RPC only in a separate reviewed migration.
 - Recovery fails closed on order/margin/version mismatches, malformed state,
   non-liquidation negative balances, and external balance changes racing a
   queued liquidation. It does not change order request IDs or Supabase schema.
-- Latest branch Engine CI run `47701884714` on commit
-  `ae2d10d49ecc5a0b935c69eebf09736114484ad6` passed: 158 tests, Ruff, and
-  Mypy (26 source files). The job and all quality steps completed successfully.
-- A live direct-SQL Supabase probe on `trustmoney_tm` verified the exact account-
-  version conflict response, successful version-rebased order sync preserving
-  a concurrent +100 balance mutation, exact-payload idempotency, and bootstrap
-  of the resulting active order. Its disposable fixture was fully cleaned up.
-- This did not exercise HTTP PostgREST or a live Python Engine/SQLite Outbox
-  dispatcher. The PostgREST workflow has not been run for this branch because
-  it writes disposable records to the live project. These remain explicit
-  integration gaps; the recovery is not yet fully integration-verified.
+- Latest Engine CI on head `7b58c18b04537fb6c3ad93fd3de623f792d338e2`
+  passed 158 tests, Ruff, and Mypy (run `47703335742`; PR CI
+  `47703340891` also passed).
+- Dedicated GitHub Actions live integration run `47703335738` passed against
+  `trustmoney_tm`. It used the real PostgREST HTTP API, production
+  `SupabaseEngineClient`, production `OutboxDispatcher`, and a real temporary
+  SQLite database. The Action induced a remote account-version conflict after
+  local order commit, verified fresh HTTP bootstrap and atomic SQLite/payload
+  rebase, retried the unchanged request ID, synchronized exactly one order,
+  and verified final Supabase version 3 and balance 10099.60.
+- The disposable Auth user and all scoped fixture rows were deleted and
+  verified. No pre-existing user/account/order data, schema, migration, Worker,
+  or deployment was changed.
+- The live Action covers the end-to-end single market-placement conflict path.
+  Multi-event FIFO replay and fail-closed edge cases remain covered by automated
+  unit tests; they were not all replayed against the live project.
 - PR #24 remains draft, unmerged, and undeployed. No schema, Worker, or
   pre-existing Supabase production data was changed.
 
