@@ -275,7 +275,7 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
         "request_id": "r-liquidation", "event_type": "sync_liquidation",
         "status": "processing",
         "payload": {
-            "request_id": "r-liquidation", "event_type": "liquidation",
+            "request_id": "r-liquidation",
             "user_id": "u1", "account_id": "a1", "liquidation_id": "liq-1",
             "expected_account_version": 7, "orders": [closed, cancelled],
             "account_snapshot": {
@@ -313,7 +313,7 @@ def test_rebase_fails_closed_if_external_balance_change_races_liquidation() -> N
         "request_id": "r-liquidation", "event_type": "sync_liquidation",
         "status": "processing",
         "payload": {
-            "request_id": "r-liquidation", "event_type": "liquidation",
+            "request_id": "r-liquidation",
             "user_id": "u1", "account_id": "a1", "liquidation_id": "liq-1",
             "expected_account_version": 7, "orders": [],
             "account_snapshot": {
