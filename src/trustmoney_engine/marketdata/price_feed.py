@@ -215,6 +215,10 @@ class PriceFeedClient:
                         quote = parse_tick_payload(cached_payload, allow_closed=True)
                         if self.state.market_status(symbol) == "closed":
                             self.state.restore_last_valid(quote)
+                            if self._on_quote is not None:
+                                restored = self.state.snapshot().get(symbol)
+                                if restored is not None:
+                                    self._on_quote(restored)
                     except (PriceFeedPayloadError, ValueError, KeyError):
                         logger.warning(
                             "price_feed_drop_invalid_handshake_last_known_quote",
