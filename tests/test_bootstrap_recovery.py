@@ -120,7 +120,10 @@ def test_place_order_cannot_be_claimed_before_supabase_intent_registration(
 ) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     now = datetime.now(UTC).isoformat()
-    store.accept_request("r1", "u1", "place_order", {"request_id": "r1"}, now)
+    store.accept_request(
+        "r1", "u1", "place_order", {"request_id": "r1"}, now,
+        order_intent_registered=False,
+    )
 
     assert store.claim_intake(batch_size=1) == []
 
