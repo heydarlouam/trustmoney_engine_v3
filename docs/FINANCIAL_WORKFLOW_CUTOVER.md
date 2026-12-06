@@ -102,7 +102,9 @@ On 2026-12-06, the migration was executed inside a transaction with the cutover 
 
 The first PostgREST run reached the order synchronization tests and found a PostgreSQL type mismatch: `orders.client_request_id` is `text`, while the sync function parsed the request ID as `uuid`. The comparison failed with `operator does not exist: text = uuid`.
 
-Corrective migration `20261206112802_fix_order_intent_client_request_type` was applied. It changes both intent-match comparisons to compare `client_request_id` with `v_request_id::text`. The post-apply SQL audit now verifies both casts and returns `PASS`. The complete PostgREST workflow must be rerun to prove the fix and proceed to the financial test stage.
+Corrective migration `20261206112802_fix_order_intent_client_request_type` was applied. It changes both intent-match comparisons to compare `client_request_id` with `v_request_id::text`. The post-apply SQL audit verifies both casts and returns `PASS`.
+
+The complete rerun passed: workflow `47644175627` verified bootstrap, order/pending-fill/liquidation synchronization and idempotency, direct financial request/review/adjustment/retry, Deputy restrictions, legacy Engine financial RPC revocation, tampered/orphan event guards, exact-once balance changes, and disposable-user cleanup. After cleanup, profiles, accounts, orders, order events, transactions, financial events, balance history, and wallets all returned to zero rows; seven instruments remained.
 
 ### Required final acceptance
 
@@ -120,6 +122,14 @@ Corrective migration `20261206112802_fix_order_intent_client_request_type` was a
 3. Execute `scripts/engine_financial_removal_audit.sql` after migration.
 4. Confirm no pending/processing legacy financial events remain and stop the old Engine version before deploying the new one.
 5. Confirm Flutter handles synchronous RPC responses and does not wait for Engine financial-event processing.
+
+## Verified result
+
+- Engine CI `47643406550`: 122 tests passed, Ruff passed, Mypy passed.
+- Supabase PostgREST integration `47644175627`: all three HTTP test steps passed.
+- Post-apply financial cutover audit: `PASS`.
+- Post-test data cleanup: zero disposable rows in profiles, accounts, orders, order_events, transactions, financial_events, balance_history, and wallets; seven instruments retained.
+- PR #12 is ready for review but not merged. The new Engine runtime has not been deployed.
 
 ## Cutover safety
 
