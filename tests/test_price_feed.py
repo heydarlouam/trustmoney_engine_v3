@@ -445,3 +445,68 @@ def test_closed_tick_is_ignored_while_upstream_feed_is_disconnected() -> None:
     client.handle_message(json.dumps(cached))
     assert state.market_status("XAUUSD") == "unknown"
     assert "XAUUSD" not in state.snapshot()
+
+
+
+def test_first_live_tick_is_accepted_when_open_state_has_same_timestamp() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+    }))
+    payload = tick(symbol="BTCUSD", received=now.isoformat())
+    quote = parse_tick_payload(
+        json.loads(json.dumps(payload), parse_float=Decimal, parse_int=Decimal)
+    )
+    assert state.set_market_state("BTCUSD", "open", checked_at=quote.received_at)
+    assert client.handle_message(json.dumps(payload), local_received_at=now)
+    assert state.get_fresh("BTCUSD", now=now).received_at == quote.received_at
+
+
+def test_one_fresh_open_symbol_is_ready_while_other_symbols_are_unknown() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    client._connected = True
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+    }))
+    payload = tick(symbol="BTCUSD", received=now.isoformat())
+    assert not client.handle_message(json.dumps(payload), local_received_at=now)
+
+    report = market_readiness(state, client)
+    assert report["ready"] is True
+    assert report["status"] == "ready"
+    assert report["missing_symbols"] == []
+    assert report["stale_symbols"] == []
+    assert report["unknown_market_state_symbols"] == [
+        "ETHUSD", "UKOIL", "US30", "USOIL", "XAGUSD", "XAUUSD"
+    ]
+
+
+def test_feed_status_without_timestamp_is_ignored() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+        "marketStates": {
+            "BTCUSD": {
+                "marketState": "open",
+                "checkedAt": now.isoformat(),
+                "source": "BiQuote",
+            }
+        },
+    }))
+    client.handle_message(json.dumps({"type": "feed_status", "feed": "disconnected"}))
+    assert state.market_status("BTCUSD") == "open"
