@@ -266,7 +266,7 @@ class AccountMarketProcessor:
                 closed_symbols.add(symbol)
                 blocked_symbols.add(symbol)
                 valuation_quote = latest_known_quote
-            elif status == "open" and live_quote_is_latest:
+            elif status == "open" and live_quote is not None and live_quote_is_latest:
                 try:
                     validate_quote_freshness(
                         live_quote, self.processor.quote_staleness_seconds, current_time
