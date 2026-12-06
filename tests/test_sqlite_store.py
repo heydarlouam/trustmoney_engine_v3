@@ -148,6 +148,8 @@ def test_dead_letter_intake_blocks_later_requests_until_explicit_retry(tmp_path:
     assert store.claim_intake(batch_size=10) == []
 
     store.retry_failed_intake("r1")
+    # Retried place_order requests must reserve their Supabase intent again.
+    store.mark_order_intent_registered("r1")
     retried = store.claim_intake(batch_size=10)
     assert [item["request_id"] for item in retried] == ["r1"]
     store.commit_local_result(

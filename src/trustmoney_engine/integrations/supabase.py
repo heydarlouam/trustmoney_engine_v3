@@ -39,12 +39,6 @@ def _require_object(value: Any, error_code: str) -> dict[str, Any]:
     return {key: item for key, item in value.items()}
 
 
-def _require_object_list(value: Any, error_code: str) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        raise TypeError(error_code)
-    return [_require_object(item, error_code) for item in value]
-
-
 class SupabaseEngineClient:
     """Server-side Supabase RPC adapter. Never import this in Flutter or Worker code."""
 
@@ -86,37 +80,21 @@ class SupabaseEngineClient:
         result = await self.rpc("sync_engine_liquidation_result_v1", {"p_sync_payload": payload})
         return _require_object(result, "invalid_sync_liquidation_response")
 
-    async def claim_financial_events(
-        self, worker_id: str, batch_size: int = 10, lease_seconds: int = 60,
-    ) -> list[dict[str, Any]]:
-        result = await self.rpc("engine_claim_financial_events_v1", {
-            "p_worker_id": worker_id,
-            "p_batch_size": batch_size,
-            "p_lease_seconds": lease_seconds,
-        })
-        return _require_object_list(result, "invalid_claim_financial_events_response")
+    async def register_order_intent(self, payload: dict[str, Any]) -> dict[str, Any]:
+        result = await self.rpc(
+            "engine_register_order_intent_v1", {"p_intent": payload}
+        )
+        return _require_object(result, "invalid_register_order_intent_response")
 
-    async def renew_financial_event(
-        self, request_id: str, worker_id: str, lease_seconds: int = 60,
+    async def reject_order_intent(
+        self, request_id: str, user_id: str, error: str
     ) -> dict[str, Any]:
-        result = await self.rpc("engine_renew_financial_event_v1", {
-            "p_request_id": request_id,
-            "p_worker_id": worker_id,
-            "p_lease_seconds": lease_seconds,
-        })
-        return _require_object(result, "invalid_renew_financial_event_response")
-
-    async def fail_financial_event(
-        self, request_id: str, worker_id: str, error: str, retry_delay_seconds: int = 5,
-    ) -> dict[str, Any]:
-        result = await self.rpc("engine_fail_financial_event_v1", {
-            "p_request_id": request_id,
-            "p_worker_id": worker_id,
-            "p_error": error,
-            "p_retry_delay_seconds": retry_delay_seconds,
-        })
-        return _require_object(result, "invalid_fail_financial_event_response")
-
-    async def apply_financial_event(self, payload: dict[str, Any]) -> dict[str, Any]:
-        result = await self.rpc("engine_apply_financial_event_v1", payload)
-        return _require_object(result, "invalid_apply_financial_event_response")
+        result = await self.rpc(
+            "engine_reject_order_intent_v1",
+            {
+                "p_request_id": request_id,
+                "p_user_id": user_id,
+                "p_error": error,
+            },
+        )
+        return _require_object(result, "invalid_reject_order_intent_response")

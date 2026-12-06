@@ -4,7 +4,6 @@ import json
 import os
 import sys
 import uuid
-from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -136,26 +135,6 @@ def account(api: SupabaseHTTP, user_id: str) -> dict[str, Any]:
     return found[0]
 
 
-def prepare_event(
-    api: SupabaseHTTP, request_id: str, worker_id: str, *, attempts: int = 1
-) -> None:
-    lease = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
-    updated = api.request(
-        "PATCH",
-        f"/rest/v1/financial_events?request_id=eq.{quote(request_id)}",
-        {
-            "status": "processing",
-            "attempts": attempts,
-            "worker_id": worker_id,
-            "locked_at": datetime.now(UTC).isoformat(),
-            "lease_expires_at": lease,
-        },
-        prefer="return=representation",
-    )
-    require(isinstance(updated, list) and len(updated) == 1,
-            "Could not isolate the disposable financial event for completion")
-
-
 def finish_event(
     api: SupabaseHTTP,
     *,
@@ -163,47 +142,33 @@ def finish_event(
     user_id: str,
     event_type: str,
     delta: Decimal,
-    worker_id: str,
-    reject_reason: str | None = None,
 ) -> dict[str, Any]:
-    prepare_event(api, request_id, worker_id)
-    current = account(api, user_id)
-    expected_version = int(current["account_version"])
-    before_balance = Decimal(str(current["balance"]))
-    expected_balance = before_balance + delta
-    payload = {
-        "p_request_id": request_id,
-        "p_worker_id": worker_id,
-        "p_expected_account_version": expected_version,
-        "p_reject_reason": reject_reason,
-    }
-    result = api.rpc("engine_apply_financial_event_v1", payload)
-    require(result.get("request_id") == request_id, "Financial apply request mismatch")
-    require(result.get("event_type") == event_type, "Financial apply event mismatch")
-    require(result.get("idempotent") is False, "First financial apply was marked replay")
-    expected_version_after = expected_version + int(delta != ZERO)
-    require(
-        result.get("account_version") == expected_version_after,
-        f"Account version mismatch after {event_type}",
+    event_rows = rows(
+        api, "financial_events",
+        f"request_id=eq.{quote(request_id)}&select=*",
     )
+    require(len(event_rows) == 1, f"Financial event missing for {event_type}")
+    event = event_rows[0]
+    require(
+        event.get("status") == "completed" and event.get("completed_at") is not None,
+        f"{event_type} was not applied synchronously by Supabase",
+    )
+    result = event.get("result")
+    require(isinstance(result, dict), "Completed financial event omitted its result")
+    require(result.get("request_id") == request_id, "Financial result request mismatch")
+    require(result.get("event_type") == event_type, "Financial result event mismatch")
+    require(result.get("idempotent") is False, "First financial apply was marked replay")
     remote_snapshot = result.get("account_snapshot")
     require(isinstance(remote_snapshot, dict), "Financial apply omitted account snapshot")
-    require(
-        Decimal(str(remote_snapshot.get("balance"))) == expected_balance,
-        f"Supabase-computed balance mismatch after {event_type}",
-    )
-
-    replay = api.rpc("engine_apply_financial_event_v1", payload)
-    require(replay.get("idempotent") is True, "Financial apply replay was not idempotent")
-    require(
-        replay.get("account_version") == expected_version_after
-        and replay.get("account_snapshot") == remote_snapshot,
-        "Financial apply replay changed the stored result",
-    )
+    expected_balance = Decimal(str(remote_snapshot.get("balance")))
     updated = account(api, user_id)
     require(
         Decimal(str(updated["balance"])) == expected_balance,
-        f"Persisted balance mismatch after {event_type}",
+        f"Supabase balance was not committed synchronously after {event_type}",
+    )
+    require(
+        int(updated["account_version"]) == int(result["account_version"]),
+        f"Account version was not committed synchronously after {event_type}",
     )
     history = rows(
         api, "balance_history",
@@ -214,6 +179,7 @@ def finish_event(
         f"Balance history was not exactly-once for {event_type}",
     )
     return result
+
 
 def review(
     api: SupabaseHTTP,
@@ -408,11 +374,27 @@ def main() -> int:
             "Engine bootstrap unexpectedly blocked the Admin account",
         )
 
-        # A service-role delivery must reject a financial mutation requested
-        # by a Deputy, even if a forged/legacy event reaches the Engine RPC.
+        # Legacy Engine financial queue/apply RPCs must no longer be executable
+        # by service_role. Supabase owns the direct synchronous financial path.
+        try:
+            api.rpc(
+                "engine_apply_financial_event_v1",
+                {
+                    "p_request_id": str(uuid.uuid4()),
+                    "p_worker_id": "retired-engine-worker",
+                    "p_expected_account_version": 1,
+                    "p_reject_reason": None,
+                },
+            )
+            raise SmokeError("service_role unexpectedly retained Engine financial apply access")
+        except SmokeError as exc:
+            require(
+                "permission denied" in str(exc).lower(),
+                "Legacy Engine financial apply was denied for an unexpected reason",
+            )
+
+        # A forged legacy event requested by Deputy must not be retried by Admin.
         deputy_event_id = str(uuid.uuid4())
-        deputy_worker = f"financial-http-{uuid.uuid4()}"
-        deputy_lease = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
         api.request(
             "POST", "/rest/v1/financial_events",
             {
@@ -420,13 +402,9 @@ def main() -> int:
                 "user_id": user_id,
                 "event_type": "balance_adjustment",
                 "payload": {"delta": Decimal(1), "reason": "deputy authorization test"},
-                "status": "processing",
-                "attempts": 1,
+                "status": "failed",
+                "attempts": 10,
                 "max_attempts": 10,
-                "worker_id": deputy_worker,
-                "locked_at": datetime.now(UTC).isoformat(),
-                "lease_expires_at": deputy_lease,
-                "last_attempt_at": datetime.now(UTC).isoformat(),
                 "requested_by": deputy_id,
             },
             prefer="return=minimal",
@@ -434,25 +412,21 @@ def main() -> int:
         before_deputy_apply = account(api, user_id)
         try:
             api.rpc(
-                "engine_apply_financial_event_v1",
-                {
-                    "p_request_id": deputy_event_id,
-                    "p_worker_id": deputy_worker,
-                    "p_expected_account_version": int(before_deputy_apply["account_version"]),
-                    "p_reject_reason": None,
-                },
+                "admin_retry_failed_financial_event_v1",
+                {"p_request_id": deputy_event_id},
+                token=admin_token,
             )
-            raise SmokeError("Engine applied a Deputy-requested financial mutation")
+            raise SmokeError("Admin retry applied a Deputy-requested financial mutation")
         except SmokeError as exc:
             require(
                 "Active admin role is required" in str(exc),
-                "Engine financial apply returned an unexpected Deputy authorization error",
+                "Deputy-requested event returned an unexpected authorization error",
             )
         after_deputy_apply = account(api, user_id)
         require(
             after_deputy_apply["balance"] == before_deputy_apply["balance"]
             and after_deputy_apply["account_version"] == before_deputy_apply["account_version"],
-            "Deputy-requested Engine event changed the account",
+            "Deputy-requested financial event changed the account",
         )
 
         expect_admin_only_denial(
@@ -571,16 +545,18 @@ def main() -> int:
         )
         review_id = str(uuid.uuid4())
         review(api, admin_token, tx_id, "approve", review_id)
+        review_replay = review(api, admin_token, tx_id, "approve", review_id)
+        require(review_replay.get("idempotent") is True,
+                "Admin transaction review replay was not idempotent")
         finish_event(
             api, request_id=review_id, user_id=user_id,
             event_type="deposit_approval", delta=Decimal(10),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
         require(transaction_status(api, tx_id) == "completed",
                 "Approved deposit transaction did not complete")
 
-        # A service-role event payload must not be able to override the
-        # amount stored on its linked transaction.
+        # A failed legacy event with a tampered amount must still be rejected
+        # when retried through the Admin RPC that owns financial application.
         tamper_deposit = api.rpc(
             "request_deposit_v1",
             {
@@ -590,8 +566,6 @@ def main() -> int:
             token=user_token,
         )
         tamper_request_id = str(uuid.uuid4())
-        tamper_worker = f"financial-http-{uuid.uuid4()}"
-        tamper_lease = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
         api.request(
             "POST",
             "/rest/v1/financial_events",
@@ -604,13 +578,9 @@ def main() -> int:
                     "amount": Decimal(400), "decision": "approve",
                     "transaction_type": "deposit",
                 },
-                "status": "processing",
-                "attempts": 1,
+                "status": "failed",
+                "attempts": 10,
                 "max_attempts": 10,
-                "worker_id": tamper_worker,
-                "locked_at": datetime.now(UTC).isoformat(),
-                "lease_expires_at": tamper_lease,
-                "last_attempt_at": datetime.now(UTC).isoformat(),
                 "requested_by": admin_id,
             },
             prefer="return=minimal",
@@ -618,13 +588,9 @@ def main() -> int:
         before_tamper = account(api, user_id)
         try:
             api.rpc(
-                "engine_apply_financial_event_v1",
-                {
-                    "p_request_id": tamper_request_id,
-                    "p_worker_id": tamper_worker,
-                    "p_expected_account_version": int(before_tamper["account_version"]),
-                    "p_reject_reason": None,
-                },
+                "admin_retry_failed_financial_event_v1",
+                {"p_request_id": tamper_request_id},
+                token=admin_token,
             )
             raise SmokeError("Mismatched transaction amount unexpectedly applied")
         except SmokeError as exc:
@@ -655,12 +621,11 @@ def main() -> int:
         finish_event(
             api, request_id=rejected_review_id, user_id=user_id,
             event_type="deposit_rejection", delta=ZERO,
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
         require(transaction_status(api, str(rejected_deposit["transaction_id"])) == "rejected",
                 "Rejected deposit transaction did not reject")
 
-        # Withdrawal request is queued; Engine debit is applied once before review.
+        # Supabase debits the withdrawal synchronously before admin review.
         withdrawal_request = str(uuid.uuid4())
         withdrawal = api.rpc(
             "request_withdrawal_v1",
@@ -680,17 +645,19 @@ def main() -> int:
         )
         require(duplicate_withdrawal.get("idempotent") is True,
                 "Withdrawal request replay was not idempotent")
+        require(
+            withdrawal.get("engine_processing_required") is False,
+            "Withdrawal still depends on Engine processing",
+        )
         finish_event(
             api, request_id=withdrawal_request, user_id=user_id,
             event_type="withdrawal_request", delta=Decimal(-20),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
         approval_id = str(uuid.uuid4())
         review(api, admin_token, str(withdrawal["transaction_id"]), "approve", approval_id)
         finish_event(
             api, request_id=approval_id, user_id=user_id,
             event_type="withdrawal_approval", delta=ZERO,
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
         require(transaction_status(api, str(withdrawal["transaction_id"])) == "completed",
                 "Approved withdrawal transaction did not complete")
@@ -708,91 +675,159 @@ def main() -> int:
         finish_event(
             api, request_id=second_withdrawal_id, user_id=user_id,
             event_type="withdrawal_request", delta=Decimal(-5),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
         rejection_id = str(uuid.uuid4())
+        rejection_order_id = str(uuid.uuid4())
+        rejection_order_intent = {
+            "request_id": rejection_order_id,
+            "user_id": user_id,
+            "account_id": account(api, user_id)["id"],
+            "operation": "place_order",
+            "symbol": "XAUUSD",
+            "side": "buy",
+            "order_type": "market",
+            "size": "0.01",
+        }
+        registered_rejection_intent = api.rpc(
+            "engine_register_order_intent_v1",
+            {"p_intent": rejection_order_intent},
+        )
+        require(registered_rejection_intent.get("status") == "pending",
+                "Engine order intent was not reserved in Supabase")
+        try:
+            review(api, admin_token, str(second_withdrawal["transaction_id"]), "reject", rejection_id)
+            raise SmokeError("Withdrawal rejection ignored a pending local order intent")
+        except SmokeError as exc:
+            require(
+                "pending order request must finish" in str(exc),
+                "Withdrawal rejection returned an unexpected pending-order error",
+            )
+        api.rpc(
+            "engine_reject_order_intent_v1",
+            {
+                "p_request_id": rejection_order_id,
+                "p_user_id": user_id,
+                "p_error": "HTTP smoke completed the intent guard",
+            },
+        )
         review(api, admin_token, str(second_withdrawal["transaction_id"]), "reject", rejection_id)
         finish_event(
             api, request_id=rejection_id, user_id=user_id,
             event_type="withdrawal_rejection", delta=Decimal(5),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
         require(transaction_status(api, str(second_withdrawal["transaction_id"])) == "rejected",
                 "Rejected withdrawal transaction did not reject")
 
         # Admin balance adjustment and failed-event retry use the same public APIs.
         adjustment_id = str(uuid.uuid4())
+        adjustment_payload = {
+            "p_user_id": user_id, "p_delta": Decimal("3.25"),
+            "p_reason": "HTTP smoke balance adjustment",
+            "p_request_id": adjustment_id,
+        }
         api.rpc(
             "admin_enqueue_balance_adjustment_v1",
-            {
-                "p_user_id": user_id, "p_delta": Decimal("3.25"),
-                "p_reason": "HTTP smoke balance adjustment",
-                "p_request_id": adjustment_id,
-            },
+            adjustment_payload,
             token=admin_token,
         )
+        adjustment_replay = api.rpc(
+            "admin_enqueue_balance_adjustment_v1",
+            adjustment_payload,
+            token=admin_token,
+        )
+        require(adjustment_replay.get("idempotent") is True,
+                "Admin balance-adjustment replay was not idempotent")
         finish_event(
             api, request_id=adjustment_id, user_id=user_id,
             event_type="balance_adjustment", delta=Decimal("3.25"),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
 
         retry_id = str(uuid.uuid4())
-        api.rpc(
-            "admin_enqueue_balance_adjustment_v1",
+        api.request(
+            "POST",
+            "/rest/v1/financial_events",
             {
-                "p_user_id": user_id, "p_delta": Decimal(-1),
-                "p_reason": "HTTP smoke retry path", "p_request_id": retry_id,
+                "request_id": retry_id,
+                "user_id": user_id,
+                "event_type": "balance_adjustment",
+                "payload": {
+                    "delta": Decimal(-1),
+                    "reason": "HTTP smoke retry path",
+                },
+                "status": "failed",
+                "attempts": 10,
+                "max_attempts": 10,
+                "requested_by": admin_id,
             },
-            token=admin_token,
+            prefer="return=minimal",
         )
-        retry_worker = f"financial-http-{uuid.uuid4()}"
-        prepare_event(api, retry_id, retry_worker, attempts=10)
-        failed = api.rpc(
-            "engine_fail_financial_event_v1",
-            {
-                "p_request_id": retry_id, "p_worker_id": retry_worker,
-                "p_error": "intentional_http_smoke_retry", "p_retry_delay_seconds": 5,
-            },
-        )
-        require(failed.get("status") == "failed", "Exhausted event did not enter failed state")
         retried = api.rpc(
             "admin_retry_failed_financial_event_v1",
             {"p_request_id": retry_id},
             token=admin_token,
         )
-        require(retried.get("status") == "pending", "Admin retry did not requeue failed event")
+        require(
+            retried.get("status") == "completed",
+            "Admin retry did not apply failed event in Supabase",
+        )
+        retry_replay = api.rpc(
+            "admin_retry_failed_financial_event_v1",
+            {"p_request_id": retry_id},
+            token=admin_token,
+        )
+        require(retry_replay.get("idempotent") is True,
+                "Admin financial retry replay was not idempotent")
         finish_event(
             api, request_id=retry_id, user_id=user_id,
             event_type="balance_adjustment", delta=Decimal(-1),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
 
-        # Local-first order intent rejection: Supabase receives only the
-        # Engine's pre-request order fact and rejects without touching balance.
+        # A registered local-first order intent must block a withdrawal
+        # before any transaction or financial event is created.
+        blocked_order_id = str(uuid.uuid4())
+        blocked_order_intent = {
+            "request_id": blocked_order_id,
+            "user_id": user_id,
+            "account_id": account(api, user_id)["id"],
+            "operation": "place_order",
+            "symbol": "XAUUSD",
+            "side": "buy",
+            "order_type": "market",
+            "size": "0.01",
+        }
+        registered = api.rpc(
+            "engine_register_order_intent_v1", {"p_intent": blocked_order_intent}
+        )
+        require(registered.get("status") == "pending",
+                "Local-first order intent was not registered")
         blocked_request_id = str(uuid.uuid4())
-        blocked_withdrawal = api.rpc(
-            "request_withdrawal_v1",
+        try:
+            api.rpc(
+                "request_withdrawal_v1",
+                {
+                    "p_request_id": blocked_request_id, "p_amount": Decimal(1),
+                    "p_network": "TRC20", "p_destination_address": "TMBLOCKEDTEST12345",
+                },
+                token=user_token,
+            )
+            raise SmokeError("Withdrawal passed a pending local order intent")
+        except SmokeError as exc:
+            require(
+                "pending order request must finish" in str(exc),
+                "Withdrawal returned an unexpected pending-order error",
+            )
+        require(
+            len(rows(api, "transactions",
+                     f"balance_request_id=eq.{quote(blocked_request_id)}&select=id")) == 0,
+            "Blocked withdrawal created a transaction",
+        )
+        api.rpc(
+            "engine_reject_order_intent_v1",
             {
-                "p_request_id": blocked_request_id, "p_amount": Decimal(1),
-                "p_network": "TRC20", "p_destination_address": "TMBLOCKEDTEST12345",
+                "p_request_id": blocked_order_id,
+                "p_user_id": user_id,
+                "p_error": "HTTP smoke completed the intent guard",
             },
-            token=user_token,
-        )
-        blocked_result = finish_event(
-            api, request_id=blocked_request_id, user_id=user_id,
-            event_type="withdrawal_request", delta=ZERO,
-            worker_id=f"financial-http-{uuid.uuid4()}",
-            reject_reason="withdrawal_active_orders",
-        )
-        require(
-            blocked_result.get("outcome") == "rejected"
-            and blocked_result.get("reason") == "withdrawal_active_orders",
-            "Local-first order intent did not reject withdrawal",
-        )
-        require(
-            transaction_status(api, str(blocked_withdrawal["transaction_id"])) == "rejected",
-            "Locally blocked withdrawal transaction did not reject",
         )
 
         # A queued earlier debit can make a later accepted withdrawal
@@ -807,33 +842,30 @@ def main() -> int:
             },
             token=admin_token,
         )
-        queued_withdrawal_id = str(uuid.uuid4())
-        queued_withdrawal = api.rpc(
-            "request_withdrawal_v1",
-            {
-                "p_request_id": queued_withdrawal_id, "p_amount": Decimal(10),
-                "p_network": "BEP20", "p_destination_address": "TMQUEUEDTEST12345",
-            },
-            token=user_token,
-        )
         finish_event(
             api, request_id=pre_debit_id, user_id=user_id,
             event_type="balance_adjustment", delta=Decimal(-990),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
-        insufficient_result = finish_event(
-            api, request_id=queued_withdrawal_id, user_id=user_id,
-            event_type="withdrawal_request", delta=ZERO,
-            worker_id=f"financial-http-{uuid.uuid4()}",
-        )
+        queued_withdrawal_id = str(uuid.uuid4())
+        try:
+            api.rpc(
+                "request_withdrawal_v1",
+                {
+                    "p_request_id": queued_withdrawal_id, "p_amount": Decimal(10),
+                    "p_network": "BEP20", "p_destination_address": "TMQUEUEDTEST12345",
+                },
+                token=user_token,
+            )
+            raise SmokeError("Insufficient withdrawal balance was accepted")
+        except SmokeError as exc:
+            require(
+                "Withdrawal amount exceeds current account balance" in str(exc),
+                "Insufficient withdrawal balance returned an unexpected error",
+            )
         require(
-            insufficient_result.get("outcome") == "rejected"
-            and insufficient_result.get("reason") == "insufficient_balance",
-            "Insufficient withdrawal balance was not rejected by Supabase",
-        )
-        require(
-            transaction_status(api, str(queued_withdrawal["transaction_id"])) == "rejected",
-            "Insufficient withdrawal transaction did not reject",
+            len(rows(api, "transactions",
+                     f"balance_request_id=eq.{quote(queued_withdrawal_id)}&select=id")) == 0,
+            "Insufficient withdrawal created a transaction",
         )
         restore_id = str(uuid.uuid4())
         api.rpc(
@@ -848,14 +880,10 @@ def main() -> int:
         finish_event(
             api, request_id=restore_id, user_id=user_id,
             event_type="balance_adjustment", delta=Decimal(990),
-            worker_id=f"financial-http-{uuid.uuid4()}",
         )
 
-        # Invalid transaction linkage must fail closed and must not mutate
-        # the account. This protects status-only deposit events from orphaning.
+        # Invalid transaction linkage must fail closed through the Admin retry path.
         invalid_request_id = str(uuid.uuid4())
-        invalid_worker = f"financial-http-{uuid.uuid4()}"
-        lease_until = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
         api.request(
             "POST",
             "/rest/v1/financial_events",
@@ -865,13 +893,9 @@ def main() -> int:
                 "transaction_id": None,
                 "event_type": "deposit_rejection",
                 "payload": {"amount": Decimal(1)},
-                "status": "processing",
-                "attempts": 1,
+                "status": "failed",
+                "attempts": 10,
                 "max_attempts": 10,
-                "worker_id": invalid_worker,
-                "locked_at": datetime.now(UTC).isoformat(),
-                "lease_expires_at": lease_until,
-                "last_attempt_at": datetime.now(UTC).isoformat(),
                 "requested_by": admin_id,
             },
             prefer="return=minimal",
@@ -879,13 +903,9 @@ def main() -> int:
         before_invalid = account(api, user_id)
         try:
             api.rpc(
-                "engine_apply_financial_event_v1",
-                {
-                    "p_request_id": invalid_request_id,
-                    "p_worker_id": invalid_worker,
-                    "p_expected_account_version": int(before_invalid["account_version"]),
-                    "p_reject_reason": None,
-                },
+                "admin_retry_failed_financial_event_v1",
+                {"p_request_id": invalid_request_id},
+                token=admin_token,
             )
             raise SmokeError("Orphan deposit rejection unexpectedly applied")
         except SmokeError as exc:
@@ -893,6 +913,7 @@ def main() -> int:
                 "Deposit rejection state is invalid" in str(exc),
                 "Orphan transaction guard returned an unexpected error",
             )
+
         after_invalid = account(api, user_id)
         require(
             after_invalid["balance"] == before_invalid["balance"]
@@ -906,11 +927,12 @@ def main() -> int:
         passed = True
         print("PASS: Deputy can read transactions but cannot review, adjust, retry, deposit, or withdraw.")
         print("PASS: Engine bootstrap and local eligibility both deny Deputy trading.")
-        print("PASS: Engine financial apply rejects events requested by Deputy without changing balances.")
+        print("PASS: legacy Engine financial RPC access is revoked from service_role.")
+        print("PASS: forged Deputy-requested financial events cannot be retried by Admin.")
         print("PASS: authenticated deposit request and duplicate-request idempotency.")
         print("PASS: deposit approval and rejection over PostgREST HTTP.")
         print("PASS: withdrawal request/debit, approval, rejection, and exact-once refund.")
-        print("PASS: admin balance adjustment, exhausted-event retry, and completion replay.")
+        print("PASS: admin balance adjustment, failed-event retry, and direct RPC idempotency.")
         print("PASS: local-first and insufficient-balance withdrawals rejected atomically.")
         print("PASS: mismatched transaction payload and orphan transaction links rejected.")
         print("PASS: account balance and transaction states match expected financial deltas.")

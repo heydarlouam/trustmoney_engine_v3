@@ -146,6 +146,36 @@ def order_record(
     }
 
 
+
+def register_order_intent(
+    api: SupabaseHTTP,
+    *,
+    request_id: str,
+    order: dict[str, Any],
+) -> dict[str, Any]:
+    intent = {
+        "request_id": request_id,
+        "user_id": order["user_id"],
+        "account_id": order["account_id"],
+        "operation": "place_order",
+        "symbol": order["symbol"],
+        "side": order["side"],
+        "order_type": order["order_type"],
+        "size": str(order["size"]),
+        "pending_price": None if order["pending_price"] is None else str(order["pending_price"]),
+        "stop_loss": None if order["stop_loss"] is None else str(order["stop_loss"]),
+        "take_profit": None if order["take_profit"] is None else str(order["take_profit"]),
+    }
+    result = api.rpc("engine_register_order_intent_v1", {"p_intent": intent})
+    require(result.get("status") == "pending", "Order intent was not reserved in Supabase")
+    replay = api.rpc("engine_register_order_intent_v1", {"p_intent": intent})
+    require(
+        replay.get("status") == "pending" and replay.get("idempotent") is True,
+        "Order intent registration replay was not idempotent",
+    )
+    return result
+
+
 def assert_ack(
     result: dict[str, Any], *, request_id: str, event_type: str,
     version: int, idempotent: bool, order_id: str | None = None,
@@ -239,6 +269,7 @@ def main() -> int:
             "event_type": "place_order", "order": market_order,
             "account_snapshot": market_snapshot, "local_version": 2,
         }
+        register_order_intent(api, request_id=market_request, order=market_order)
         market_ack = api.rpc(
             "sync_engine_order_result_v1", {"p_sync_payload": market_payload}
         )
@@ -272,6 +303,7 @@ def main() -> int:
             "event_type": "place_order", "order": pending_order,
             "account_snapshot": pending_snapshot, "local_version": 3,
         }
+        register_order_intent(api, request_id=pending_request, order=pending_order)
         pending_ack = api.rpc(
             "sync_engine_order_result_v1", {"p_sync_payload": pending_payload}
         )
@@ -337,6 +369,7 @@ def main() -> int:
             "event_type": "place_order", "order": pending2_order,
             "account_snapshot": active_snapshot, "local_version": 5,
         }
+        register_order_intent(api, request_id=pending2_request, order=pending2_order)
         pending2_ack = api.rpc(
             "sync_engine_order_result_v1", {"p_sync_payload": pending2_payload}
         )

@@ -3,7 +3,7 @@ name: Supabase PostgREST HTTP Integration Smoke Test
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches: ["main", "work/remove-engine-financial-workflow"]
   pull_request:
     branches: ["main"]
 
@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   postgrest-smoke:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -40,3 +41,4 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python scripts/supabase_financial_postgrest_smoke.py
+

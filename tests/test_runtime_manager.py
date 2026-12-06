@@ -30,7 +30,6 @@ import pytest
 from trustmoney_engine.runtime.bootstrap import (
     AccountBootstrapService,
     AccountNotEligible,
-    AccountReconciliationPending,
 )
 
 
@@ -44,16 +43,50 @@ class FakeSupabase:
         return self.result
 
 
-def test_active_local_order_skips_supabase_bootstrap(tmp_path: Path) -> None:
+def test_active_local_order_reconciles_supabase_snapshot(tmp_path: Path) -> None:
     import asyncio
+    from decimal import Decimal
+
     store = SQLiteStore(tmp_path / "engine.sqlite3")
-    store.save_account("u1", "a1", {"balance": "100", "profile_active": True, "is_active": True, "liquidation_status": "active"}, 1, "now")
-    store.save_order("o1", "u1", "a1", "open", 1, {"id": "o1", "status": "open"}, "now")
-    fake = FakeSupabase({})
+    now = "2026-12-06T00:00:00+00:00"
+    snapshot = {
+        "id": "a1", "balance": Decimal(100), "equity": Decimal(100),
+        "floating_pnl": Decimal(0), "used_margin": Decimal(0),
+        "free_margin": Decimal(100), "pending_margin": Decimal(0),
+        "margin_level": None, "leverage": 300, "account_version": 1,
+        "is_active": True, "liquidation_status": "active",
+        "profile_active": True, "profile_role": "user", "can_trade": True,
+    }
+    order = {
+        "id": "o1", "user_id": "u1", "account_id": "a1",
+        "symbol": "XAUUSD", "side": "buy", "order_type": "market",
+        "size": "0.01", "status": "open", "leverage": 300,
+        "margin": "0", "commission": "0", "entry_price": "2000",
+        "pending_price": None, "stop_loss": None, "take_profit": None,
+        "version": 1,
+    }
+    store.save_bootstrap_state(
+        user_id="u1", account_id="a1", snapshot=snapshot,
+        account_version=1, active_orders=[order], now=now,
+    )
+    remote = dict(snapshot)
+    remote["balance"] = Decimal(125)
+    remote["equity"] = Decimal(125)
+    remote["free_margin"] = Decimal(125)
+    remote["account_version"] = 2
+    result = {
+        "profile_exists": True, "account_exists": True, "can_trade": True,
+        "profile": {"is_active": True, "role": "user"},
+        "account": remote, "active_orders": [order],
+    }
+    fake = FakeSupabase(result)
     service = AccountBootstrapService(store, RuntimeManager(store), fake)
+
     runtime = asyncio.run(service.prepare_new_order("u1"))
+
     assert runtime.user_id == "u1"
-    assert fake.calls == 0
+    assert runtime.account_snapshot["balance"] == Decimal(125)
+    assert fake.calls == 1
 
 
 def test_no_local_orders_fetches_supabase_and_rejects_liquidated_account(tmp_path: Path) -> None:
@@ -88,19 +121,6 @@ def test_supabase_active_orders_are_hydrated_before_new_order(tmp_path: Path) ->
     runtime = asyncio.run(service.prepare_new_order("u1"))
     assert len(runtime.active_orders) == 1
     assert fake.calls == 1
-
-
-def test_pending_financial_event_blocks_new_order(tmp_path: Path) -> None:
-    import asyncio
-    store = SQLiteStore(tmp_path / "engine.sqlite3")
-    store.save_account("u1", "a1", {"balance": "100", "profile_active": True, "is_active": True, "liquidation_status": "active"}, 1, "now")
-    store.save_order("o1", "u1", "a1", "open", 1, {"id": "o1", "status": "open"}, "now")
-    store.record_financial_event("f1", "u1", "withdrawal_request", {"amount": "10"}, "now")
-    fake = FakeSupabase({})
-    service = AccountBootstrapService(store, RuntimeManager(store), fake)
-    with pytest.raises(AccountReconciliationPending, match="financial_event"):
-        asyncio.run(service.prepare_new_order("u1"))
-    assert fake.calls == 0
 
 
 def test_startup_restore_warms_only_accounts_with_active_or_unresolved_work(

@@ -41,17 +41,22 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
         assert db.execute("select count(*) from intake_queue").fetchone()[0] == 0
 
     configured_db = tmp_path / "configured.sqlite3"
+    class IdleSupabase:
+        async def register_order_intent(self, _payload: dict[str, object]) -> dict[str, object]:
+            return {"status": "pending", "idempotent": False}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: IdleSupabase())
     configured_app = create_app(
         configured_db, token,
         supabase_url="https://example.supabase.co",
         supabase_service_role_key="test-service-role-key",
     )
-    class IdleSupabase:
-        async def claim_financial_events(self, *_args: object, **_kwargs: object) -> list[dict[str, object]]:
-            return []
-
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: IdleSupabase())
     try:
         with TestClient(configured_app) as configured_client:
             assert configured_app.state.order_intake_worker.is_running
@@ -68,6 +73,11 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
             with configured_store.reader() as db:
                 assert db.execute("select count(*) from request_receipts").fetchone()[0] == 1
                 assert db.execute("select count(*) from intake_queue").fetchone()[0] == 1
+                intent_state = db.execute(
+                    "select order_intent_state from intake_queue where request_id=?",
+                    (body["request_id"],),
+                ).fetchone()[0]
+                assert intent_state == 1
                 assert db.execute("select count(*) from outbox").fetchone()[0] == 0
     finally:
         monkeypatch.undo()
@@ -113,6 +123,7 @@ def test_fastapi_lifespan_restores_durable_work_and_manages_workers(
             "order_type": "market", "size": "0.01",
         },
         now,
+        order_intent_registered=False,
     )
     monkeypatch.setattr(
         app_module, "SupabaseEngineClient",
@@ -175,11 +186,6 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
     store.save_order(order_id, user_id, account_id, "open", 1, order, now)
 
     class IdleSupabase:
-        async def claim_financial_events(
-            self, *_args: object, **_kwargs: object
-        ) -> list[dict[str, object]]:
-            return []
-
         async def claim_outbox(
             self, *_args: object, **_kwargs: object
         ) -> list[dict[str, object]]:

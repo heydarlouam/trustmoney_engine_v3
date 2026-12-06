@@ -2,10 +2,26 @@
 
 Last verified: 2026-12-06  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `main`  
+Current branch: `work/remove-engine-financial-workflow` (draft PR #12)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
 
-## Completed and verified
+## Current status — financial cutover review branch (2026-12-06)
+
+- PR #12 is a draft implementation to remove Engine-side financial event polling, leasing, retries, application, and SQLite receipt orchestration.
+- Engine retains Supabase account bootstrap, active-account balance/version reconciliation, order intake, order-intent reservation, order synchronization, pending-fill synchronization, and liquidation synchronization.
+- The migration moves withdrawal debit, Admin review, balance adjustment, and failed-event retry into synchronous Supabase RPC transactions. Existing financial tables and history remain; no new Supabase tables are added.
+- The migration revokes service_role execution of the five legacy Engine financial claim/complete/fail/renew/apply RPCs. Their definitions remain for controlled rollback/history.
+- The migration was first dry-run inside a rolled-back transaction, then applied to live Supabase as `20261206112321_supabase_direct_financial_and_order_intents`.
+- Post-apply `scripts/engine_financial_removal_audit.sql` returned **PASS**: five legacy financial RPCs have no API-role execute access, the internal apply helper is not externally executable, required Engine trading/bootstrap RPCs remain executable, 10 public tables remain, and the pending place-order intent index/status contract is installed.
+- First live PostgREST run found a `text = uuid` comparison in the modified order-sync RPC (`orders.client_request_id` is text). Corrective migration `20261206112802_fix_order_intent_client_request_type` was applied; both comparisons now cast the UUID to text, and the SQL audit checks this. Full PostgREST rerun is pending.
+- Latest Engine CI on the review branch passed **122 tests**, Ruff, and Mypy (run `47643406550`).
+- PostgREST integration run `47644175627` passed all steps: bootstrap, order/pending-fill/liquidation sync and idempotency, direct financial request/review/adjustment/retry, Deputy restrictions, legacy Engine financial RPC revocation, tampered/orphan event guards, exact-once balance changes, and cleanup.
+- After the run, all disposable rows were confirmed at zero; seven instruments remain.
+- PR #12 is ready for review but not merged. The new Engine has **not** been deployed. Flutter's consumer handling of synchronous RPC response fields still needs confirmation before runtime cutover.
+
+The historical implementation notes below describe the system at their recorded checkpoints. They are retained for audit history and are not the current financial architecture.
+
+## Mainline baseline before PR #12
 
 - Supabase owns financial balance mutation through service_role-only
   `engine_apply_financial_event_v1` (migrations 26–28). The Engine no longer
@@ -31,7 +47,7 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
   public database types, CLI config, and static instrument seed are committed.
   A scheduled/manual schema-only snapshot workflow is on `main`.
 
-## Verification evidence
+## Mainline baseline verification evidence
 
 - Engine CI run `47570828507`: **138 tests passed**; Ruff and Mypy passed.
 - Real PostgREST HTTP integration run `47570828448`: order lifecycle, financial
