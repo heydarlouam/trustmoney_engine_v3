@@ -66,7 +66,7 @@ jobs:
           # GnuPG symmetric AES-256 encryption; modern GnuPG enforces authenticated MDC integrity.
           gpg --batch --yes --pinentry-mode loopback --no-symkey-cache \
             --passphrase-file "$passphrase_file" \
-            --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 \
+            --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
             --output backup/trustmoney-production.dump.gpg \
             backup/trustmoney-production.dump
 
