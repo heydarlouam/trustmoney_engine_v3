@@ -4,7 +4,7 @@ import json
 import os
 import sys
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -546,6 +546,9 @@ def main() -> int:
         )
         review_id = str(uuid.uuid4())
         review(api, admin_token, tx_id, "approve", review_id)
+        review_replay = review(api, admin_token, tx_id, "approve", review_id)
+        require(review_replay.get("idempotent") is True,
+                "Admin transaction review replay was not idempotent")
         finish_event(
             api, request_id=review_id, user_id=user_id,
             event_type="deposit_approval", delta=Decimal(10),
@@ -718,15 +721,23 @@ def main() -> int:
 
         # Admin balance adjustment and failed-event retry use the same public APIs.
         adjustment_id = str(uuid.uuid4())
+        adjustment_payload = {
+            "p_user_id": user_id, "p_delta": Decimal("3.25"),
+            "p_reason": "HTTP smoke balance adjustment",
+            "p_request_id": adjustment_id,
+        }
         api.rpc(
             "admin_enqueue_balance_adjustment_v1",
-            {
-                "p_user_id": user_id, "p_delta": Decimal("3.25"),
-                "p_reason": "HTTP smoke balance adjustment",
-                "p_request_id": adjustment_id,
-            },
+            adjustment_payload,
             token=admin_token,
         )
+        adjustment_replay = api.rpc(
+            "admin_enqueue_balance_adjustment_v1",
+            adjustment_payload,
+            token=admin_token,
+        )
+        require(adjustment_replay.get("idempotent") is True,
+                "Admin balance-adjustment replay was not idempotent")
         finish_event(
             api, request_id=adjustment_id, user_id=user_id,
             event_type="balance_adjustment", delta=Decimal("3.25"),
@@ -760,6 +771,13 @@ def main() -> int:
             retried.get("status") == "completed",
             "Admin retry did not apply failed event in Supabase",
         )
+        retry_replay = api.rpc(
+            "admin_retry_failed_financial_event_v1",
+            {"p_request_id": retry_id},
+            token=admin_token,
+        )
+        require(retry_replay.get("idempotent") is True,
+                "Admin financial retry replay was not idempotent")
         finish_event(
             api, request_id=retry_id, user_id=user_id,
             event_type="balance_adjustment", delta=Decimal(-1),
