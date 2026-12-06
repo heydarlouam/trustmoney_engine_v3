@@ -180,6 +180,22 @@ BEGIN
 
   -- Engine retains only the service RPCs required for bootstrap, order intent,
   -- and trading result synchronization.
+  SELECT count(*) INTO v_count
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public'
+    AND p.proname IN (
+      'engine_bootstrap_account_v1',
+      'engine_register_order_intent_v1',
+      'engine_reject_order_intent_v1',
+      'sync_engine_order_result_v1',
+      'sync_engine_pending_fill_v1',
+      'sync_engine_liquidation_result_v1'
+    );
+  IF v_count <> 6 THEN
+    RAISE EXCEPTION 'Expected 6 required Engine service RPCs; found %', v_count;
+  END IF;
+
   SELECT string_agg(x.function_name, ', ' ORDER BY x.function_name) INTO v_bad
   FROM (
     SELECT p.proname AS function_name, p.oid
