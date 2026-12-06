@@ -227,7 +227,9 @@ def rebase_account_outbox(
     remote_balance = _decimal(remote_account.get("balance"), "remote_balance")
     baseline_balance = local_balance - balance_delta
     external_delta = remote_balance - baseline_balance
-    has_liquidation = any(event.get("event_type") == "sync_liquidation" for event in events)
+    has_liquidation = any(
+        event.get("event_type") == "sync_liquidation" for event in events
+    )
     if has_liquidation and external_delta != 0:
         raise ValueError("outbox_recovery_liquidation_balance_changed")
 
