@@ -221,7 +221,7 @@ def test_pending_fill_transition_uses_pending_fill_sync_receipt(tmp_path: Path) 
     assert '"reason":"pending_filled"' in event["payload_json"]
 
 
-def test_queue_overflow_marks_market_processor_degraded(tmp_path: Path) -> None:
+def test_market_tick_backlog_never_latches_a_fatal_stop(tmp_path: Path) -> None:
     store, runtimes, state, _ = _setup(tmp_path)
     instrument = Instrument("XAUUSD", D(100), D("0.01"), D("1.00"), D("0.01"), 2)
     processor = AccountMarketProcessor(
@@ -233,8 +233,74 @@ def test_queue_overflow_marks_market_processor_degraded(tmp_path: Path) -> None:
     processor.notify_quote(quote)
     processor.notify_quote(quote)
 
-    assert processor.queue_depth == 1
-    assert processor.fatal_error == "market_tick_queue_overflow"
+    assert processor.queue_depth == 2
+    assert processor.fatal_error is None
+    assert processor.last_error is None
+
+
+def test_market_loop_continues_after_one_snapshot_raises(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    store, runtimes, state, processor = _setup(tmp_path)
+    calls = 0
+    recovered = asyncio.Event()
+
+    async def process_snapshot(*args: Any, **kwargs: Any) -> dict[str, int]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("single_snapshot_failure")
+        recovered.set()
+        return {"committed_accounts": 0, "skipped_accounts": 0, "committed_transitions": 0}
+
+    monkeypatch.setattr(processor, "process_snapshot", process_snapshot)
+
+    async def run() -> None:
+        task = asyncio.create_task(processor._run())
+        processor._queue.put_nowait(({}, {}))
+        processor._queue.put_nowait(({}, {}))
+        await asyncio.wait_for(recovered.wait(), timeout=1)
+        processor._stopping = True
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run())
+    assert calls == 2
+    assert processor.last_error is None
+    assert processor.fatal_error is None
+
+
+def test_one_account_failure_does_not_cancel_other_accounts(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    store, runtimes, state, processor = _setup(tmp_path)
+    monkeypatch.setattr(store, "list_users_with_active_orders", lambda: ["bad", "good"])
+
+    def process_account(
+        user_id: str,
+        quotes: dict[str, MarketQuote],
+        market_states: dict[str, str],
+        current_time: datetime,
+    ) -> dict[str, int]:
+        if user_id == "bad":
+            raise RuntimeError("isolated_account_failure")
+        return {
+            "committed_accounts": 1,
+            "skipped_accounts": 0,
+            "committed_transitions": 0,
+        }
+
+    monkeypatch.setattr(processor, "_process_account_snapshot_locked", process_account)
+    result = asyncio.run(processor.process_snapshot({}, now=datetime.now(UTC)))
+
+    assert result == {
+        "committed_accounts": 1,
+        "skipped_accounts": 1,
+        "committed_transitions": 0,
+    }
 
 
 def test_multiple_order_transitions_share_one_atomic_tick_and_chain_sync_versions(
