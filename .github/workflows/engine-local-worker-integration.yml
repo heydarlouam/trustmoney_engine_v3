@@ -1,0 +1,86 @@
+name: Engine Local Worker Disconnect Recovery
+
+on:
+  push:
+    branches:
+      - "work/phase-3-market-state-contract"
+
+permissions:
+  contents: read
+
+jobs:
+  local-worker-engine-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out Engine
+        uses: actions/checkout@v4
+      - name: Check out Price Worker
+        uses: actions/checkout@v4
+        with:
+          repository: heydarlouam/trustmoney-price-feed
+          ref: main
+          path: worker
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm install
+      - name: Start local Worker with protected disconnect test token
+        run: |
+          set -euo pipefail
+          cd worker
+          nohup npx wrangler dev --local --port 8787 --var TEST_TOKEN:local-test-token > ../worker-local.log 2>&1 &
+          echo $! > ../worker-local.pid
+          cd ..
+          ready=0
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:8787/health -o worker-health.json; then
+              if node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const h = JSON.parse(fs.readFileSync('worker-health.json', 'utf8'));
+          const required = ['XAUUSD', 'XAGUSD', 'BTCUSD', 'ETHUSD', 'UKOIL', 'USOIL', 'US30'];
+          if (!['subscribed', 'live'].includes(h.feed)) process.exit(1);
+          if (h.symbols !== 7) process.exit(1);
+          if (!required.every((s) => Object.hasOwn(h.marketStates ?? {}, s))) process.exit(1);
+          NODE
+              then
+                ready=1
+                break
+              fi
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat worker-local.log
+            echo "Local Worker did not reach a seven-symbol healthy state."
+            exit 1
+          fi
+          cat worker-health.json
+      - name: Install Engine package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+      - name: Verify Engine invalidation and recovery across real upstream disconnect
+        env:
+          PRICE_WORKER_BASE_URL: http://127.0.0.1:8787
+          PRICE_WORKER_WS_URL: ws://127.0.0.1:8787/ws
+          PRICE_WORKER_TEST_TOKEN: local-test-token
+          PRICE_FEED_SMOKE_OBSERVATION_SECONDS: "30"
+          PRICE_FEED_SMOKE_REQUIRED_READY_SECONDS: "15"
+        run: python scripts/price_feed_smoke.py
+      - name: Show local Worker logs on failure
+        if: failure()
+        run: cat worker-local.log
+      - name: Stop local Worker
+        if: always()
+        run: |
+          if [ -f worker-local.pid ]; then
+            kill "$(cat worker-local.pid)" || true
+          fi
