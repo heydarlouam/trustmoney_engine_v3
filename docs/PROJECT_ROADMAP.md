@@ -53,7 +53,8 @@ The following values are the latest recorded evidence on mainline at the time of
 Evidence:
 - Mainline Engine CI: run `47570828507` — 138 tests, Ruff, and Mypy passed.
 - Current market-session work branch: run `47625100773` — 158 tests passed, Ruff passed, and Mypy passed at commit `405d4f37d3f20fc6d603aa01544d5e32c16b06d8`.
-- Live Worker WebSocket smoke: run `47625100773` — quality passed; live-price-feed-smoke job is queued and still must pass before this phase is accepted.
+- Live Worker WebSocket smoke: run `47625100773` — passed against the deployed Worker for 190.1 seconds. Worker reported BTCUSD/ETHUSD open and XAUUSD/XAGUSD/UKOIL/USOIL/US30 closed; Engine finished with the same 2-open/5-closed state, no state mismatches, no missing live ticks, 276 BTCUSD ticks, 116 ETHUSD ticks, and 189.1 seconds continuous readiness.
+- Final squashed-branch CI: run `47625304655` — 158 tests, Ruff, and Mypy passed; its repeat live smoke is still running.
 - Supabase PostgREST HTTP integration: run `47571238085` — covered order and financial lifecycle, retries, idempotency, invalid payload guards, history query, and cleanup.
 - Live Supabase inventory and migration-source gap: `docs/SUPABASE_APPLIED_STATE.md`.
 - Detailed implementation/release status: `docs/IMPLEMENTATION_STATUS.md`.
