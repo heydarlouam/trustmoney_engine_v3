@@ -287,7 +287,7 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
         },
     }
     remote = _remote_account()
-    remote["balance"] = Decimal("1000")
+    remote["balance"] = Decimal(1000)
     remote.update({
         "used_margin": Decimal("66.66666667"),
         "pending_margin": Decimal(60),
@@ -318,23 +318,23 @@ def test_rebase_fails_closed_if_external_balance_change_races_liquidation() -> N
             "user_id": "u1", "account_id": "a1", "liquidation_id": "liq-1",
             "expected_account_version": 7, "orders": [],
             "account_snapshot": {
-                "balance": Decimal("-10"), "equity": Decimal("-10"),
+                "balance": Decimal(-10), "equity": Decimal(-10),
                 "floating_pnl": Decimal(0), "used_margin": Decimal(0),
-                "free_margin": Decimal("-10"), "pending_margin": Decimal(0),
+                "free_margin": Decimal(-10), "pending_margin": Decimal(0),
                 "margin_level": None,
             },
         },
     }
     local = {
         "id": "a1", "account_version": 7, "leverage": 300,
-        "balance": Decimal("-10"), "equity": Decimal("-10"),
+        "balance": Decimal(-10), "equity": Decimal(-10),
         "floating_pnl": Decimal(0), "used_margin": Decimal(0),
-        "free_margin": Decimal("-10"), "pending_margin": Decimal(0),
+        "free_margin": Decimal(-10), "pending_margin": Decimal(0),
         "margin_level": None, "is_active": True,
         "liquidation_status": "liquidated",
     }
     remote = _remote_account()
-    remote["balance"] = Decimal("1101")
+    remote["balance"] = Decimal(1101)
 
     with pytest.raises(ValueError, match="liquidation_balance_changed"):
         rebase_account_outbox(
