@@ -194,6 +194,49 @@ def test_handshake_restores_closed_market_state() -> None:
     assert client.handle_message(json.dumps(handshake))
     assert state.market_status("XAUUSD") == "closed"
 
+def test_handshake_unknown_market_state_is_preserved_fail_closed() -> None:
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state)
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "marketStates": {
+            "US30": {
+                "marketState": "unknown",
+                "checkedAt": "2026-12-05T02:32:58Z",
+                "source": "BiQuote",
+            }
+        },
+    }
+    assert client.handle_message(json.dumps(handshake))
+    assert state.market_status("US30") == "unknown"
+
+
+def test_handshake_restores_cached_closed_quote_for_valuation_only() -> None:
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state)
+    cached = tick(symbol="XAUUSD", received="2026-12-05T02:30:00Z")
+    cached["marketState"] = "closed"
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "marketStates": {
+            "XAUUSD": {
+                "marketState": "closed",
+                "checkedAt": "2026-12-05T02:32:58Z",
+                "source": "BiQuote",
+            }
+        },
+        "prices": {"XAUUSD": cached},
+    }
+    assert client.handle_message(json.dumps(handshake))
+    assert state.market_status("XAUUSD") == "closed"
+    assert state.get_last_valid("XAUUSD").bid == Decimal("1387.47")
+    with pytest.raises(ValueError, match="market_closed"):
+        state.get_fresh("XAUUSD", now=datetime(2026, 12, 5, 2, 33, 0, tzinfo=UTC))
+
 
 def test_market_readiness_reports_closed_symbols_without_calling_them_stale() -> None:
     state = MarketState(max_age_seconds=5)
