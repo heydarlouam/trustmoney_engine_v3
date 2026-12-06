@@ -9,7 +9,7 @@ BEGIN
     v_definition := pg_catalog.pg_get_functiondef(
         'private.admin_enqueue_balance_adjustment_v1(uuid,numeric,text,uuid)'::regprocedure
     );
-    IF pg_catalog.position('v_admin_role NOT IN (''admin'',''deputy'')' IN v_definition) = 0 THEN
+    IF pg_catalog.strpos('v_admin_role NOT IN (''admin'',''deputy'')' IN v_definition) = 0 THEN
         RAISE EXCEPTION 'Unexpected balance-adjustment authorization definition';
     END IF;
     v_definition := pg_catalog.replace(
@@ -22,7 +22,7 @@ BEGIN
     v_definition := pg_catalog.pg_get_functiondef(
         'private.admin_retry_failed_financial_event_v1(uuid)'::regprocedure
     );
-    IF pg_catalog.position('v_role NOT IN (''admin'',''deputy'')' IN v_definition) = 0 THEN
+    IF pg_catalog.strpos('v_role NOT IN (''admin'',''deputy'')' IN v_definition) = 0 THEN
         RAISE EXCEPTION 'Unexpected financial-event retry authorization definition';
     END IF;
     v_definition := pg_catalog.replace(
@@ -35,7 +35,7 @@ BEGIN
     v_definition := pg_catalog.pg_get_functiondef(
         'private.admin_review_transaction_v1(uuid,text,uuid,text)'::regprocedure
     );
-    IF pg_catalog.position('v_admin_role NOT IN (''admin'',''deputy'')' IN v_definition) = 0 THEN
+    IF pg_catalog.strpos('v_admin_role NOT IN (''admin'',''deputy'')' IN v_definition) = 0 THEN
         RAISE EXCEPTION 'Unexpected transaction-review authorization definition';
     END IF;
     v_definition := pg_catalog.replace(
@@ -48,7 +48,7 @@ BEGIN
     v_definition := pg_catalog.pg_get_functiondef(
         'public.engine_apply_financial_event_v1(uuid,text,bigint,text)'::regprocedure
     );
-    IF pg_catalog.position('role IN (''admin'', ''deputy'')' IN v_definition) = 0 THEN
+    IF pg_catalog.strpos('role IN (''admin'', ''deputy'')' IN v_definition) = 0 THEN
         RAISE EXCEPTION 'Unexpected Engine financial-apply authorization definition';
     END IF;
     v_definition := pg_catalog.replace(
@@ -99,7 +99,7 @@ BEGIN
         )
     ]
     LOOP
-        IF pg_catalog.position('deputy' IN pg_catalog.lower(v_definition)) > 0 THEN
+        IF pg_catalog.strpos('deputy' IN pg_catalog.lower(v_definition)) > 0 THEN
             RAISE EXCEPTION 'Deputy authorization remains in a financial mutation path';
         END IF;
     END LOOP;
