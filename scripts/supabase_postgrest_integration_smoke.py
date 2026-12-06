@@ -168,6 +168,11 @@ def register_order_intent(
     }
     result = api.rpc("engine_register_order_intent_v1", {"p_intent": intent})
     require(result.get("status") == "pending", "Order intent was not reserved in Supabase")
+    replay = api.rpc("engine_register_order_intent_v1", {"p_intent": intent})
+    require(
+        replay.get("status") == "pending" and replay.get("idempotent") is True,
+        "Order intent registration replay was not idempotent",
+    )
     return result
 
 
