@@ -1,0 +1,60 @@
+# Order Request Idempotency — TrustMoney Engine V3
+
+Date: 2026-12-07  
+Branch: fix/order-idempotency-replay  
+Review: Draft PR #26, stacked on Draft PR #25 and Draft PR #24  
+Status: Automated verification passed; not merged or deployed
+
+## Existing durable contract
+
+- request_id is the idempotency key across API acceptance, SQLite request receipt, Intake, Outbox, and Supabase order events.
+- SQLite request_receipts.request_id, intake_queue.request_id, and outbox.request_id are unique/primary keys.
+- Reusing a request ID with a different user, operation, or payload is rejected; it must never be treated as a retry.
+- commit_local_result atomically persists the local account/order transition, completes Intake, stores the request receipt state, and creates the matching Outbox event.
+- Outbox retries replay the exact stored payload and request ID. Supabase order-sync RPCs return the stored result for an exact completed replay and reject different synchronized data.
+- Supabase order-intent registration is idempotent for an identical request/payload. An explicit failed-intake retry resets local registration state and may re-register the same intent.
+
+## API replay behavior
+
+1. Authenticate the worker token.
+2. Check whether the request ID already has a durable receipt.
+3. For a new request only, enforce current worker readiness and market-state checks.
+4. Call accept_request. It validates the existing receipt's user, operation, and exact payload and returns the original stored response on a match.
+5. For place-order requests, read the durable local order-intent registration state:
+   - 0: registration is unconfirmed; retry the same Supabase registration RPC.
+   - 1: already registered; do not call the RPC again.
+   - 2: rejected/failed; do not resurrect it from an ordinary API replay.
+   - missing/invalid state: fail closed.
+6. Wake the Intake worker only if it is currently running.
+
+This makes the API response stable when market state changes after the original acceptance and prevents duplicate API delivery from turning a locally rejected intent back into a Supabase pending intent.
+
+## Retry semantics
+
+- If the initial Supabase registration call times out or returns an ambiguous error, local state remains 0. A retry of the same request ID and payload repeats registration safely; Supabase's unique request event returns the existing result where applicable.
+- After registration is confirmed, local state becomes 1. Further client replays do not issue another registration RPC.
+- A rejected/failed intent is state 2. A normal client replay returns the original acceptance receipt and does not change remote or local processing state.
+- The explicit failed-intake retry path resets state to 0. That controlled retry may re-register the same request.
+- A changed payload under the same request ID returns HTTP 409 and does not invoke Supabase.
+
+## Verification
+
+GitHub Actions Engine CI:
+
+- Run: 47706621197
+- Commit: 8c300ae307b7abb05bf9394a65de2fbf5091baeb
+- Tests: **166 passed**
+- Ruff: passed
+- Mypy: passed
+
+Regression tests cover replay after market closure, no duplicate registration after success, no resurrection of a rejected/failed intent, changed-payload conflict, and retry after an ambiguous registration timeout.
+
+Existing live PostgREST integration run 47644175627 verified exact idempotent replay for both engine_register_order_intent_v1 and sync_engine_order_result_v1. No new live mutating Supabase test was run in this phase because the Supabase RPC contract was unchanged.
+
+## Change boundaries
+
+- No Supabase migration, table, column, policy, RPC, or production row was changed.
+- No SQLite table or schema change was introduced.
+- No Cloudflare Worker was changed.
+- No deployment or merge was performed.
+- PR #26 is stacked on PR #25, which is stacked on PR #24. Merge order must be #24, then #25, then #26, with separate approval for each.
