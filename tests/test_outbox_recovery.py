@@ -29,7 +29,7 @@ def _snapshot() -> dict[str, object]:
         "used_margin": Decimal("66.66666667"),
         "free_margin": Decimal("941.83333333"),
         "pending_margin": Decimal(0),
-        "margin_level": Decimal("1512.75000000"),
+        "margin_level": Decimal("1512.74999992"),
         "is_active": True, "liquidation_status": "active",
     }
 
@@ -52,7 +52,7 @@ def _event() -> dict[str, object]:
                 "used_margin": Decimal("66.66666667"),
                 "free_margin": Decimal("941.83333333"),
                 "pending_margin": Decimal(0),
-                "margin_level": Decimal("1512.75000000"),
+                "margin_level": Decimal("1512.74999992"),
             },
         },
     }
