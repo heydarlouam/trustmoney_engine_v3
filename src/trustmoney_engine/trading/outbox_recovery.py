@@ -96,6 +96,7 @@ def rebase_account_outbox(
     balance_delta = decimal.Decimal(0)
     used_delta = decimal.Decimal(0)
     pending_delta = decimal.Decimal(0)
+    event_deltas: list[tuple[decimal.Decimal, decimal.Decimal, decimal.Decimal]] = []
     previous_expected_version = local_version
 
     for event in events:
@@ -210,6 +211,7 @@ def rebase_account_outbox(
         balance_delta += event_balance
         used_delta += event_used
         pending_delta += event_pending
+        event_deltas.append((event_balance, event_used, event_pending))
 
     if set(state) != set(expected_local):
         raise ValueError("outbox_recovery_final_order_set_mismatch")
@@ -231,6 +233,44 @@ def rebase_account_outbox(
     if _decimal(remote_account.get("pending_margin"), "remote_pending_margin") != baseline_pending:
         raise ValueError("outbox_recovery_remote_pending_margin_mismatch")
 
+    cumulative_balance = decimal.Decimal(0)
+    cumulative_used = decimal.Decimal(0)
+    cumulative_pending = decimal.Decimal(0)
+    for event, deltas in zip(events, event_deltas, strict=True):
+        cumulative_balance += deltas[0]
+        cumulative_used += deltas[1]
+        cumulative_pending += deltas[2]
+        snapshot = event["payload"]["account_snapshot"]
+        expected_balance = baseline_balance + cumulative_balance
+        expected_used = baseline_used + cumulative_used
+        expected_pending = baseline_pending + cumulative_pending
+        if _decimal(snapshot["balance"], "event_balance") != expected_balance:
+            raise ValueError("outbox_recovery_event_balance_mismatch")
+        if _decimal(snapshot["used_margin"], "event_used_margin") != expected_used:
+            raise ValueError("outbox_recovery_event_used_margin_mismatch")
+        if _decimal(snapshot["pending_margin"], "event_pending_margin") != expected_pending:
+            raise ValueError("outbox_recovery_event_pending_margin_mismatch")
+        floating = _decimal(snapshot["floating_pnl"], "event_floating_pnl")
+        equity = expected_balance + floating
+        free_margin = equity - expected_used - expected_pending
+        if _decimal(snapshot["equity"], "event_equity") != equity:
+            raise ValueError("outbox_recovery_event_equity_mismatch")
+        if _decimal(snapshot["free_margin"], "event_free_margin") != free_margin:
+            raise ValueError("outbox_recovery_event_free_margin_mismatch")
+        expected_level = (
+            None
+            if expected_used == 0
+            else (equity / expected_used * decimal.Decimal(100)).quantize(
+                decimal.Decimal("0.00000001")
+            )
+        )
+        actual_level = snapshot.get("margin_level")
+        if expected_level is None:
+            if actual_level is not None:
+                raise ValueError("outbox_recovery_event_margin_level_mismatch")
+        elif actual_level is None or _decimal(actual_level, "event_margin_level") != expected_level:
+            raise ValueError("outbox_recovery_event_margin_level_mismatch")
+
     rebased_events: list[dict[str, typing.Any]] = []
     for index, event in enumerate(events):
         updated = copy.deepcopy(event)
@@ -241,6 +281,16 @@ def rebase_account_outbox(
         snapshot["equity"] = _decimal(snapshot["equity"], "event_equity") + external_delta
         snapshot["free_margin"] = (
             _decimal(snapshot["free_margin"], "event_free_margin") + external_delta
+        )
+        used = _decimal(snapshot["used_margin"], "event_used_margin")
+        floating = _decimal(snapshot["floating_pnl"], "event_floating_pnl")
+        snapshot["margin_level"] = (
+            None
+            if used == 0
+            else (
+                _decimal(snapshot["equity"], "event_equity")
+                / used * decimal.Decimal(100)
+            ).quantize(decimal.Decimal("0.00000001"))
         )
         rebased_events.append(updated)
 
