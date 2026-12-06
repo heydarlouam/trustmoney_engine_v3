@@ -251,6 +251,23 @@ def expect_admin_only_denial(
     raise SmokeError(f"Deputy unexpectedly executed {function_name}")
 
 
+def expect_deputy_read_only_denial(
+    api: SupabaseHTTP,
+    function_name: str,
+    payload: dict[str, Any],
+    deputy_token: str,
+) -> None:
+    try:
+        api.rpc(function_name, payload, token=deputy_token)
+    except SmokeError as exc:
+        require(
+            "Deputy role is read-only" in str(exc),
+            f"{function_name} returned an unexpected Deputy denial",
+        )
+        return
+    raise SmokeError(f"Deputy unexpectedly executed {function_name}")
+
+
 def transaction_status(api: SupabaseHTTP, transaction_id: str) -> str:
     found = rows(
         api, "transactions",
@@ -347,6 +364,13 @@ def main() -> int:
         user_token = sign_in(api, user_email, user_password)
         admin_token = sign_in(api, admin_email, admin_password)
         deputy_token = sign_in(api, deputy_email, deputy_password)
+        deputy_bootstrap = api.rpc(
+            "engine_bootstrap_account_v1", {"p_user_id": deputy_id}
+        )
+        require(
+            deputy_bootstrap.get("can_trade") is False,
+            "Engine bootstrap marked a Deputy account as tradable",
+        )
 
         # A service-role delivery must reject a financial mutation requested
         # by a Deputy, even if a forged/legacy event reaches the Engine RPC.
@@ -424,6 +448,27 @@ def main() -> int:
         require(isinstance(wallet_rows, list) and len(wallet_rows) == 1,
                 "Could not create disposable deposit wallet")
         wallet_id = str(wallet_rows[0]["id"])
+
+        expect_deputy_read_only_denial(
+            api, "request_deposit_v1",
+            {
+                "p_request_id": str(uuid.uuid4()),
+                "p_amount": Decimal(1),
+                "p_wallet_id": wallet_id,
+                "p_transaction_hash": f"deputy-{uuid.uuid4().hex}",
+            },
+            deputy_token,
+        )
+        expect_deputy_read_only_denial(
+            api, "request_withdrawal_v1",
+            {
+                "p_request_id": str(uuid.uuid4()),
+                "p_amount": Decimal(1),
+                "p_network": "TRC20",
+                "p_destination_address": "TMDEPUTYREADONLY12345",
+            },
+            deputy_token,
+        )
 
         # Deposit approval, authenticated idempotent request, and exact replay.
         deposit_request = str(uuid.uuid4())
@@ -803,7 +848,8 @@ def main() -> int:
         require(Decimal(str(final["balance"])) == Decimal("992.25000000"),
                 "Final disposable account balance mismatch")
         passed = True
-        print("PASS: Deputy can read transactions but cannot review, adjust, or retry financial events.")
+        print("PASS: Deputy can read transactions but cannot review, adjust, retry, deposit, or withdraw.")
+        print("PASS: Engine bootstrap and local eligibility both deny Deputy trading.")
         print("PASS: Engine financial apply rejects events requested by Deputy without changing balances.")
         print("PASS: authenticated deposit request and duplicate-request idempotency.")
         print("PASS: deposit approval and rejection over PostgREST HTTP.")
