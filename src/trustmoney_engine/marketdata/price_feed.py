@@ -170,7 +170,7 @@ class PriceFeedClient:
         self._connected = False
         self._handshaken = False
         self._feed_status = "disconnected"
-        self.state.mark_all_unknown(checked_at=self._clock())
+        self.state.mark_all_unknown()
 
     def handle_message(self, message: object, *, local_received_at: datetime | None = None) -> bool:
         """Handle a text frame; return True only for a valid connected handshake."""
@@ -206,7 +206,7 @@ class PriceFeedClient:
                     _timestamp(handshake_time_value, "timestamp")
                     if handshake_time_value is not None else self._clock()
                 )
-                self.state.mark_all_unknown(checked_at=handshake_time)
+                self.state.mark_all_unknown()
 
             market_states = payload.get("marketStates", {})
             if feed_is_healthy and isinstance(market_states, dict):
@@ -262,7 +262,7 @@ class PriceFeedClient:
                 return False
             self._feed_status = feed_status
             if feed_status != "live":
-                self.state.mark_all_unknown(checked_at=checked_at)
+                self.state.mark_all_unknown()
             return False
 
         if message_type == "market_state":
@@ -349,7 +349,7 @@ class PriceFeedClient:
                 self._connected = False
                 self._handshaken = False
                 self._feed_status = "disconnected"
-                self.state.mark_all_unknown(checked_at=self._clock())
+                self.state.mark_all_unknown()
             if self._stopping:
                 break
             try:
