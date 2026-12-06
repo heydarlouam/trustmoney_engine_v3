@@ -9,6 +9,7 @@ LANGUAGE sql
 STABLE
 SECURITY DEFINER
 SET search_path = ''
+SET row_security = off
 AS $function$
   SELECT EXISTS (
     SELECT 1
