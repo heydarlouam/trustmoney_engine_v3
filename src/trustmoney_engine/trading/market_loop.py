@@ -41,12 +41,14 @@ class AccountMarketProcessor:
         self.runtimes = runtimes
         self.market_state = market_state
         self.processor = processor
+        self._queue_capacity_warning = max_queue_size
         self._queue: asyncio.Queue[
             tuple[dict[str, MarketQuote], dict[str, MarketStatus]]
-        ] = asyncio.Queue(maxsize=max_queue_size)
+        ] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
         self._fatal_error: str | None = None
+        self._last_error: str | None = None
         self._committed_accounts = 0
         self._skipped_accounts = 0
         self._committed_transitions = 0
@@ -58,6 +60,10 @@ class AccountMarketProcessor:
     @property
     def fatal_error(self) -> str | None:
         return self._fatal_error
+
+    @property
+    def last_error(self) -> str | None:
+        return self._last_error
 
     @property
     def queue_depth(self) -> int:
@@ -73,19 +79,24 @@ class AccountMarketProcessor:
 
     def notify_quote(self, quote: MarketQuote) -> None:
         """Capture an immutable quote-set snapshot for ordered tick processing."""
-        if self._fatal_error is not None or self._stopping:
+        if self._stopping:
             return
         snapshot = (
             self.market_state.snapshot(),
             self.market_state.market_states_snapshot(),
         )
-        try:
-            self._queue.put_nowait(snapshot)
-        except asyncio.QueueFull:
-            self._fatal_error = "market_tick_queue_overflow"
-            logger.critical(
-                "market_tick_queue_overflow",
-                extra={"max_queue_size": self._queue.maxsize, "symbol": quote.symbol},
+        # The queue is intentionally lossless/unbounded: dropping a tick can
+        # miss a transient SL/TP or pending trigger. max_queue_size is a
+        # pressure threshold for observability, never a fail-stop condition.
+        self._queue.put_nowait(snapshot)
+        if self._queue.qsize() >= self._queue_capacity_warning:
+            logger.warning(
+                "market_tick_queue_backlog",
+                extra={
+                    "queue_depth": self._queue.qsize(),
+                    "warning_threshold": self._queue_capacity_warning,
+                    "symbol": quote.symbol,
+                },
             )
 
     async def start(self) -> None:
@@ -110,19 +121,19 @@ class AccountMarketProcessor:
         while not self._stopping:
             snapshot = await self._queue.get()
             try:
-                if self._fatal_error is not None:
-                    return
                 quotes, market_states = snapshot
                 await self.process_snapshot(quotes, market_states=market_states)
+                self._last_error = None
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self._fatal_error = f"{type(exc).__name__}:{exc}"
+                # A bad snapshot must not terminate the long-lived market loop.
+                # The next immutable snapshot gets an independent attempt.
+                self._last_error = f"{type(exc).__name__}:{exc}"
                 logger.exception(
-                    "market_tick_processing_stopped",
+                    "market_tick_processing_failed_continuing",
                     extra={"error_type": type(exc).__name__},
                 )
-                return
             finally:
                 self._queue.task_done()
 
@@ -161,10 +172,28 @@ class AccountMarketProcessor:
                     await thread_work
                     raise
 
-        results = await asyncio.gather(*(process_account(user_id) for user_id in user_ids))
-        committed = sum(result["committed_accounts"] for result in results)
-        skipped = sum(result["skipped_accounts"] for result in results)
-        transitions_count = sum(result["committed_transitions"] for result in results)
+        results = await asyncio.gather(
+            *(process_account(user_id) for user_id in user_ids),
+            return_exceptions=True,
+        )
+        committed = 0
+        skipped = 0
+        transitions_count = 0
+        for user_id, result in zip(user_ids, results, strict=True):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, BaseException):
+                skipped += 1
+                self._last_error = f"{type(result).__name__}:{result}"
+                logger.error(
+                    "market_account_processing_failed_continuing",
+                    exc_info=(type(result), result, result.__traceback__),
+                    extra={"user_id": user_id, "error_type": type(result).__name__},
+                )
+                continue
+            committed += result["committed_accounts"]
+            skipped += result["skipped_accounts"]
+            transitions_count += result["committed_transitions"]
         self._committed_accounts += committed
         self._skipped_accounts += skipped
         self._committed_transitions += transitions_count
