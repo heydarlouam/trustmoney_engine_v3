@@ -51,20 +51,13 @@ class MarketState:
             self._market_status_checked_at[symbol] = checked_utc
             return True
 
-    def mark_all_unknown(self, *, checked_at: datetime | None = None) -> None:
-        """Invalidate session assertions while preserving cached quote provenance."""
-        observed_at = checked_at or datetime.now(UTC)
-        if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-            raise ValueError("market_state_timestamp_must_be_timezone_aware")
-        observed_utc = observed_at.astimezone(UTC)
+    def mark_all_unknown(self) -> None:
+        """Invalidate session assertions after feed loss without deleting quotes."""
         with self._lock:
             symbols = set(self._market_status) | set(self._quotes)
             for symbol in symbols:
-                previous = self._market_status_checked_at.get(symbol)
-                if previous is not None and observed_utc <= previous:
-                    continue
                 self._market_status[symbol] = "unknown"
-                self._market_status_checked_at[symbol] = observed_utc
+            self._market_status_checked_at.clear()
 
     def market_status(self, symbol: str) -> MarketStatus:
         with self._lock:
