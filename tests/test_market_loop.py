@@ -796,7 +796,7 @@ def test_fresh_symbol_transition_continues_using_persisted_mark_for_missing_symb
     now = datetime.now(UTC)
     previous = now - timedelta(seconds=30)
     stored_btc_quote = MarketQuote(
-        "BTCUSD", D("44100"), D("44101"), previous, previous,
+        "BTCUSD", D(44100), D(44101), previous, previous,
         mid=D("44100.5"), source="BiQuote",
     )
     assert store.save_market_valuation(stored_btc_quote, previous.isoformat())
