@@ -1,6 +1,6 @@
 # Supabase-Owned Financial Workflow Cutover
 
-Status: migration applied to live project; PostgREST acceptance and Engine deployment remain pending.
+Status: migration applied to live project; PR #12 is ready for review; PostgREST acceptance and Engine deployment remain pending.
 Applied migration: `20261206112321_supabase_direct_financial_and_order_intents`.
 
 Related PR: [#12 — Move financial workflows into Supabase](https://github.com/heydarlouam/trustmoney_engine_v3/pull/12)
