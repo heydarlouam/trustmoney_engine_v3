@@ -67,10 +67,12 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   liquidation sync RPCs; durable local-first order-intent reservation; periodic
   reconciliation of authoritative account balance/version while positions are open.
 - **Financial workflow removal (review branch):** Engine financial worker and
-  financial receipt orchestration are removed. A reviewed Supabase migration
-  moves withdrawal debits, admin reviews, balance adjustments, and failed-event
-  retries into synchronous Supabase RPC transactions. The migration also revokes
-  service-role execution of the legacy Engine financial queue/apply RPCs.
+  financial receipt orchestration are removed. Migration
+  `20261206112321_supabase_direct_financial_and_order_intents` moves withdrawal
+  debits, admin reviews, balance adjustments, and failed-event retries into
+  synchronous Supabase RPC transactions. It also revokes service-role execution
+  of the legacy Engine financial queue/apply RPCs. The post-apply SQL audit passed;
+  real PostgREST integration remains the final cutover gate.
 - **Account reconciliation:** External balance/version changes are merged into
   SQLite without replacing local active orders or live floating PnL. Active-order
   identity/terms mismatches fail closed.
@@ -111,8 +113,9 @@ after the latest branch run completes.
 
 ## Release gates still open
 
-1. Complete and review the Supabase financial cutover migration and real
-   PostgREST tests; confirm the Engine has no financial worker/RPC permission.
+1. Complete real PostgREST tests against the applied Supabase financial cutover;
+   confirm the Engine has no financial worker/RPC permission and Flutter handles
+   synchronous RPC responses.
 2. Update and deploy the Price Worker market-state contract described in
    `docs/MARKET_STATE_CONTRACT.md`; test open/closed/reopen, stale suppression,
    pending/SLTP deferral, gap execution, and liquidation provenance end-to-end.
