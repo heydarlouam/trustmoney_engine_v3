@@ -86,6 +86,19 @@ BEGIN
         RAISE EXCEPTION 'Withdrawal retry guard verification failed';
     END IF;
 
+    -- Order synchronization compares the text client_request_id to a UUID string.
+    v_def := pg_catalog.pg_get_functiondef(
+        'public.sync_engine_order_result_v1(jsonb)'::regprocedure
+    );
+    IF (
+        pg_catalog.length(v_def)
+        - pg_catalog.length(pg_catalog.replace(
+            v_def,'v_order.client_request_id=v_request_id::text',''
+        ))
+    ) / pg_catalog.length('v_order.client_request_id=v_request_id::text') <> 2 THEN
+        RAISE EXCEPTION 'Order sync client request ID type guard is missing';
+    END IF;
+
     -- Financial history remains; no replacement financial table is introduced.
     IF to_regclass('public.financial_events') IS NULL
        OR to_regclass('public.transactions') IS NULL
