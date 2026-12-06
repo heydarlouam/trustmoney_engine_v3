@@ -945,7 +945,7 @@ class SQLiteStore:
         account = bootstrap.get("account")
         remote_orders = bootstrap.get("active_orders")
         if not isinstance(account, dict) or not isinstance(remote_orders, list):
-            raise ValueError("outbox_recovery_bootstrap_invalid")
+            raise TypeError("outbox_recovery_bootstrap_invalid")
         with self.transaction() as db:
             stored = db.execute(
                 """SELECT account_id,snapshot_json,account_version,local_version
@@ -976,7 +976,7 @@ class SQLiteStore:
             for row in rows:
                 payload = json.loads(row["payload_json"], parse_float=Decimal)
                 if not isinstance(payload, dict):
-                    raise ValueError("outbox_recovery_payload_invalid")
+                    raise TypeError("outbox_recovery_payload_invalid")
                 if str(payload.get("account_id") or account_id) != account_id:
                     raise ValueError("outbox_recovery_payload_account_mismatch")
                 events.append({
