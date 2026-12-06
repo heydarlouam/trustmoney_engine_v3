@@ -241,7 +241,7 @@ def test_market_tick_backlog_never_latches_a_fatal_stop(tmp_path: Path) -> None:
 def test_market_loop_continues_after_one_snapshot_raises(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    store, runtimes, state, processor = _setup(tmp_path)
+    _store, _runtimes, _state, processor = _setup(tmp_path)
     calls = 0
     recovered = asyncio.Event()
 
@@ -276,7 +276,7 @@ def test_market_loop_continues_after_one_snapshot_raises(
 def test_one_account_failure_does_not_cancel_other_accounts(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    store, runtimes, state, processor = _setup(tmp_path)
+    store, _runtimes, _state, processor = _setup(tmp_path)
     monkeypatch.setattr(store, "list_users_with_active_orders", lambda: ["bad", "good"])
 
     def process_account(
