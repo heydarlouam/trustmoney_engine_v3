@@ -70,7 +70,9 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   financial receipt orchestration are removed. Migration
   `20261206112321_supabase_direct_financial_and_order_intents` moves withdrawal
   debits, admin reviews, balance adjustments, and failed-event retries into
-  synchronous Supabase RPC transactions. It also revokes service-role execution
+  synchronous Supabase RPC transactions. Corrective migration
+  `20261206112802_fix_order_intent_client_request_type` fixes the UUID/text
+  request-id comparison in order sync. It also revokes service-role execution
   of the legacy Engine financial queue/apply RPCs. The post-apply SQL audit passed;
   real PostgREST integration remains the final cutover gate.
 - **Account reconciliation:** External balance/version changes are merged into
