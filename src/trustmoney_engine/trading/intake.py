@@ -203,7 +203,12 @@ class OrderIntakeWorker:
         for item in self.store.list_unregistered_order_intents(limit=50):
             try:
                 result = await client.register_order_intent(item["payload"])
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "order_intent_registration_failed request_id=%s error=%s",
+                    item["request_id"],
+                    type(exc).__name__,
+                )
                 continue
             if result.get("status") in {"pending", "completed"}:
                 self.store.mark_order_intent_registered(item["request_id"])
@@ -213,7 +218,12 @@ class OrderIntakeWorker:
                 result = await client.reject_order_intent(
                     item["request_id"], item["user_id"], item["error"]
                 )
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "order_intent_rejection_failed request_id=%s error=%s",
+                    item["request_id"],
+                    type(exc).__name__,
+                )
                 continue
             if result.get("status") in {"rejected", "completed"}:
                 self.store.mark_order_intent_rejected(item["request_id"])
