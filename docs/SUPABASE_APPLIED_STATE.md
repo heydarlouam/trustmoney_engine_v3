@@ -41,7 +41,7 @@ All 10 application tables have RLS enabled. Authenticated has SELECT grants but 
 | `transactions` | 0 | Deposit and withdrawal transaction history |
 | `financial_events` | 0 | Internal financial operation/result ledger; not an Engine-consumed queue after cutover |
 
-The only application rows are the seven instrument records. No production user, account, order, transaction, wallet, balance-history, or event rows were present during this inspection.
+The only application rows are the seven instrument records. `auth.users` also contained 0 rows. No production profile, account, order, transaction, wallet, balance-history, or event rows were present during this inspection.
 
 ## Instrument records
 
@@ -123,6 +123,7 @@ The five legacy Engine financial claim/complete/fail/renew/apply RPCs remain def
 - No Storage buckets exist.
 - The `supabase_realtime` publication currently contains no tables.
 - No views exist in public/private.
+- Installed extensions: `pg_stat_statements 1.11`, `pgcrypto 1.3`, `plpgsql 1.0`, `supabase_vault 0.3.2`, and `uuid-ossp 1.1`.
 
 ## Migration history and source gap
 
