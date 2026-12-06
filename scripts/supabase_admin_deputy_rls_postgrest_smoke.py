@@ -3,12 +3,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+import hashlib
+import hmac
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import hmac
-import hashlib
 
 BASE = "http://127.0.0.1:3000"
 JWT_SECRET = os.environ["PGRST_JWT_SECRET"].encode()
@@ -72,7 +72,7 @@ def main():
         try:
             request("GET", "profiles", token(IDS["user"]))
             break
-        except Exception:
+        except (urllib.error.URLError, TimeoutError):
             time.sleep(1)
 
     jwt = {role: token(user_id) for role, user_id in IDS.items()}
