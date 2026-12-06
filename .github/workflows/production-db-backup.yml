@@ -35,7 +35,10 @@ jobs:
           esac
 
       - name: Install PostgreSQL client runtime
-        run: docker pull postgres:17
+        run: |
+          set -euo pipefail
+          gpg --version
+          docker pull postgres:17
 
       - name: Create, validate, encrypt, and checksum database dump
         env:
