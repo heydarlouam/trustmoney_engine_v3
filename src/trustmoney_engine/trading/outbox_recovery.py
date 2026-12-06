@@ -93,6 +93,12 @@ def rebase_account_outbox(
 
     state = _order_map(remote_orders, "remote")
     expected_local = _order_map(local_orders, "local")
+    user_id = str(events[0].get("payload", {}).get("user_id") or "")
+    if not user_id:
+        raise ValueError("outbox_recovery_user_identity_missing")
+    for item in [*remote_orders, *local_orders]:
+        if str(item.get("account_id")) != account_id or str(item.get("user_id")) != user_id:
+            raise ValueError("outbox_recovery_order_identity_mismatch")
     balance_delta = decimal.Decimal(0)
     used_delta = decimal.Decimal(0)
     pending_delta = decimal.Decimal(0)
@@ -103,6 +109,8 @@ def rebase_account_outbox(
         payload = event.get("payload")
         if not isinstance(payload, dict):
             raise TypeError("outbox_recovery_payload_invalid")
+        if str(payload.get("user_id")) != user_id or str(payload.get("account_id")) != account_id:
+            raise ValueError("outbox_recovery_payload_identity_mismatch")
         expected = payload.get("expected_account_version")
         if isinstance(expected, bool) or not isinstance(expected, int):
             raise TypeError("outbox_recovery_expected_version_invalid")
@@ -128,6 +136,8 @@ def rebase_account_outbox(
         if rpc_type == "place_order":
             if not isinstance(order, dict) or not order.get("id"):
                 raise ValueError("outbox_recovery_place_order_invalid")
+            if str(order.get("user_id")) != user_id or str(order.get("account_id")) != account_id:
+                raise ValueError("outbox_recovery_order_identity_mismatch")
             order_id = str(order["id"])
             if order_id in state or str(order.get("account_id")) != account_id:
                 raise ValueError("outbox_recovery_place_order_conflict")
@@ -144,6 +154,8 @@ def rebase_account_outbox(
         elif rpc_type == "pending_fill":
             if not isinstance(order, dict):
                 raise ValueError("outbox_recovery_pending_fill_order_invalid")
+            if str(order.get("user_id")) != user_id or str(order.get("account_id")) != account_id:
+                raise ValueError("outbox_recovery_order_identity_mismatch")
             order_id = str(order.get("id") or "")
             old = state.get(order_id)
             if old is None or old.get("status") != "pending":
@@ -158,6 +170,8 @@ def rebase_account_outbox(
         elif rpc_type in {"close_order", "cancel_order", "modify_order", "reject_pending_order"}:
             if not isinstance(order, dict):
                 raise ValueError("outbox_recovery_order_payload_invalid")
+            if str(order.get("user_id")) != user_id or str(order.get("account_id")) != account_id:
+                raise ValueError("outbox_recovery_order_identity_mismatch")
             order_id = str(order.get("id") or "")
             old = state.get(order_id)
             if old is None:
@@ -195,6 +209,9 @@ def rebase_account_outbox(
             if not isinstance(items, list):
                 raise ValueError("outbox_recovery_liquidation_orders_invalid")
             supplied = _order_map(items, "liquidation")
+            for item in supplied.values():
+                if str(item.get("user_id")) != user_id or str(item.get("account_id")) != account_id:
+                    raise ValueError("outbox_recovery_order_identity_mismatch")
             if set(supplied) != set(state):
                 raise ValueError("outbox_recovery_liquidation_order_set_mismatch")
             for order_id, terminal in supplied.items():
