@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -131,7 +132,14 @@ def test_capacity_stress_32_accounts_three_orders_bounded_parallelism(
         processor, "_process_account_snapshot_locked", measured_account_processing
     )
 
-    result = asyncio.run(processor.process_snapshot(market.snapshot(), now=now))
+    async def process_with_test_executor() -> dict[str, int]:
+        # The default asyncio executor size depends on the CI runner CPU count.
+        # Pin it to the processor's configured capacity so the barrier test is deterministic.
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=concurrency_limit))
+        return await processor.process_snapshot(market.snapshot(), now=now)
+
+    result = asyncio.run(process_with_test_executor())
 
     assert result == {
         "committed_accounts": account_count,

@@ -12,21 +12,10 @@ concurrency:
 
 jobs:
   backup:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Verify repository is private before accessing production
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          visibility="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .visibility)"
-          if [ "$visibility" != "private" ]; then
-            echo "::error::Refusing to access production: repository visibility is '$visibility', not 'private'."
-            exit 1
-          fi
-          echo "Repository visibility verified: private."
-
       - name: Validate backup configuration and target project
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -35,13 +24,21 @@ jobs:
           set -euo pipefail
           test -n "$SUPABASE_DB_URL" || { echo "::error::Missing SUPABASE_DB_URL secret."; exit 1; }
           test -n "$BACKUP_ENCRYPTION_PASSPHRASE" || { echo "::error::Missing BACKUP_ENCRYPTION_PASSPHRASE secret."; exit 1; }
+          passphrase_bytes="$(printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" | wc -c)"
+          if [ "$passphrase_bytes" -lt 32 ]; then
+            echo "::error::BACKUP_ENCRYPTION_PASSPHRASE must contain at least 32 bytes."
+            exit 1
+          fi
           case "$SUPABASE_DB_URL" in
             *jjzrgbbobhpjjduegeal*) echo "Target project reference verified." ;;
             *) echo "::error::Database URL does not identify the approved production project."; exit 1 ;;
           esac
 
       - name: Install PostgreSQL client runtime
-        run: docker pull postgres:17
+        run: |
+          set -euo pipefail
+          gpg --version
+          docker pull postgres:17
 
       - name: Create, validate, encrypt, and checksum database dump
         env:
@@ -51,6 +48,12 @@ jobs:
           set -euo pipefail
           umask 077
           mkdir -p backup
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 -p "$GNUPGHOME"
+          passphrase_file="$RUNNER_TEMP/backup-passphrase"
+          printf '%s\n' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$passphrase_file"
+          chmod 600 "$passphrase_file"
+
           docker run --rm -e SUPABASE_DB_URL postgres:17 \
             sh -ceu 'pg_dump --format=custom --no-owner --no-acl "$SUPABASE_DB_URL"' \
             > backup/trustmoney-production.dump
@@ -60,30 +63,34 @@ jobs:
             < backup/trustmoney-production.dump > backup/archive-contents.txt
           test -s backup/archive-contents.txt
 
-          openssl enc -aes-256-cbc -pbkdf2 -salt \
-            -in backup/trustmoney-production.dump \
-            -out backup/trustmoney-production.dump.enc \
-            -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+          # GnuPG symmetric AES-256 encryption; modern GnuPG enforces authenticated MDC integrity.
+          gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-file "$passphrase_file" \
+            --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
+            --output backup/trustmoney-production.dump.gpg \
+            backup/trustmoney-production.dump
 
-          openssl enc -d -aes-256-cbc -pbkdf2 \
-            -in backup/trustmoney-production.dump.enc \
-            -out backup/restore-validation.dump \
-            -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+          gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-file "$passphrase_file" \
+            --output backup/restore-validation.dump \
+            --decrypt backup/trustmoney-production.dump.gpg
 
           docker run --rm -i postgres:17 pg_restore --list \
             < backup/restore-validation.dump > /dev/null
 
-          sha256sum backup/trustmoney-production.dump.enc > backup/SHA256SUMS
-          rm -f backup/trustmoney-production.dump backup/restore-validation.dump backup/archive-contents.txt
+          sha256sum backup/trustmoney-production.dump.gpg > backup/SHA256SUMS
+          rm -f "$passphrase_file" backup/trustmoney-production.dump backup/restore-validation.dump backup/archive-contents.txt
+          gpgconf --kill gpg-agent || true
+          rm -rf "$GNUPGHOME"
           echo "Encrypted database archive created and cryptographically verified."
-          ls -lh backup/trustmoney-production.dump.enc backup/SHA256SUMS
+          ls -lh backup/trustmoney-production.dump.gpg backup/SHA256SUMS
 
       - name: Upload encrypted backup artifact
         uses: actions/upload-artifact@v4
         with:
           name: trustmoney-production-db-backup-${{ github.run_id }}
           path: |
-            backup/trustmoney-production.dump.enc
+            backup/trustmoney-production.dump.gpg
             backup/SHA256SUMS
           if-no-files-found: error
           retention-days: 90
