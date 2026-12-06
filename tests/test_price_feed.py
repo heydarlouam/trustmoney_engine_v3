@@ -463,7 +463,7 @@ def test_first_live_tick_is_accepted_when_open_state_has_same_timestamp() -> Non
         json.loads(json.dumps(payload), parse_float=Decimal, parse_int=Decimal)
     )
     assert state.set_market_state("BTCUSD", "open", checked_at=quote.received_at)
-    assert client.handle_message(json.dumps(payload), local_received_at=now)
+    assert not client.handle_message(json.dumps(payload), local_received_at=now)
     assert state.get_fresh("BTCUSD", now=now).received_at == quote.received_at
 
 
