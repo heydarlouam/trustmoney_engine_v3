@@ -55,7 +55,7 @@ def parse_tick_payload(payload: object, *, allow_closed: bool = False) -> Market
     market_state = payload.get("marketState")
     allowed_states = {"open", "closed"} if allow_closed else {"open"}
     if market_state not in allowed_states:
-        raise PriceFeedPayloadError("tick_market_state_not_tradable")
+        raise PriceFeedPayloadError("tick_market_must_be_open")
     symbol = payload.get("symbol")
     if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
         raise PriceFeedPayloadError("unsupported_symbol")
