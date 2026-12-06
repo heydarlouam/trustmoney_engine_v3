@@ -7,6 +7,7 @@ DECLARE
     v_oid oid;
     v_count integer;
     v_constraint text;
+    v_def text;
 BEGIN
     -- Retired Engine queue/apply RPCs must not be executable by any API role.
     FOREACH v_oid IN ARRAY ARRAY[
@@ -76,9 +77,12 @@ BEGIN
 
     -- Legacy failed withdrawal requests must be revalidated as flat-account
     -- operations before an Admin can retry them.
-    IF position(
-        'withdrawal_request','withdrawal_rejection'
-    )=0 THEN
+    v_def := pg_catalog.pg_get_functiondef(
+        'private.admin_retry_failed_financial_event_v1(uuid)'::regprocedure
+    );
+    IF position('withdrawal_request' in v_def)=0
+       OR position('withdrawal_rejection' in v_def)=0
+       OR position('Withdrawal request no longer meets balance and flat-account requirements' in v_def)=0 THEN
         RAISE EXCEPTION 'Withdrawal retry guard verification failed';
     END IF;
 
