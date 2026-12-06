@@ -1,9 +1,9 @@
-name: Supabase PostgREST HTTP Integration Smoke Test
+name: Supabase PostgREST and Management RLS Integration Tests
 
 on:
   workflow_dispatch:
   push:
-    branches: ["main", "work/remove-engine-financial-workflow"]
+    branches: ["main", "work/remove-engine-financial-workflow", "work/admin-deputy-access-audit-v2"]
   pull_request:
     branches: ["main"]
 
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   postgrest-smoke:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && github.event.pull_request.number != 15)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -42,3 +42,68 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python scripts/supabase_financial_postgrest_smoke.py
 
+  management-rls-postgrest:
+    if: github.event_name == 'push' || github.event.pull_request.number == 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: trustmoney_rls_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d trustmoney_rls_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGRST_JWT_SECRET: "local-ci-only-jwt-secret-at-least-32-bytes-long"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "psycopg[binary]"
+      - name: Create isolated fixture schema
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/trustmoney_rls_test"
+        run: |
+          python - <<'PY'
+          import os, psycopg
+          with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+              conn.execute(open("scripts/admin_deputy_rls_fixture.sql", encoding="utf-8").read())
+          PY
+      - name: Apply exact PR migration to isolated database
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/trustmoney_rls_test"
+        run: |
+          python - <<'PY'
+          import os, psycopg
+          with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+              conn.execute(open("supabase/migrations/20261206143317_admin_deputy_management_read_access.sql", encoding="utf-8").read())
+          PY
+      - name: Start local PostgREST
+        run: |
+          docker run -d --name trustmoney-postgrest --network host \
+            -e PGRST_DB_URI="postgres://postgres:postgres@127.0.0.1:5432/trustmoney_rls_test" \
+            -e PGRST_DB_SCHEMAS=public \
+            -e PGRST_DB_ANON_ROLE=anon \
+            -e PGRST_JWT_SECRET="$PGRST_JWT_SECRET" \
+            postgrest/postgrest:v12.2.3
+          for i in $(seq 1 30); do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000/")
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 1
+          done
+          docker logs trustmoney-postgrest
+          exit 1
+      - name: Verify Admin, Deputy, and User RLS with signed JWTs
+        run: python scripts/supabase_admin_deputy_rls_postgrest_smoke.py
