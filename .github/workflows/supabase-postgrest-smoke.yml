@@ -98,7 +98,8 @@ jobs:
             -e PGRST_JWT_SECRET="$PGRST_JWT_SECRET" \
             postgrest/postgrest:v12.2.3
           for i in $(seq 1 30); do
-            if curl -fsS "http://127.0.0.1:3000/profiles?select=id" >/dev/null; then exit 0; fi
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000/")
+            if [ "$code" = "200" ]; then exit 0; fi
             sleep 1
           done
           docker logs trustmoney-postgrest
