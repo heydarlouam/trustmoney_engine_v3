@@ -15,8 +15,8 @@ from trustmoney_engine.runtime.bootstrap import (
     AccountReconciliationPending,
 )
 from trustmoney_engine.runtime.manager import RuntimeManager
-from trustmoney_engine.trading.calculations import account_metrics
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.trading.calculations import account_metrics
 
 
 def _order(order_id: str = "o1") -> dict[str, Any]:
@@ -56,6 +56,7 @@ def _set_metrics(account: dict[str, Any]) -> None:
     account["equity"] = equity
     account["free_margin"] = free_margin
     account["margin_level"] = margin_level
+
 
 def _bootstrap(
     *,
