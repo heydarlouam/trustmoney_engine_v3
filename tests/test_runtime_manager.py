@@ -30,7 +30,6 @@ import pytest
 from trustmoney_engine.runtime.bootstrap import (
     AccountBootstrapService,
     AccountNotEligible,
-    AccountReconciliationPending,
 )
 
 
