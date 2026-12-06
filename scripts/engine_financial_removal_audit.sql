@@ -59,6 +59,29 @@ BEGIN
         END IF;
     END LOOP;
 
+    -- Public financial entry points apply synchronously through Supabase.
+    FOREACH v_oid IN ARRAY ARRAY[
+        'private.request_withdrawal_v1(uuid,numeric,text,text)'::regprocedure::oid,
+        'private.admin_review_transaction_v1(uuid,text,uuid,text)'::regprocedure::oid,
+        'private.admin_enqueue_balance_adjustment_v1(uuid,numeric,text,uuid)'::regprocedure::oid,
+        'private.admin_retry_failed_financial_event_v1(uuid)'::regprocedure::oid
+    ] LOOP
+        IF position(
+            'private.apply_financial_event_now_v1',
+            pg_catalog.pg_get_functiondef(v_oid)
+        )=0 THEN
+            RAISE EXCEPTION 'A financial RPC still depends on Engine processing';
+        END IF;
+    END LOOP;
+
+    -- Legacy failed withdrawal requests must be revalidated as flat-account
+    -- operations before an Admin can retry them.
+    IF position(
+        'withdrawal_request','withdrawal_rejection'
+    )=0 THEN
+        RAISE EXCEPTION 'Withdrawal retry guard verification failed';
+    END IF;
+
     -- Financial history remains; no replacement financial table is introduced.
     IF to_regclass('public.financial_events') IS NULL
        OR to_regclass('public.transactions') IS NULL
