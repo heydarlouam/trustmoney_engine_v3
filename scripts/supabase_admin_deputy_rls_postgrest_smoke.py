@@ -95,8 +95,12 @@ def main():
 
     deputy = jwt["deputy"]
     for table in TABLES:
-        status, _ = request("POST", table, deputy, {"id": "70000000-0000-4000-8000-000000000001",
-                                                      "user_id": IDS["deputy"]})
+        insert_payload = ({"id": "70000000-0000-4000-8000-000000000001",
+                            "role": "user", "is_active": True}
+                           if table == "profiles"
+                           else {"id": "70000000-0000-4000-8000-000000000001",
+                                 "user_id": IDS["deputy"]})
+        status, _ = request("POST", table, deputy, insert_payload)
         check(status in (401, 403, 404), f"Deputy INSERT {table} unexpectedly returned HTTP {status}")
         status, _ = request("PATCH", table, deputy, {"id": ROW_IDS[table]})
         check(status in (401, 403, 404), f"Deputy UPDATE {table} unexpectedly returned HTTP {status}")
