@@ -88,7 +88,7 @@ jobs:
           python - <<'PY'
           import os, psycopg
           with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
-              conn.execute(open("supabase/migrations/20261206120000_admin_deputy_management_read_access.sql", encoding="utf-8").read())
+              conn.execute(open("supabase/migrations/20261206143317_admin_deputy_management_read_access.sql", encoding="utf-8").read())
           PY
       - name: Start local PostgREST
         run: |
