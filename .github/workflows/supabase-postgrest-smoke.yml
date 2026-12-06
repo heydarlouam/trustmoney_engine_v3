@@ -1,4 +1,4 @@
-name: Supabase PostgREST HTTP Integration Smoke Test
+name: Supabase PostgREST and Management RLS Integration Tests
 
 on:
   workflow_dispatch:
