@@ -51,8 +51,8 @@ def test_active_local_order_reconciles_supabase_snapshot(tmp_path: Path) -> None
     now = "2026-12-06T00:00:00+00:00"
     snapshot = {
         "id": "a1", "balance": Decimal(100), "equity": Decimal(100),
-        "floating_pnl": Decimal("0"), "used_margin": Decimal("0"),
-        "free_margin": Decimal(100), "pending_margin": Decimal("0"),
+        "floating_pnl": Decimal(0), "used_margin": Decimal(0),
+        "free_margin": Decimal(100), "pending_margin": Decimal(0),
         "margin_level": None, "leverage": 300, "account_version": 1,
         "is_active": True, "liquidation_status": "active",
         "profile_active": True, "profile_role": "user", "can_trade": True,
