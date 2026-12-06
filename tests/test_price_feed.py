@@ -572,3 +572,93 @@ def test_stale_open_symbol_does_not_block_another_fresh_market_readiness() -> No
     assert report["unknown_market_state_symbols"] == [
         "ETHUSD", "UKOIL", "US30", "USOIL", "XAGUSD"
     ]
+
+
+
+def test_open_handshake_snapshot_does_not_create_a_fresh_executable_quote() -> None:
+    now = datetime.now(UTC)
+    old = now - timedelta(hours=3)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    cached_open = tick(symbol="BTCUSD", received=old.isoformat())
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+        "marketStates": {
+            "BTCUSD": {
+                "marketState": "open",
+                "checkedAt": (now - timedelta(seconds=1)).isoformat(),
+                "source": "BiQuote",
+            }
+        },
+        "prices": {"BTCUSD": cached_open},
+        "timestamp": now.isoformat(),
+    }
+
+    assert client.handle_message(json.dumps(handshake))
+    assert state.market_status("BTCUSD") == "open"
+    assert "BTCUSD" not in state.snapshot()
+    with pytest.raises(ValueError, match="quote_missing"):
+        state.get_fresh("BTCUSD", now=now)
+
+
+def test_first_fresh_tick_after_reconnect_reopens_and_marks_from_current_price() -> None:
+    now = datetime.now(UTC)
+    old = now - timedelta(hours=1)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    cached = tick(symbol="XAUUSD", received=old.isoformat())
+    cached["marketState"] = "closed"
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+        "marketStates": {
+            "XAUUSD": {
+                "marketState": "closed",
+                "checkedAt": (old + timedelta(seconds=1)).isoformat(),
+                "source": "BiQuote",
+            }
+        },
+        "prices": {"XAUUSD": cached},
+        "timestamp": (old + timedelta(seconds=2)).isoformat(),
+    }
+    assert client.handle_message(json.dumps(handshake))
+    assert state.market_status("XAUUSD") == "closed"
+
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "disconnected",
+        "timestamp": now.isoformat(),
+    }))
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "subscribed",
+        "timestamp": (now + timedelta(seconds=1)).isoformat(),
+    }))
+    assert state.market_status("XAUUSD") == "unknown"
+
+    reopen_at = now + timedelta(seconds=2)
+    client.handle_message(json.dumps({
+        "type": "market_state",
+        "symbol": "XAUUSD",
+        "marketState": "open",
+        "checkedAt": reopen_at.isoformat(),
+        "source": "BiQuote",
+    }))
+    fresh_payload = tick(
+        symbol="XAUUSD",
+        received=reopen_at.isoformat(),
+    )
+    client.handle_message(
+        json.dumps(fresh_payload),
+        local_received_at=reopen_at,
+    )
+
+    fresh = state.get_fresh("XAUUSD", now=reopen_at)
+    assert fresh.received_at == reopen_at
+    assert fresh.bid == Decimal("1387.47")
+    assert fresh.engine_received_at == reopen_at
