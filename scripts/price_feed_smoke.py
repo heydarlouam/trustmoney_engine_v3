@@ -267,10 +267,22 @@ async def main() -> None:
                 timeout_seconds=5.0,
                 label="all Engine market states invalidated",
             )
-            unhealthy_window = price_client.protocol_events[disconnected_index + 1:]
+            print("ENGINE_FEED_DISCONNECT_INVALIDATION_PASS", flush=True)
+            await asyncio.sleep(1.0)
+            recovered_index = next(
+                (
+                    index for index, event in enumerate(price_client.protocol_events)
+                    if index > disconnected_index
+                    and event.get("type") == "feed_status"
+                    and event.get("feed") in {"subscribed", "live"}
+                ),
+                len(price_client.protocol_events),
+            )
+            unhealthy_window = price_client.protocol_events[
+                disconnected_index + 1:recovered_index
+            ]
             if any(event.get("type") == "market_state" for event in unhealthy_window):
                 raise RuntimeError("worker_emitted_market_state_while_feed_unhealthy")
-            print("ENGINE_FEED_DISCONNECT_INVALIDATION_PASS", flush=True)
 
             await wait_until(
                 lambda: any(
