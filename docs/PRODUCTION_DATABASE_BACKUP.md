@@ -7,12 +7,15 @@ before applying the Admin/Deputy read-access migration.
 
 Approved Supabase project ref: `jjzrgbbobhpjjduegeal` (region: ap-southeast-2).
 
-## Security model for this Public repository
+## Security model
 
 - The workflow is manual only and can run only from the `main` branch.
-- The repository remains Public. GitHub Actions artifacts in a Public repository
-  may be downloadable by anyone who can read the repository. Treat the uploaded
-  artifact as public ciphertext, not private storage.
+- The workflow supports either Public or Private repository visibility. Visibility
+  is not used as a run gate.
+- In a Public repository, GitHub Actions artifacts may be downloadable by anyone
+  who can read the repository. In a Private repository, artifact access is limited
+  to users with repository access. Treat the uploaded artifact as public ciphertext
+  regardless of visibility; do not rely on GitHub artifact privacy for confidentiality.
 - The dump is encrypted with GnuPG symmetric AES-256 using the repository secret
   `BACKUP_ENCRYPTION_PASSPHRASE`. Modern GnuPG enforces authenticated MDC integrity.
 - A temporary passphrase file is created with restrictive permissions on the ephemeral
