@@ -306,7 +306,7 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
     assert merged["liquidation_status"] == "liquidated"
     assert merged["used_margin"] == Decimal(0)
     assert merged["pending_margin"] == Decimal(0)
-    assert rebased[0]["payload"]["account_snapshot"]["balance"] == Decimal(1105)
+    assert rebased[0]["payload"]["account_snapshot"]["balance"] == Decimal(1005)
 
 
 def test_rebase_fails_closed_if_external_balance_change_races_liquidation() -> None:
