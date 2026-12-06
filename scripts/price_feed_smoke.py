@@ -8,6 +8,7 @@ import httpx
 
 from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.marketdata.price_feed import SUPPORTED_SYMBOLS, PriceFeedClient
+from trustmoney_engine.marketdata.readiness import market_readiness
 from trustmoney_engine.marketdata.state import MarketState
 
 BASE_URL = "https://trustmoney-price-feed.amintrade2777.workers.dev"
@@ -22,40 +23,31 @@ async def main() -> None:
         response = await client.get(f"{BASE_URL}/health")
         response.raise_for_status()
         health = response.json()
-        market_responses = await asyncio.gather(*(
-            client.get(f"https://biquote.io/api/{symbol}")
-            for symbol in sorted(SUPPORTED_SYMBOLS)
-        ))
-        market_states: dict[str, dict[str, object]] = {}
-        for market_response in market_responses:
-            market_response.raise_for_status()
-            tick = market_response.json()
-            symbol = str(tick.get("symbol", ""))
-            market_states[symbol] = {
-                "marketState": tick.get("marketState"),
-                "stale": tick.get("stale"),
-                "quoteAgeSeconds": tick.get("quoteAgeSeconds"),
-            }
-    print(f"worker_health={json.dumps(health, sort_keys=True)}", flush=True)
-    print(f"biquote_market_states={json.dumps(market_states, sort_keys=True)}", flush=True)
-    def market_is_fresh_open(snapshot: dict[str, object]) -> bool:
-        age = snapshot.get("quoteAgeSeconds")
-        return (
-            snapshot.get("marketState") == "open"
-            and snapshot.get("stale") is not True
-            and isinstance(age, (int, float))
-            and age <= QUOTE_MAX_AGE_SECONDS
+
+    if not isinstance(health, dict):
+        raise TypeError("worker_health_payload_must_be_object")
+    health_states = health.get("marketStates")
+    if not isinstance(health_states, dict):
+        raise TypeError("worker_health_market_states_missing")
+    normalized_states = {
+        symbol: health_states.get(symbol, "unknown")
+        for symbol in sorted(SUPPORTED_SYMBOLS)
+    }
+    invalid_states = sorted(
+        symbol for symbol, status in normalized_states.items()
+        if status not in {"open", "closed", "unknown"}
+    )
+    if invalid_states:
+        raise RuntimeError(
+            "worker_health_market_state_invalid:" + ",".join(invalid_states)
         )
 
-    unavailable_markets = sorted(
-        symbol for symbol in SUPPORTED_SYMBOLS
-        if symbol not in market_states or not market_is_fresh_open(market_states[symbol])
+    print(f"worker_health={json.dumps(health, sort_keys=True)}", flush=True)
+    print(
+        "worker_market_sessions="
+        + json.dumps(normalized_states, sort_keys=True),
+        flush=True,
     )
-    if unavailable_markets:
-        raise RuntimeError(
-            "biquote_required_markets_not_open_or_fresh:"
-            + ",".join(unavailable_markets)
-        )
 
     state = MarketState(max_age_seconds=QUOTE_MAX_AGE_SECONDS)
     counts: Counter[str] = Counter()
@@ -74,18 +66,17 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     started = loop.time()
     deadline = started + OBSERVATION_SECONDS
+    final_report: dict[str, object] = {}
     try:
         while loop.time() < deadline:
             now = loop.time()
             connected_seen = connected_seen or price_client.is_connected
             handshake_seen = handshake_seen or price_client.is_handshaken
-            ready, _ = state.readiness(set(SUPPORTED_SYMBOLS))
-            if ready:
+            report = market_readiness(state, price_client)
+            if report["ready"] is True:
                 if readiness_started is None:
                     readiness_started = now
-                longest_ready_window = max(
-                    longest_ready_window, now - readiness_started,
-                )
+                longest_ready_window = max(longest_ready_window, now - readiness_started)
             else:
                 readiness_started = None
             await asyncio.sleep(0.1)
@@ -94,21 +85,50 @@ async def main() -> None:
         handshake_seen = handshake_seen or price_client.is_handshaken
         connected_at_end = price_client.is_connected
         handshake_at_end = price_client.is_handshaken
+        final_report = market_readiness(state, price_client)
+        final_states = state.market_states_snapshot()
         await price_client.stop()
-    ready_at_end, missing_at_end = state.readiness(set(SUPPORTED_SYMBOLS))
     if readiness_started is not None:
         longest_ready_window = max(
             longest_ready_window, loop.time() - readiness_started,
         )
-    missing_ticks = sorted(set(SUPPORTED_SYMBOLS).difference(counts))
+    open_symbols_at_end = {
+        symbol for symbol in SUPPORTED_SYMBOLS
+        if final_states.get(symbol) == "open"
+    }
+    initial_closed_without_live_ticks = {
+        symbol for symbol, status in normalized_states.items()
+        if status == "closed" and counts[symbol] == 0
+    }
+    closed_state_mismatches = sorted(
+        symbol for symbol in initial_closed_without_live_ticks
+        if final_states.get(symbol) != "closed"
+    )
+    closed_symbols_at_end = sorted(
+        symbol for symbol in SUPPORTED_SYMBOLS
+        if final_states.get(symbol) == "closed"
+    )
+    unknown_symbols_at_end = sorted(
+        symbol for symbol in SUPPORTED_SYMBOLS
+        if final_states.get(symbol, "unknown") == "unknown"
+    )
+    live_tick_symbols = sorted(
+        symbol for symbol in open_symbols_at_end if counts[symbol] > 0
+    )
+    missing_live_ticks = sorted(open_symbols_at_end.difference(live_tick_symbols))
     print(
         "ENGINE_PRICE_CLIENT_SMOKE_RESULT "
         f"connected={connected_seen} handshake={handshake_seen} "
         f"connected_at_end={connected_at_end} handshake_at_end={handshake_at_end} "
         f"observed_seconds={loop.time() - started:.1f} "
-        f"longest_all_symbol_fresh_window={longest_ready_window:.1f} "
-        f"ready_at_end={ready_at_end} missing_or_stale_at_end={missing_at_end} "
-        f"missing_tick_symbols={missing_ticks} "
+        f"longest_ready_window={longest_ready_window:.1f} "
+        f"ready_at_end={final_report.get('ready')} "
+        f"readiness_status={final_report.get('status')} "
+        f"open_symbols_at_end={sorted(open_symbols_at_end)} "
+        f"closed_symbols_at_end={closed_symbols_at_end} "
+        f"closed_state_mismatches={closed_state_mismatches} "
+        f"unknown_symbols_at_end={unknown_symbols_at_end} "
+        f"missing_live_tick_symbols={missing_live_ticks} "
         f"tick_counts={dict(sorted(counts.items()))}",
         flush=True,
     )
@@ -119,19 +139,31 @@ async def main() -> None:
         raise RuntimeError("engine_price_client_never_completed_worker_handshake")
     if not connected_at_end or not handshake_at_end:
         raise RuntimeError("engine_price_client_not_connected_and_handshaken_at_end")
-    if missing_ticks:
+    if missing_live_ticks:
         raise RuntimeError(
-            "engine_price_client_missing_symbols:" + ",".join(missing_ticks)
+            "engine_price_client_missing_open_market_ticks:"
+            + ",".join(missing_live_ticks)
         )
-    if not ready_at_end:
+    if closed_state_mismatches:
         raise RuntimeError(
-            "engine_price_client_seven_symbol_readiness_not_fresh_at_end:"
-            + ",".join(missing_at_end)
+            "engine_price_client_closed_state_mismatch:"
+            + ",".join(closed_state_mismatches)
+        )
+    if final_report.get("ready") is not True:
+        raise RuntimeError(
+            "engine_price_client_market_readiness_failed:"
+            + str(final_report.get("status"))
         )
     if longest_ready_window < REQUIRED_CONTINUOUS_READINESS_SECONDS:
         raise RuntimeError(
-            "engine_price_client_seven_symbol_readiness_not_sustained:"
+            "engine_price_client_market_readiness_not_sustained:"
             f"{longest_ready_window:.1f}s"
+        )
+    if not open_symbols_at_end:
+        print(
+            "LIVE_TICK_VERIFICATION=skipped_no_open_symbols_at_end; "
+            "deterministic open/reopen behavior is covered by automated tests",
+            flush=True,
         )
 
 

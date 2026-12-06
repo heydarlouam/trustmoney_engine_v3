@@ -195,29 +195,49 @@ class AccountMarketProcessor:
 
         orders = tuple(_order_from_dict(item) for item in raw_orders)
         required_symbols = {order.symbol for order in orders}
+        open_position_symbols = {
+            order.symbol for order in orders if order.status == "open"
+        }
         account_quotes: dict[str, MarketQuote] = {}
         closed_symbols: set[str] = set()
+        deferred_symbols: set[str] = set()
         quotes_ready = True
         for symbol in required_symbols:
             status = market_states.get(symbol, "unknown")
             quote = quotes.get(symbol)
-            if quote is None:
-                quotes_ready = False
-                break
             if status == "closed":
                 closed_symbols.add(symbol)
-            elif status == "open":
+                deferred_symbols.add(symbol)
+                if quote is None:
+                    if symbol in open_position_symbols:
+                        quotes_ready = False
+                        break
+                    continue
+                account_quotes[symbol] = quote
+                continue
+            if status == "open":
+                if quote is None:
+                    if symbol in open_position_symbols:
+                        quotes_ready = False
+                        break
+                    deferred_symbols.add(symbol)
+                    continue
                 try:
                     validate_quote_freshness(
                         quote, self.processor.quote_staleness_seconds, current_time
                     )
                 except ValueError:
-                    quotes_ready = False
-                    break
-            else:
+                    if symbol in open_position_symbols:
+                        quotes_ready = False
+                        break
+                    deferred_symbols.add(symbol)
+                    continue
+                account_quotes[symbol] = quote
+                continue
+            if symbol in open_position_symbols:
                 quotes_ready = False
                 break
-            account_quotes[symbol] = quote
+            deferred_symbols.add(symbol)
         if not quotes_ready:
             skipped += 1
             return {
@@ -346,6 +366,7 @@ class AccountMarketProcessor:
             quotes=account_quotes,
             now=current_time,
             closed_symbols=closed_symbols,
+            deferred_symbols=deferred_symbols,
         )
         old_by_id = {order.id: order for order in orders}
         changed_orders = [

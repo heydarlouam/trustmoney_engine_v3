@@ -91,9 +91,11 @@ def _setup(
     runtimes = RuntimeManager(store)
     runtimes.get_or_load("u1")
     instrument = Instrument("XAUUSD", D(100), D("0.01"), D("1.00"), D("0.01"), 2)
+    silver = Instrument("XAGUSD", D(100), D("0.001"), D("1.00"), D("0.001"), 3)
     state = MarketState(5)
     market_processor = AccountMarketProcessor(
-        store, runtimes, state, OrderProcessor({"XAUUSD": instrument}, 5)
+        store, runtimes, state,
+        OrderProcessor({"XAUUSD": instrument, "XAGUSD": silver}, 5),
     )
     return store, runtimes, state, market_processor
 
@@ -562,3 +564,185 @@ def test_liquidation_uses_closed_last_quote_and_persists_price_provenance(
     assert provenance["engine_received_at"] == old.isoformat()
     assert provenance["source"] == "BiQuote"
     assert payload["price_provenance"]["BTCUSD"]["price_basis"] == "live_market"
+
+
+def test_pending_without_quote_does_not_block_open_position_processing(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account["pending_margin"] = "14.66666667"
+    account["free_margin"] = "918.66666666"
+    store, runtimes, state, market_processor = _setup(tmp_path, snapshot=account)
+    pending = _open_order(
+        id="p1", symbol="BTCUSD", status="pending", order_type="limit",
+        margin="14.66666667", commission="0", pending_price="44000",
+        entry_price=None,
+    )
+    store.save_order(
+        "p1", "u1", "a1", "pending", 1, pending, datetime.now(UTC).isoformat()
+    )
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    assert state.update(_quote(now), local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(
+        state.snapshot(),
+        now=now,
+        market_states={"XAUUSD": "open", "BTCUSD": "unknown"},
+    ))
+
+    assert result["committed_accounts"] == 1
+    assert result["skipped_accounts"] == 0
+    active = store.list_active_orders("u1")
+    assert {item["id"]: item["status"] for item in active} == {
+        "o1": "open", "p1": "pending",
+    }
+    updated = store.load_account("u1")
+    assert updated is not None
+    assert updated["floating_pnl"] == "90.00000000"
+    assert updated["pending_margin"] == "14.66666667"
+
+
+def test_pending_in_closed_market_without_last_quote_does_not_block_open_symbol(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account["pending_margin"] = "14.66666667"
+    account["free_margin"] = "918.66666666"
+    store, runtimes, state, market_processor = _setup(tmp_path, snapshot=account)
+    pending = _open_order(
+        id="p1", symbol="BTCUSD", status="pending", order_type="limit",
+        margin="14.66666667", commission="0", pending_price="44000",
+        entry_price=None,
+    )
+    store.save_order(
+        "p1", "u1", "a1", "pending", 1, pending, datetime.now(UTC).isoformat()
+    )
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    assert state.update(_quote(now), local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(
+        state.snapshot(),
+        now=now,
+        market_states={"XAUUSD": "open", "BTCUSD": "closed"},
+    ))
+
+    assert result["committed_accounts"] == 1
+    assert result["skipped_accounts"] == 0
+    active = store.list_active_orders("u1")
+    assert {item["id"]: item["status"] for item in active} == {
+        "o1": "open", "p1": "pending",
+    }
+    updated = store.load_account("u1")
+    assert updated is not None
+    assert updated["floating_pnl"] == "90.00000000"
+    assert updated["pending_margin"] == "14.66666667"
+
+
+def test_closed_position_defers_sl_until_first_reopen_tick_while_other_symbol_runs(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account["used_margin"] = "133.33333334"
+    account["free_margin"] = "866.66666666"
+    xau = _open_order()
+    xag = _open_order(
+        id="o2", symbol="XAGUSD", entry_price="2000",
+        margin="66.66666667", stop_loss="1990",
+    )
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=xau, snapshot=account
+    )
+    store.save_order("o2", "u1", "a1", "open", 1, xag, datetime.now(UTC).isoformat())
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    assert state.update(_quote(now), local_received_at=now)
+    old = now - timedelta(seconds=120)
+    closed_quote = MarketQuote(
+        "XAGUSD", D(1980), D("1980.5"), old, old,
+        mid=D("1980.25"), source="BiQuote",
+    )
+    assert state.update(closed_quote, local_received_at=old)
+    assert state.set_market_state("XAGUSD", "closed", checked_at=now)
+
+    closed_result = asyncio.run(market_processor.process_snapshot(
+        state.snapshot(),
+        now=now,
+        market_states={"XAUUSD": "open", "XAGUSD": "closed"},
+    ))
+
+    assert closed_result["committed_accounts"] == 1
+    assert closed_result["committed_transitions"] == 0
+    active = {item["id"]: item for item in store.list_active_orders("u1")}
+    assert active["o2"]["status"] == "open"
+    assert store.load_account("u1")["floating_pnl"] != "0.00000000"
+
+    reopened_at = now + timedelta(seconds=1)
+    live_xag = MarketQuote(
+        "XAGUSD", D(1980), D("1980.5"), reopened_at, reopened_at,
+        mid=D("1980.25"), source="BiQuote",
+    )
+    assert state.set_market_state(
+        "XAGUSD", "open", checked_at=reopened_at - timedelta(microseconds=1)
+    )
+    assert state.update(live_xag, local_received_at=reopened_at)
+
+    reopened_result = asyncio.run(market_processor.process_snapshot(
+        state.snapshot(),
+        now=reopened_at,
+        market_states=state.market_states_snapshot(),
+    ))
+
+    assert reopened_result["committed_transitions"] == 1
+    with store.reader() as db:
+        saved = db.execute(
+            "SELECT status,order_json FROM orders WHERE order_id='o2'"
+        ).fetchone()
+        event = db.execute(
+            "SELECT payload_json FROM outbox ORDER BY outbox_id DESC LIMIT 1"
+        ).fetchone()
+    assert saved["status"] == "closed"
+    closed_data = json.loads(saved["order_json"])
+    assert closed_data["exit_price"] == "1980"
+    assert json.loads(event["payload_json"])["reason"] == "stop_loss"
+
+
+def test_closed_pending_with_crossed_cached_quote_remains_pending(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account["pending_margin"] = "66.66666667"
+    account["free_margin"] = "866.66666666"
+    pending = _open_order(
+        id="p1", symbol="XAGUSD", status="pending", order_type="limit",
+        margin="66.66666667", commission="0", pending_price="2000",
+        entry_price=None,
+    )
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, snapshot=account
+    )
+    store.save_order(
+        "p1", "u1", "a1", "pending", 1, pending, datetime.now(UTC).isoformat()
+    )
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    assert state.update(_quote(now), local_received_at=now)
+    old = now - timedelta(minutes=10)
+    crossed_closed_quote = MarketQuote(
+        "XAGUSD", D(1980), D("1980.5"), old, old,
+        mid=D("1980.25"), source="BiQuote",
+    )
+    assert state.update(crossed_closed_quote, local_received_at=old)
+    assert state.set_market_state("XAGUSD", "closed", checked_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(
+        state.snapshot(),
+        now=now,
+        market_states={"XAUUSD": "open", "XAGUSD": "closed"},
+    ))
+
+    assert result["committed_accounts"] == 1
+    assert result["committed_transitions"] == 0
+    active = {item["id"]: item["status"] for item in store.list_active_orders("u1")}
+    assert active == {"o1": "open", "p1": "pending"}

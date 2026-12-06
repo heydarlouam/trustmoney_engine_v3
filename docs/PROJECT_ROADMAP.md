@@ -2,7 +2,8 @@
 
 Last reviewed: 2026-12-06  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Active branch: `main`  
+Mainline: `main` (unchanged by this work)  
+Active work branch: `work/market-state-worker-compat`  
 Operating target: **Single Engine instance**
 
 This document is the current project dashboard. Update the status and evidence here whenever a meaningful implementation phase is completed. Historical implementation details remain in `docs/IMPLEMENTATION_STATUS.md` and the focused design documents.
@@ -38,9 +39,9 @@ The following values are the latest recorded evidence on mainline at the time of
 
 | Metric | Latest verified value |
 |---|---:|
-| Engine automated tests | 138 passed |
-| Ruff | Passed |
-| Mypy | Passed |
+| Engine automated tests on mainline baseline | 138 passed |
+| Mainline Ruff | Passed |
+| Mainline Mypy | Passed |
 | Real PostgREST integration | Passed for the covered order and financial lifecycle cases |
 | Configured instruments | 7 |
 | Registered Supabase migrations | 28 |
@@ -50,7 +51,9 @@ The following values are the latest recorded evidence on mainline at the time of
 | New Supabase tables/columns in the completed verification work | 0 |
 
 Evidence:
-- Engine CI: run `47570828507` — 138 tests, Ruff, and Mypy passed.
+- Mainline Engine CI: run `47570828507` — 138 tests, Ruff, and Mypy passed.
+- Current market-session work branch: run `47625100773` — 158 tests passed, Ruff passed, and Mypy passed at commit `405d4f37d3f20fc6d603aa01544d5e32c16b06d8`.
+- Live Worker WebSocket smoke: run `47625100773` — quality passed; live-price-feed-smoke job is queued and still must pass before this phase is accepted.
 - Supabase PostgREST HTTP integration: run `47571238085` — covered order and financial lifecycle, retries, idempotency, invalid payload guards, history query, and cleanup.
 - Live Supabase inventory and migration-source gap: `docs/SUPABASE_APPLIED_STATE.md`.
 - Detailed implementation/release status: `docs/IMPLEMENTATION_STATUS.md`.
@@ -66,8 +69,8 @@ Evidence:
 | Order history synchronization | Implemented and tested | Terminal history retained in Supabase |
 | Account-level liquidation | Implemented and tested | Account-level operation and idempotent Supabase receipt |
 | SQLite durability and crash recovery | Implemented and tested | WAL, durable intake/Outbox, lease recovery, single-process lock |
-| Market open/closed handling in Engine | Implemented; Worker integration pending | Closed-market SL/TP and pending triggers are deferred; reopening uses first tradable price |
-| Price Worker market-state protocol | Pending external Worker implementation | Review the user's Worker code before finalizing the contract |
+| Market open/closed handling in Engine | Implemented on work branch; not merged | Current Worker handshake, timestamp-based state events, stale cache/sweep handling, per-symbol readiness, pending deferral, and reopen gap execution have deterministic coverage |
+| Price Worker market-state protocol | Source reviewed; one outage-safety change pending | Current Worker does not broadcast upstream feed disconnects to existing clients; it can misclassify feed outage as market closed after the silence threshold. Engine accepts feed_status events; required Worker patch is documented in `docs/WORKER_FEED_STATUS_PATCH.md`, but Worker has not been changed or deployed |
 | Deposit/withdrawal processing in Engine | **Removal requested; not yet removed** | Current code still contains a financial-event worker and related queue/receipt integration |
 | Flutter/Supabase financial flow | Supabase-owned | Must remain independent of Engine availability |
 | Partial Close | Deferred | Future feature; not a current release blocker |
@@ -91,12 +94,13 @@ Evidence:
 
 ### Phase B — Complete Single Engine trading acceptance
 
-1. Review and integrate the market open/closed implementation supplied by the user.
-2. Verify seven-symbol state handling, stale/missing quotes, closed-market behavior, and reopen gap execution.
-3. Complete instrument-specific boundary/precision and malformed-payload decision tables.
-4. Add a deterministic race test for pending fill versus SL/TP modification.
-5. Run network failure, restart recovery, sustained mixed-load, and SQLite restore/reconciliation tests.
-6. Complete security review and operational runbook.
+1. Engine compatibility with the deployed Worker message shapes is implemented on the work branch; review and merge only after the remaining Worker outage-safety event is deployed.
+2. Add Worker feed_status broadcasts and suppress closed-state inference while the upstream SignalR feed is disconnected. The GitHub integration currently returns HTTP 403 for Worker-repository writes; access is required to apply this final Worker change.
+3. Verify seven-symbol open/closed/unknown handling, cached quote provenance, per-symbol readiness, closed-market order behavior, and reopen gap execution.
+4. Complete instrument-specific boundary/precision and malformed-payload decision tables.
+5. Add a deterministic race test for pending fill versus SL/TP modification.
+6. Run network failure, restart recovery, sustained mixed-load, and SQLite restore/reconciliation tests.
+7. Complete security review and operational runbook.
 
 ### Explicitly out of scope for this phase
 
@@ -116,7 +120,7 @@ Evidence:
 - `margin_level = equity / used_margin * 100`, or NULL when used margin is zero.
 - Market buy executes at ask; market sell at bid. Closing a buy uses bid; closing a sell uses ask.
 - Stop Loss is evaluated before Take Profit.
-- Closed/unknown markets do not accept normal market execution or manual close; pending triggers and SL/TP are deferred until the market reopens.
+- Closed/unknown markets do not accept normal market execution or manual close; pending triggers and SL/TP are deferred until the market reopens. Pending-only symbols without a usable quote must not block processing of the account's other open positions; an open position without a usable quote blocks that account atomically.
 - If the market reopens beyond an SL/TP target, execute at the first tradable market price, not the historical target price.
 - Account liquidation is account-wide and idempotent; closed-market positions use the explicitly recorded last-known quote provenance according to the agreed liquidation rule.
 - Terminal order history remains durable in Supabase; local operational rows are cleaned only after confirmed synchronization.

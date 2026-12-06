@@ -31,3 +31,22 @@ jobs:
         run: ruff check .
       - name: Run Mypy
         run: mypy src
+
+  live-price-feed-smoke:
+    if: github.ref == 'refs/heads/work/market-state-worker-compat'
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+      - name: Verify live Worker health and WebSocket market sessions
+        run: python scripts/price_feed_smoke.py

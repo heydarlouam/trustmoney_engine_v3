@@ -9,7 +9,12 @@ REQUIRED_SYMBOLS: Final[frozenset[str]] = SUPPORTED_SYMBOLS
 
 
 def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict[str, object]:
-    """Report transport, handshake, quote freshness, and market-session readiness."""
+    """Report transport readiness and per-symbol tradability.
+
+    Known open markets require fresh quotes. Closed or unknown symbols do not
+    prevent unrelated live symbols from operating; orders and accounts touching
+    those symbols are independently gated by the market processor.
+    """
     empty: dict[str, list[str]] = {
         "missing_symbols": [],
         "stale_symbols": [],
@@ -22,7 +27,10 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
         return {"ready": False, "status": "awaiting_handshake", **empty}
 
     available = state.snapshot()
-    missing = sorted(REQUIRED_SYMBOLS.difference(available))
+    open_symbols = {
+        symbol for symbol in REQUIRED_SYMBOLS
+        if state.market_status(symbol) == "open"
+    }
     closed = sorted(
         symbol for symbol in REQUIRED_SYMBOLS
         if state.market_status(symbol) == "closed"
@@ -31,26 +39,23 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
         symbol for symbol in REQUIRED_SYMBOLS
         if state.market_status(symbol) == "unknown"
     )
+    missing = sorted(open_symbols.difference(available))
     stale: list[str] = []
-    for symbol in sorted(REQUIRED_SYMBOLS.intersection(available)):
-        if symbol in closed or symbol in unknown:
-            continue
+    fresh_open_symbols = 0
+    for symbol in sorted(open_symbols.intersection(available)):
         try:
             state.get_fresh(symbol)
+            fresh_open_symbols += 1
         except (KeyError, ValueError):
             stale.append(symbol)
 
-    ready = not missing and not stale and not closed and not unknown
-    if ready:
-        status = "ready"
-    elif closed:
-        status = "closed_markets"
-    elif missing:
-        status = "missing_symbols"
-    elif unknown:
-        status = "unknown_market_states"
-    else:
-        status = "stale_symbols"
+    all_markets_known_closed = len(closed) == len(REQUIRED_SYMBOLS)
+    ready = fresh_open_symbols > 0 or all_markets_known_closed
+    status = "ready" if ready else (
+        "missing_symbols" if missing
+        else "stale_symbols" if stale
+        else "unknown_market_states"
+    )
     return {
         "ready": ready,
         "status": status,

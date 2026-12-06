@@ -150,13 +150,16 @@ class OrderProcessor:
         quotes: Mapping[str, MarketQuote],
         now: datetime | None = None,
         closed_symbols: set[str] | frozenset[str] = frozenset(),
+        deferred_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> ProcessingResult:
         active_symbols = {order.symbol for order in orders if order.status in {"open", "pending"}}
         for symbol in active_symbols:
             quote = quotes.get(symbol)
             if quote is None:
+                if symbol in deferred_symbols:
+                    continue
                 raise ValueError("required_quote_missing")
-            if symbol not in closed_symbols:
+            if symbol not in closed_symbols and symbol not in deferred_symbols:
                 self._validate_quote(quote, symbol, now)
 
         balance = _snapshot_decimal(snapshot, "balance")
@@ -177,10 +180,17 @@ class OrderProcessor:
             if order.status not in {"open", "pending"}:
                 updated_orders.append(order)
                 continue
-            quote = quotes[order.symbol]
+            if order.status == "pending" and (
+                order.symbol in deferred_symbols or order.symbol in closed_symbols
+            ):
+                updated_orders.append(order)
+                continue
+            quote = quotes.get(order.symbol)
+            if quote is None:
+                raise ValueError("required_quote_missing")
             instrument = self._instrument(order.symbol)
             if order.status == "pending":
-                if order.symbol in closed_symbols or not self._pending_triggered(order, quote):
+                if not self._pending_triggered(order, quote):
                     updated_orders.append(order)
                     continue
                 entry = market_execution_price(order.side, quote)
