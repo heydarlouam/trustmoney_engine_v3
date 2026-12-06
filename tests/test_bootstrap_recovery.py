@@ -11,6 +11,7 @@ import pytest
 
 from trustmoney_engine.runtime.bootstrap import (
     AccountBootstrapService,
+    AccountNotEligible,
     AccountReconciliationPending,
 )
 from trustmoney_engine.runtime.manager import RuntimeManager
@@ -207,3 +208,16 @@ def test_bootstrap_service_hydrates_atomically_and_ignores_later_queue_items(
 
     assert runtime.account_snapshot["balance"] == Decimal("123456789.12345678")
     assert [item["id"] for item in runtime.active_orders] == ["o1"]
+
+
+
+def test_deputy_role_is_read_only_even_if_bootstrap_claims_can_trade() -> None:
+    snapshot = _snapshot()
+    snapshot.update({
+        "profile_active": True,
+        "profile_role": "deputy",
+        "can_trade": True,
+    })
+
+    with pytest.raises(AccountNotEligible, match="profile_role_read_only"):
+        AccountBootstrapService._assert_trading_eligible(snapshot)
