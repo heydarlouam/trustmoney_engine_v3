@@ -412,10 +412,23 @@ class SQLiteStore:
             return [str(row["user_id"]) for row in rows]
 
     def list_users_with_active_orders(self) -> list[str]:
-        """Return users with locally active orders (kept for targeted recovery callers)."""
+        """Return users with locally active orders."""
         with self.reader() as db:
             rows = db.execute(
                 "SELECT DISTINCT user_id FROM orders WHERE status IN ('open','pending') ORDER BY user_id"
+            ).fetchall()
+            return [str(row["user_id"]) for row in rows]
+
+    def list_users_with_idle_account_snapshots(self) -> list[str]:
+        """Return durable account snapshots that currently have no local active orders."""
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT a.user_id FROM account_snapshots AS a
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM orders AS o
+                       WHERE o.user_id=a.user_id AND o.status IN ('open','pending')
+                   )
+                   ORDER BY a.user_id"""
             ).fetchall()
             return [str(row["user_id"]) for row in rows]
 
