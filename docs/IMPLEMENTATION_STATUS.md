@@ -11,10 +11,11 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - Engine retains Supabase account bootstrap, active-account balance/version reconciliation, order intake, order-intent reservation, order synchronization, pending-fill synchronization, and liquidation synchronization.
 - The migration moves withdrawal debit, Admin review, balance adjustment, and failed-event retry into synchronous Supabase RPC transactions. Existing financial tables and history remain; no new Supabase tables are added.
 - The migration revokes service_role execution of the five legacy Engine financial claim/complete/fail/renew/apply RPCs. Their definitions remain for controlled rollback/history.
-- A read-only transactional dry run of the migration plus `scripts/engine_financial_removal_audit.sql` passed and was rolled back. It verified 10 public tables remain, five legacy financial RPCs are no longer externally executable in the simulated migration state, and the order-intent index/status contract is installed.
-- Latest pre-hardening branch CI passed 121 tests, Ruff, and Mypy. This is not the final result: new reconciliation identity tests, financial RPC privilege tests, and cutover smoke changes require a fresh CI run.
-- The updated PostgREST integration workflow is intentionally skipped while PR #12 remains draft. It must run after the reviewed Supabase migration is applied.
-- The migration has **not** been applied to the live Supabase project. Do not deploy the new Engine until the live migration, post-migration audit, and PostgREST integration tests pass.
+- The migration was first dry-run inside a rolled-back transaction, then applied to live Supabase as `20261206112321_supabase_direct_financial_and_order_intents`.
+- Post-apply `scripts/engine_financial_removal_audit.sql` returned **PASS**: five legacy financial RPCs have no API-role execute access, the internal apply helper is not externally executable, required Engine trading/bootstrap RPCs remain executable, 10 public tables remain, and the pending place-order intent index/status contract is installed.
+- Latest Engine CI on the review branch passed **122 tests**, Ruff, and Mypy (run `47643406550`).
+- The updated PostgREST integration workflow is intentionally skipped while PR #12 remains draft. It must now run against the applied migration before the new Engine is deployed.
+- The new Engine has **not** been deployed. Do not cut over runtime until the real PostgREST integration test and Flutter RPC response contract review pass.
 
 The historical implementation notes below describe the system at their recorded checkpoints. They are retained for audit history and are not the current financial architecture.
 
