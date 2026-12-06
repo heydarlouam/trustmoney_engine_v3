@@ -236,6 +236,7 @@ def create_app(
                 operation=intent.operation,
                 payload=payload,
                 now=now,
+                order_intent_registered=intent.operation != "place_order",
             )
             if intent.operation == "place_order":
                 if supabase_client is None:
