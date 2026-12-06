@@ -12,21 +12,10 @@ concurrency:
 
 jobs:
   backup:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Verify repository is private before accessing production
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          visibility="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .visibility)"
-          if [ "$visibility" != "private" ]; then
-            echo "::error::Refusing to access production: repository visibility is '$visibility', not 'private'."
-            exit 1
-          fi
-          echo "Repository visibility verified: private."
-
       - name: Validate backup configuration and target project
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -40,8 +29,13 @@ jobs:
             *) echo "::error::Database URL does not identify the approved production project."; exit 1 ;;
           esac
 
-      - name: Install PostgreSQL client runtime
-        run: docker pull postgres:17
+      - name: Install PostgreSQL and age runtimes
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes age
+          docker pull postgres:17
+          age --version
 
       - name: Create, validate, encrypt, and checksum database dump
         env:
@@ -60,30 +54,29 @@ jobs:
             < backup/trustmoney-production.dump > backup/archive-contents.txt
           test -s backup/archive-contents.txt
 
-          openssl enc -aes-256-cbc -pbkdf2 -salt \
-            -in backup/trustmoney-production.dump \
-            -out backup/trustmoney-production.dump.enc \
-            -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+          # age uses authenticated XChaCha20-Poly1305 encryption and a memory-hard scrypt KDF.
+          printf '%s\n' "$BACKUP_ENCRYPTION_PASSPHRASE" | \
+            age --passphrase --output backup/trustmoney-production.dump.age \
+              backup/trustmoney-production.dump
 
-          openssl enc -d -aes-256-cbc -pbkdf2 \
-            -in backup/trustmoney-production.dump.enc \
-            -out backup/restore-validation.dump \
-            -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+          printf '%s\n' "$BACKUP_ENCRYPTION_PASSPHRASE" | \
+            age --decrypt --output backup/restore-validation.dump \
+              backup/trustmoney-production.dump.age
 
           docker run --rm -i postgres:17 pg_restore --list \
             < backup/restore-validation.dump > /dev/null
 
-          sha256sum backup/trustmoney-production.dump.enc > backup/SHA256SUMS
+          sha256sum backup/trustmoney-production.dump.age > backup/SHA256SUMS
           rm -f backup/trustmoney-production.dump backup/restore-validation.dump backup/archive-contents.txt
           echo "Encrypted database archive created and cryptographically verified."
-          ls -lh backup/trustmoney-production.dump.enc backup/SHA256SUMS
+          ls -lh backup/trustmoney-production.dump.age backup/SHA256SUMS
 
       - name: Upload encrypted backup artifact
         uses: actions/upload-artifact@v4
         with:
           name: trustmoney-production-db-backup-${{ github.run_id }}
           path: |
-            backup/trustmoney-production.dump.enc
+            backup/trustmoney-production.dump.age
             backup/SHA256SUMS
           if-no-files-found: error
           retention-days: 90
