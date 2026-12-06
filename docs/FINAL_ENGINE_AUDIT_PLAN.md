@@ -1,6 +1,6 @@
 # TrustMoney Engine V3 — completion and release audit
 
-Audit date: 2026-12-06  
+Audit date: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
 Current branch: `main`  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (order HTTP lifecycle coverage).  
@@ -26,9 +26,10 @@ This is the current release checklist. Historical checkpoints remain in
   network/destination, and decision type; then atomically computes balance,
   equity, free margin, margin level, account version, transaction state,
   balance history, and idempotent event result.
-- Engine remains the queue/lease orchestrator and reconciles the authoritative
-  returned snapshot into SQLite. The legacy completion RPC remains temporarily
-  for rollback compatibility.
+- Financial mutations are synchronous Supabase RPC transactions. The Engine
+  has no financial-event polling/lease worker; `financial_events` remains an
+  internal Supabase audit/idempotency ledger. Engine bootstrap and order-sync
+  Outbox responsibilities remain separate from financial mutation.
 
 ### Order lifecycle HTTP coverage
 
@@ -113,6 +114,21 @@ RPC only in a separate reviewed migration.
 - Partial Close is explicitly deferred.
 
 ### D. Network and operational resilience
+
+- Account-version conflict recovery is implemented on the unmerged branch
+  `fix/outbox-account-version-recovery`. It handles only explicit PostgreSQL
+  version-conflict responses, bootstraps the authoritative remote account,
+  validates/replays the unresolved FIFO order transitions, and atomically
+  rebases SQLite snapshots and Outbox payload versions.
+- Recovery fails closed on order/margin/version mismatches, malformed state,
+  non-liquidation negative balances, and external balance changes racing a
+  queued liquidation. It does not change order request IDs or Supabase schema.
+- Branch CI run `47700054222`: 158 tests, Ruff, and Mypy passed. This is branch
+  verification only; it is not merged, deployed, or live-PostgREST verified.
+- The live PostgREST smoke was intentionally not run because its workflow
+  creates disposable records in the live Supabase project. Isolated HTTP
+  verification remains required before treating this recovery path as fully
+  integration-verified.
 
 - Supabase disconnect, latency, timeout, rate limit, and reconnect fault injection.
 - Price Worker disconnect/reconnect, stale quote, and market-state loss.
