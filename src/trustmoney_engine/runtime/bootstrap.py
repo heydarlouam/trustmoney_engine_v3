@@ -49,33 +49,50 @@ class AccountBootstrapService:
         return runtime
 
     async def reconcile_active_account(self, user_id: str) -> bool:
-        """Refresh external balance/version without replacing local open orders or live PnL."""
-        bootstrap = await self.supabase.bootstrap_account(user_id)
-        self._validate_bootstrap(bootstrap)
-
+        """Reconcile one durable account while excluding concurrent local account work."""
         async with self.runtimes.account_lock(user_id):
-            if self.store.has_unresolved_outbox(user_id):
-                return False
-            local_orders = self.store.list_active_orders(user_id)
-            if not local_orders:
+            # Intake and Outbox work can change the local order/margin state. Let the
+            # account's FIFO work finish before comparing it with a remote snapshot.
+            if self.store.has_unresolved_work(user_id):
                 return False
 
+            # Fetch only after acquiring the account lock; a snapshot fetched before
+            # waiting for this lock may already be stale relative to a local commit.
+            bootstrap = await self.supabase.bootstrap_account(user_id)
+            self._validate_bootstrap(bootstrap)
             account = bootstrap["account"]
             remote_orders = bootstrap.get("active_orders", [])
-            self._assert_remote_orders_match(local_orders, remote_orders)
-            self.store.reconcile_account_snapshot(
-                user_id=user_id,
-                account_id=str(account["id"]),
-                remote_snapshot=self._snapshot(bootstrap),
-                remote_account_version=int(account["account_version"]),
-                now=datetime.now(UTC).isoformat(),
-            )
+            if not isinstance(remote_orders, list):
+                raise AccountReconciliationPending("bootstrap_active_orders_invalid")
+
+            local_orders = self.store.list_active_orders(user_id)
+            if local_orders:
+                self._assert_remote_orders_match(local_orders, remote_orders)
+                self.store.reconcile_account_snapshot(
+                    user_id=user_id,
+                    account_id=str(account["id"]),
+                    remote_snapshot=self._snapshot(bootstrap),
+                    remote_account_version=int(account["account_version"]),
+                    now=datetime.now(UTC).isoformat(),
+                )
+            else:
+                # A durable account snapshot must also be reconciled while flat.
+                # If Supabase has active orders absent locally, hydrate them atomically.
+                self.store.save_bootstrap_state(
+                    user_id=user_id,
+                    account_id=str(account["id"]),
+                    snapshot=self._snapshot(bootstrap),
+                    account_version=int(account["account_version"]),
+                    active_orders=remote_orders,
+                    now=datetime.now(UTC).isoformat(),
+                )
+
             self.runtimes.refresh(user_id)
             return True
 
     async def reconcile_active_accounts(self) -> int:
         reconciled = 0
-        for user_id in self.store.list_users_with_active_orders():
+        for user_id in self.store.list_users_with_account_snapshots():
             try:
                 if await self.reconcile_active_account(user_id):
                     reconciled += 1
@@ -207,7 +224,7 @@ class AccountBootstrapService:
 
 
 class AccountSnapshotReconciler:
-    """Periodically reconciles Supabase balance/version for accounts with open orders."""
+    """Periodically reconciles every durable local account snapshot with Supabase."""
 
     def __init__(
         self, bootstrap: AccountBootstrapService, *, interval_seconds: float = 2.0
