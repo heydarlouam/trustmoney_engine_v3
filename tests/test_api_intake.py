@@ -118,6 +118,7 @@ def test_fastapi_lifespan_restores_durable_work_and_manages_workers(
             "order_type": "market", "size": "0.01",
         },
         now,
+        order_intent_registered=False,
     )
     monkeypatch.setattr(
         app_module, "SupabaseEngineClient",
@@ -180,11 +181,6 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
     store.save_order(order_id, user_id, account_id, "open", 1, order, now)
 
     class IdleSupabase:
-        async def claim_financial_events(
-            self, *_args: object, **_kwargs: object
-        ) -> list[dict[str, object]]:
-            return []
-
         async def claim_outbox(
             self, *_args: object, **_kwargs: object
         ) -> list[dict[str, object]]:
