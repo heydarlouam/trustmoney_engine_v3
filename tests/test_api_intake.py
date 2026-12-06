@@ -73,6 +73,11 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
             with configured_store.reader() as db:
                 assert db.execute("select count(*) from request_receipts").fetchone()[0] == 1
                 assert db.execute("select count(*) from intake_queue").fetchone()[0] == 1
+                intent_state = db.execute(
+                    "select order_intent_state from intake_queue where request_id=?",
+                    (body["request_id"],),
+                ).fetchone()[0]
+                assert intent_state == 1
                 assert db.execute("select count(*) from outbox").fetchone()[0] == 0
     finally:
         monkeypatch.undo()
