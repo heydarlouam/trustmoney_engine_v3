@@ -440,6 +440,25 @@ class SQLiteStore:
             ).fetchall()
             return [json.loads(row["order_json"], parse_float=Decimal) for row in rows]
 
+    def has_request_receipt(self, request_id: str) -> bool:
+        """Return whether this idempotency key has already been durably accepted."""
+        with self.reader() as db:
+            row = db.execute(
+                "SELECT 1 FROM request_receipts WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+        return row is not None
+
+    def order_intent_registration_state(self, request_id: str) -> int | None:
+        """Return 0=not registered, 1=registered, 2=rejected; None if not a local place intent."""
+        with self.reader() as db:
+            row = db.execute(
+                """SELECT order_intent_state FROM intake_queue
+                   WHERE request_id=? AND operation='place_order'""",
+                (request_id,),
+            ).fetchone()
+        return None if row is None else int(row["order_intent_state"])
+
     def accept_request(
         self,
         request_id: str,
