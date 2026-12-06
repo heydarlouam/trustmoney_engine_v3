@@ -65,7 +65,7 @@ END;
 $function$;
 
 REVOKE ALL ON FUNCTION private.apply_financial_event_now_v1(uuid,bigint)
-    FROM PUBLIC, anon, authenticated;
+    FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.engine_register_order_intent_v1(p_intent jsonb)
 RETURNS jsonb
