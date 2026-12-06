@@ -49,9 +49,10 @@ Supported symbols: XAUUSD, XAGUSD, BTCUSD, ETHUSD, UKOIL, USOIL, US30.
 - Open symbols continue processing normally even when another symbol is closed.
 - On reopening, wait for the first fresh live tick. Evaluate pending triggers and
   SL/TP against that first tradable bid/ask; never execute at the crossed target.
-- Liquidation is account-wide. Open symbols use fresh quotes; closed symbols use
-  their last valid quote. If any required symbol is unknown or has no last quote,
-  do not invent a price or partially liquidate the account.
+- Liquidation is account-wide. Each open position symbol must be either open
+  with a fresh quote or closed with a retained last quote. A stale/unknown open
+  symbol blocks the entire liquidation. Symbols without active positions do not
+  require liquidation quotes.
 
 ## Liquidation price provenance
 
