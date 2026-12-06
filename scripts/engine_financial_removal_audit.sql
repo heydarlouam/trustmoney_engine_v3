@@ -67,9 +67,9 @@ BEGIN
         'private.admin_enqueue_balance_adjustment_v1(uuid,numeric,text,uuid)'::regprocedure::oid,
         'private.admin_retry_failed_financial_event_v1(uuid)'::regprocedure::oid
     ] LOOP
-        IF position(
-            'private.apply_financial_event_now_v1',
-            pg_catalog.pg_get_functiondef(v_oid)
+        IF pg_catalog.strpos(
+            pg_catalog.pg_get_functiondef(v_oid),
+            'private.apply_financial_event_now_v1'
         )=0 THEN
             RAISE EXCEPTION 'A financial RPC still depends on Engine processing';
         END IF;
