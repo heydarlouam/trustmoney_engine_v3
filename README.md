@@ -7,9 +7,9 @@ history. SQLite is the Engine's durable operational store for account snapshots,
 active orders, order intake, and synchronization outbox records.
 
 > **Status: in-progress demo engine. Not approved for live-money or public demo-user traffic.**
-> The Single Engine release gates remain open. The financial workflow removal is
-> implemented on a review branch; its Supabase migration and real integration
-> acceptance must pass before cutover.
+> Phase 2 (remove Engine-side financial workflows) is implemented and its live
+> Supabase/PostgREST acceptance passed on PR #12. PR review/merge and Flutter
+> consumer confirmation remain; the Engine runtime has not been deployed.
 
 ## Project dashboard
 
@@ -66,15 +66,15 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
 - **Supabase integration:** Atomic account bootstrap; order, pending-fill, and
   liquidation sync RPCs; durable local-first order-intent reservation; periodic
   reconciliation of authoritative account balance/version while positions are open.
-- **Financial workflow removal (review branch):** Engine financial worker and
-  financial receipt orchestration are removed. Migration
+- **Financial workflow removal (PR #12):** Engine financial worker and financial
+  receipt orchestration are removed. Migration
   `20261206112321_supabase_direct_financial_and_order_intents` moves withdrawal
-  debits, admin reviews, balance adjustments, and failed-event retries into
+  debits, Admin reviews, balance adjustments, and failed-event retries into
   synchronous Supabase RPC transactions. Corrective migration
   `20261206112802_fix_order_intent_client_request_type` fixes the UUID/text
-  request-id comparison in order sync. It also revokes service-role execution
-  of the legacy Engine financial queue/apply RPCs. The post-apply SQL audit passed;
-  real PostgREST integration remains the final cutover gate.
+  request-id comparison in order sync. Legacy Engine financial queue/apply RPC
+  execution is revoked from API roles. The post-apply SQL audit and real
+  PostgREST acceptance both passed; PR #12 is ready to merge.
 - **Account reconciliation:** External balance/version changes are merged into
   SQLite without replacing local active orders or live floating PnL. Active-order
   identity/terms mismatches fail closed.
@@ -105,9 +105,14 @@ Mainline baseline before the financial-removal branch:
 - Engine CI run `47570828507`: 138 tests passed, Ruff passed, Mypy passed.
 - Supabase PostgREST integration run `47571238085`: covered order and financial
   lifecycle, retries, idempotency, payload guards, history query, and cleanup.
-- Live Supabase project `trustmoney_tm`: 28 registered migrations.
-- Repository contained 12 applied migration source files; 16 historical sources
-  remained missing. See `docs/SUPABASE_APPLIED_STATE.md`.
+- Live Supabase project `trustmoney_tm`: **32 registered migrations**.
+- `main` currently contains **14** migration source files and does not yet
+  contain the two applied cutover sources below; the live database is therefore
+  **two migrations ahead of main**.
+- PR #12 adds the exact source files for applied migrations
+  `20261206112321` and `20261206112802`; its branch contains **16** migration
+  source files. **16 historical source files remain absent** and have not been
+  reconstructed or invented. See `docs/SUPABASE_APPLIED_STATE.md`.
 
 Financial-removal branch acceptance:
 - Engine CI run `47643406550`: 122 tests passed, Ruff passed, Mypy passed.
@@ -115,16 +120,18 @@ Financial-removal branch acceptance:
   direct financial RPCs, Admin/Deputy/User authorization, idempotency, exact-once
   balance changes, legacy Engine financial RPC revocation, and cleanup all passed.
 - Post-test disposable row counts are zero; seven instruments remain.
-- The two financial cutover migrations are applied to live Supabase. PR #12 is
-  ready for review but not merged; the new Engine runtime is not deployed.
+- The two financial cutover migrations are applied to live Supabase and their
+  original SQL sources are present in PR #12. The database has 32 registered
+  migrations; main has 14 tracked sources and is two applied migrations behind.
+- PR #12 is out of Draft and its PostgREST run passed; the new Engine runtime
+  is not deployed.
 
 Do not copy mainline baseline counts forward as branch results.
 
 ## Release gates still open
 
-1. Complete real PostgREST tests against the applied Supabase financial cutover;
-   confirm the Engine has no financial worker/RPC permission and Flutter handles
-   synchronous RPC responses.
+1. Merge PR #12 after review and confirm Flutter handles synchronous RPC
+   responses; PostgREST acceptance and legacy Engine RPC revocation are verified.
 2. Update and deploy the Price Worker market-state contract described in
    `docs/MARKET_STATE_CONTRACT.md`; test open/closed/reopen, stale suppression,
    pending/SLTP deferral, gap execution, and liquidation provenance end-to-end.
