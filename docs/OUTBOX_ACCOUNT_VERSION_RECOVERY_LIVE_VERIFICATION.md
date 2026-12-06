@@ -37,6 +37,15 @@ The fixture was removed after testing. Final verification returned zero rows for
 
 ## What this does not prove
 
-This was a direct database-function probe through the Supabase SQL integration, not an HTTP PostgREST round trip and not a live Python Engine process executing its SQLite Outbox dispatcher against the project. The Engine-side recovery algorithm and dispatcher integration are covered by the branch's automated tests. Latest Engine CI on commit `ae2d10d49ecc5a0b935c69eebf09736114484ad6` passed all steps: 158 tests, Ruff, and Mypy across 26 source files (run `47701884714`). HTTP PostgREST and live Engine/SQLite dispatcher verification remain outstanding.
+A second, dedicated GitHub Actions test closed the HTTP and Engine/SQLite integration gaps for the single-order market-placement recovery path.
+
+- Workflow: `.github/workflows/outbox-account-version-recovery-live.yml`
+- Runner: `scripts/outbox_account_version_recovery_postgrest_smoke.py`
+- Run: `47703335738` — success
+- Engine CI on the same final code head `7b58c18b04537fb6c3ad93fd3de623f792d338e2`: `47703335742` — success (158 tests, Ruff, Mypy); PR CI `47703340891` — success.
+
+The Action used the actual HTTP PostgREST API, the production `SupabaseEngineClient`, `OutboxDispatcher`, and a real temporary SQLite database. It created a disposable Auth user/account, registered a market-order intent, committed the corresponding local order and version-1 Outbox payload, then independently changed the remote balance by +100 and advanced the remote account version to 2. The real dispatcher received the explicit HTTP `P0001 Account version conflict:`, fetched the fresh bootstrap over HTTP, rebased the SQLite snapshot and Outbox payload, retried the unchanged request ID, and synchronized exactly one open order. Final Supabase account version was 3 and balance was 10099.60.
+
+The Action verified cleanup of the disposable user's Auth record and rows in `order_events`, `liquidation_events`, `balance_history`, `orders`, `trading_accounts`, and `profiles`. The earlier direct-SQL probe also passed. This live Action does not exercise every multi-event FIFO or fail-closed branch; those remain covered by the Engine unit tests.
 
 No migration, schema change, Worker change, deployment, or merge was performed. PR #24 remains draft pending explicit review/approval.
