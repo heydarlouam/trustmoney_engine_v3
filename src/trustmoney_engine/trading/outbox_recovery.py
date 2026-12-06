@@ -109,7 +109,11 @@ def rebase_account_outbox(
         if expected != previous_expected_version:
             raise ValueError("outbox_recovery_version_sequence_invalid")
         previous_expected_version += 1
-        rpc_type = payload.get("event_type")
+        rpc_type = (
+            "liquidation"
+            if event.get("event_type") == "sync_liquidation"
+            else payload.get("event_type")
+        )
         account_snapshot = payload.get("account_snapshot")
         if not isinstance(account_snapshot, dict) or any(
             key not in account_snapshot for key in _ACCOUNT_FIELDS
@@ -223,9 +227,7 @@ def rebase_account_outbox(
     remote_balance = _decimal(remote_account.get("balance"), "remote_balance")
     baseline_balance = local_balance - balance_delta
     external_delta = remote_balance - baseline_balance
-    has_liquidation = any(
-        event["payload"].get("event_type") == "liquidation" for event in events
-    )
+    has_liquidation = any(event.get("event_type") == "sync_liquidation" for event in events)
     if has_liquidation and external_delta != 0:
         raise ValueError("outbox_recovery_liquidation_balance_changed")
 
@@ -285,7 +287,7 @@ def rebase_account_outbox(
         snapshot["balance"] = _decimal(snapshot["balance"], "event_balance") + external_delta
         if (
             snapshot["balance"] < 0
-            and payload.get("event_type") != "liquidation"
+            and event.get("event_type") != "sync_liquidation"
         ):
             raise ValueError("outbox_recovery_negative_balance_requires_liquidation")
         snapshot["equity"] = _decimal(snapshot["equity"], "event_equity") + external_delta
@@ -324,7 +326,7 @@ def rebase_account_outbox(
         if key in remote_account:
             merged[key] = remote_account[key]
     if (
-        not any(event["payload"].get("event_type") == "liquidation" for event in events)
+        not has_liquidation
         and "liquidation_status" in remote_account
     ):
         merged["liquidation_status"] = remote_account["liquidation_status"]
