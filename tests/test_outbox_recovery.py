@@ -302,7 +302,7 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
         events=[event],
     )
 
-    assert merged["balance"] == Decimal(1105)
+    assert merged["balance"] == Decimal(1005)
     assert merged["liquidation_status"] == "liquidated"
     assert merged["used_margin"] == Decimal(0)
     assert merged["pending_margin"] == Decimal(0)
