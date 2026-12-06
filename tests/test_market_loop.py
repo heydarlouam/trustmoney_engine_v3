@@ -457,6 +457,12 @@ def test_liquidation_waits_for_a_quote_for_every_open_position_symbol(
     )
     runtimes.refresh("u1")
     now = datetime.now(UTC)
+    previous = now - timedelta(seconds=30)
+    stale_btc_mark = MarketQuote(
+        "BTCUSD", D(44000), D(44001), previous, previous,
+        mid=D("44000.5"), source="BiQuote",
+    )
+    assert store.save_market_valuation(stale_btc_mark, previous.isoformat())
     state.update(_quote(now, "1989", "1989.5"), local_received_at=now)
 
     result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
@@ -824,7 +830,7 @@ def test_fresh_symbol_transition_continues_using_persisted_mark_for_missing_symb
     assert payload["account_snapshot"]["floating_pnl"] == 10
 
 
-def test_missing_symbol_mark_blocks_account_level_liquidation_atomically(
+def test_stale_symbol_mark_blocks_account_level_liquidation_atomically(
     tmp_path: Path,
 ) -> None:
     account = _snapshot()
