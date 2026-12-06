@@ -24,18 +24,18 @@ jobs:
           set -euo pipefail
           test -n "$SUPABASE_DB_URL" || { echo "::error::Missing SUPABASE_DB_URL secret."; exit 1; }
           test -n "$BACKUP_ENCRYPTION_PASSPHRASE" || { echo "::error::Missing BACKUP_ENCRYPTION_PASSPHRASE secret."; exit 1; }
+          passphrase_bytes="$(printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" | wc -c)"
+          if [ "$passphrase_bytes" -lt 32 ]; then
+            echo "::error::BACKUP_ENCRYPTION_PASSPHRASE must contain at least 32 bytes."
+            exit 1
+          fi
           case "$SUPABASE_DB_URL" in
             *jjzrgbbobhpjjduegeal*) echo "Target project reference verified." ;;
             *) echo "::error::Database URL does not identify the approved production project."; exit 1 ;;
           esac
 
-      - name: Install PostgreSQL and age runtimes
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install --yes age
-          docker pull postgres:17
-          age --version
+      - name: Install PostgreSQL client runtime
+        run: docker pull postgres:17
 
       - name: Create, validate, encrypt, and checksum database dump
         env:
@@ -45,6 +45,12 @@ jobs:
           set -euo pipefail
           umask 077
           mkdir -p backup
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 -p "$GNUPGHOME"
+          passphrase_file="$RUNNER_TEMP/backup-passphrase"
+          printf '%s\n' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$passphrase_file"
+          chmod 600 "$passphrase_file"
+
           docker run --rm -e SUPABASE_DB_URL postgres:17 \
             sh -ceu 'pg_dump --format=custom --no-owner --no-acl "$SUPABASE_DB_URL"' \
             > backup/trustmoney-production.dump
@@ -54,29 +60,33 @@ jobs:
             < backup/trustmoney-production.dump > backup/archive-contents.txt
           test -s backup/archive-contents.txt
 
-          # age uses authenticated XChaCha20-Poly1305 encryption and a memory-hard scrypt KDF.
-          printf '%s\n' "$BACKUP_ENCRYPTION_PASSPHRASE" | \
-            age --passphrase --output backup/trustmoney-production.dump.age \
-              backup/trustmoney-production.dump
+          # GnuPG symmetric AES-256 encryption; modern GnuPG enforces authenticated MDC integrity.
+          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache \
+            --passphrase-file "$passphrase_file" \
+            --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 \
+            --output backup/trustmoney-production.dump.gpg \
+            backup/trustmoney-production.dump
 
-          printf '%s\n' "$BACKUP_ENCRYPTION_PASSPHRASE" | \
-            age --decrypt --output backup/restore-validation.dump \
-              backup/trustmoney-production.dump.age
+          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache \
+            --passphrase-file "$passphrase_file" \
+            --output backup/restore-validation.dump \
+            --decrypt backup/trustmoney-production.dump.gpg
 
           docker run --rm -i postgres:17 pg_restore --list \
             < backup/restore-validation.dump > /dev/null
 
-          sha256sum backup/trustmoney-production.dump.age > backup/SHA256SUMS
-          rm -f backup/trustmoney-production.dump backup/restore-validation.dump backup/archive-contents.txt
+          sha256sum backup/trustmoney-production.dump.gpg > backup/SHA256SUMS
+          rm -f "$passphrase_file" backup/trustmoney-production.dump backup/restore-validation.dump backup/archive-contents.txt
+          rm -rf "$GNUPGHOME"
           echo "Encrypted database archive created and cryptographically verified."
-          ls -lh backup/trustmoney-production.dump.age backup/SHA256SUMS
+          ls -lh backup/trustmoney-production.dump.gpg backup/SHA256SUMS
 
       - name: Upload encrypted backup artifact
         uses: actions/upload-artifact@v4
         with:
           name: trustmoney-production-db-backup-${{ github.run_id }}
           path: |
-            backup/trustmoney-production.dump.age
+            backup/trustmoney-production.dump.gpg
             backup/SHA256SUMS
           if-no-files-found: error
           retention-days: 90
