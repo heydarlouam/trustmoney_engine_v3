@@ -51,6 +51,14 @@ class MarketState:
             self._market_status_checked_at[symbol] = checked_utc
             return True
 
+    def mark_all_unknown(self) -> None:
+        """Invalidate session assertions after feed loss without deleting quotes."""
+        with self._lock:
+            symbols = set(self._market_status) | set(self._quotes)
+            for symbol in symbols:
+                self._market_status[symbol] = "unknown"
+            self._market_status_checked_at.clear()
+
     def market_status(self, symbol: str) -> MarketStatus:
         with self._lock:
             return self._market_status.get(symbol, "unknown")
@@ -70,7 +78,7 @@ class MarketState:
             if status == "closed":
                 return False
             checked_at = self._market_status_checked_at.get(quote.symbol)
-            if checked_at is not None and quote.received_at.astimezone(UTC) <= checked_at:
+            if checked_at is not None and quote.received_at.astimezone(UTC) < checked_at:
                 return False
             current = self._quotes.get(quote.symbol)
             if current is not None and quote.received_at <= current.received_at:
@@ -101,6 +109,16 @@ class MarketState:
             raise ValueError("quote_stale")
         validate_quote_freshness(quote, self.max_age_seconds, now=current_time)
         return quote
+
+    def restore_last_valid(self, quote: MarketQuote) -> None:
+        """Restore a cached closed-market quote for valuation, never execution."""
+        with self._lock:
+            if self._market_status.get(quote.symbol, "unknown") != "closed":
+                raise ValueError("cached_quote_requires_closed_market")
+            current = self._quotes.get(quote.symbol)
+            if current is None or quote.received_at > current.received_at:
+                self._quotes[quote.symbol] = replace(quote, engine_received_at=None)
+                self._local_received_at.pop(quote.symbol, None)
 
     def get_last_valid(self, symbol: str) -> MarketQuote:
         with self._lock:

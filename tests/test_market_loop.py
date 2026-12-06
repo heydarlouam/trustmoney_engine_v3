@@ -122,11 +122,11 @@ def test_live_tick_updates_account_metrics_in_one_local_commit(tmp_path: Path) -
         assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
 
 
-def test_missing_quote_skips_whole_account_without_partial_valuation(tmp_path: Path) -> None:
+def test_missing_quote_without_any_last_known_mark_defers_account(tmp_path: Path) -> None:
     store, runtimes, state, market_processor = _setup(tmp_path)
-    btc = {
-        **_open_order(id="o2", symbol="BTCUSD", entry_price="44000", margin="14.66666667"),
-    }
+    btc = _open_order(
+        id="o2", symbol="BTCUSD", entry_price="44000", margin="14.66666667"
+    )
     store.save_order("o2", "u1", "a1", "open", 1, btc, datetime.now(UTC).isoformat())
     runtimes.refresh("u1")
     now = datetime.now(UTC)
@@ -140,17 +140,18 @@ def test_missing_quote_skips_whole_account_without_partial_valuation(tmp_path: P
     assert store.account_versions("u1") == (1, 1)
 
 
-def test_stale_quote_skips_account_even_when_worker_received_at_is_new(tmp_path: Path) -> None:
-    store, _, state, market_processor = _setup(tmp_path)
+def test_stale_quote_is_valuation_only_and_never_executes_protection(tmp_path: Path) -> None:
+    order = _open_order(stop_loss="2010")
+    store, _, state, market_processor = _setup(tmp_path, order=order)
     now = datetime.now(UTC)
     old_local = now - timedelta(seconds=10)
     state.update(_quote(now), local_received_at=old_local)
 
     result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
 
-    assert result["committed_accounts"] == 0
-    assert result["skipped_accounts"] == 1
-    assert store.account_versions("u1") == (1, 1)
+    assert result["committed_transitions"] == 0
+    assert store.list_active_orders("u1")[0]["status"] == "open"
+    assert store.account_versions("u1") == (1, 2)
 
 
 def test_stop_loss_transition_and_snapshot_are_committed_with_outbox_atomically(
@@ -435,19 +436,33 @@ def test_equity_non_positive_liquidates_entire_account_in_one_outbox_event(
         ).fetchone()["status"] == "delivered"
 
 
-def test_critical_equity_waits_for_all_seven_fresh_quotes_before_liquidation(
+def test_liquidation_waits_for_a_quote_for_every_open_position_symbol(
     tmp_path: Path,
 ) -> None:
     account = _snapshot()
     account.update({
         "balance": "100.00000000",
         "equity": "100.00000000",
-        "used_margin": "66.66666667",
-        "free_margin": "33.33333333",
-        "margin_level": "150.00000000",
+        "used_margin": "81.33333334",
+        "free_margin": "18.66666666",
+        "margin_level": "122.95081967",
     })
-    store, _, state, market_processor = _setup(tmp_path, snapshot=account)
+    store, runtimes, state, market_processor = _setup(tmp_path, snapshot=account)
+    btc = _open_order(
+        id="o2", symbol="BTCUSD", entry_price="44000", margin="14.66666667"
+    )
+    store.save_order("o2", "u1", "a1", "open", 1, btc, datetime.now(UTC).isoformat())
+    market_processor.processor.instruments["BTCUSD"] = Instrument(
+        "BTCUSD", D(1), D("0.01"), D("1.00"), D("0.01"), 2
+    )
+    runtimes.refresh("u1")
     now = datetime.now(UTC)
+    previous = now - timedelta(seconds=30)
+    stale_btc_mark = MarketQuote(
+        "BTCUSD", D(44000), D(44001), previous, previous,
+        mid=D("44000.5"), source="BiQuote",
+    )
+    assert store.save_market_valuation(stale_btc_mark, previous.isoformat())
     state.update(_quote(now, "1989", "1989.5"), local_received_at=now)
 
     result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
@@ -455,7 +470,7 @@ def test_critical_equity_waits_for_all_seven_fresh_quotes_before_liquidation(
     assert result["committed_accounts"] == 0
     assert result["skipped_accounts"] == 1
     assert store.load_account("u1") == account
-    assert store.list_active_orders("u1")[0]["status"] == "open"
+    assert {item["id"] for item in store.list_active_orders("u1")} == {"o1", "o2"}
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
 
@@ -627,4 +642,244 @@ def test_liquidation_uses_closed_last_quote_and_persists_price_provenance(
     assert provenance["quote_timestamp"] == old.isoformat()
     assert provenance["engine_received_at"] == old.isoformat()
     assert provenance["source"] == "BiQuote"
-    assert payload["price_provenance"]["BTCUSD"]["price_basis"] == "live_market"
+
+
+
+def test_closed_market_defers_pending_fill_and_sl_tp_until_reopened(tmp_path: Path) -> None:
+    pending = _open_order(
+        id="p1",
+        status="pending",
+        order_type="limit",
+        margin="66.66666667",
+        commission="0",
+        pending_price="2010",
+        entry_price=None,
+    )
+    account = _snapshot()
+    account["used_margin"] = "0"
+    account["pending_margin"] = "66.66666667"
+    account["free_margin"] = "933.33333333"
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=pending, snapshot=account
+    )
+    sl_order = _open_order(
+        id="o2",
+        stop_loss="2010",
+        margin="66.66666667",
+    )
+    store.save_order(
+        "o2", "u1", "a1", "open", 1, sl_order, datetime.now(UTC).isoformat()
+    )
+    runtimes.refresh("u1")
+
+    now = datetime.now(UTC)
+    quote = _quote(now, "2009", "2009.5")
+    assert state.update(quote, local_received_at=now)
+    assert state.set_market_state(
+        "XAUUSD", "closed", checked_at=now + timedelta(milliseconds=1)
+    )
+
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now + timedelta(seconds=2)
+        )
+    )
+
+    assert result == {
+        "committed_accounts": 1,
+        "skipped_accounts": 0,
+        "committed_transitions": 0,
+    }
+    active = {item["id"]: item for item in store.list_active_orders("u1")}
+    assert active["p1"]["status"] == "pending"
+    assert active["o2"]["status"] == "open"
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+
+def test_unknown_market_state_allows_valuation_but_blocks_execution(tmp_path: Path) -> None:
+    order = _open_order(stop_loss="2010")
+    store, _, state, market_processor = _setup(tmp_path, order=order)
+    now = datetime.now(UTC)
+    quote = _quote(now)
+    assert state.update(quote, local_received_at=now)
+    assert state.set_market_state(
+        "XAUUSD", "unknown", checked_at=now + timedelta(milliseconds=1)
+    )
+
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now + timedelta(seconds=1)
+        )
+    )
+
+    assert result["committed_accounts"] == 1
+    assert result["skipped_accounts"] == 0
+    assert result["committed_transitions"] == 0
+    assert store.list_active_orders("u1")[0]["status"] == "open"
+    assert store.load_account("u1")["floating_pnl"] == "90.00000000"
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+
+def test_market_reopen_executes_pending_and_sl_tp_on_first_fresh_quote(tmp_path: Path) -> None:
+    pending = _open_order(
+        id="p1",
+        status="pending",
+        order_type="limit",
+        margin="66.66666667",
+        commission="0",
+        pending_price="2010",
+        entry_price=None,
+    )
+    account = _snapshot()
+    account["used_margin"] = "66.66666667"
+    account["pending_margin"] = "66.66666667"
+    account["free_margin"] = "866.66666666"
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=pending, snapshot=account
+    )
+    sl_order = _open_order(id="o2", stop_loss="2010")
+    store.save_order(
+        "o2", "u1", "a1", "open", 1, sl_order, datetime.now(UTC).isoformat()
+    )
+    runtimes.refresh("u1")
+
+    now = datetime.now(UTC)
+    closed_quote = _quote(now, "2009", "2009.5")
+    assert state.update(closed_quote, local_received_at=now)
+    assert state.set_market_state(
+        "XAUUSD", "closed", checked_at=now + timedelta(milliseconds=1)
+    )
+    assert not state.update(
+        _quote(now + timedelta(seconds=1), "2009", "2009.5"),
+        local_received_at=now + timedelta(seconds=1),
+    )
+
+    reopened_at = now + timedelta(seconds=2)
+    assert state.set_market_state("XAUUSD", "open", checked_at=reopened_at)
+    live_at = reopened_at + timedelta(milliseconds=1)
+    assert state.update(
+        _quote(live_at, "2009", "2009.5"), local_received_at=live_at
+    )
+
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=live_at + timedelta(milliseconds=1)
+        )
+    )
+
+    assert result["committed_transitions"] == 2
+    with store.reader() as db:
+        statuses = {
+            row["order_id"]: row["status"]
+            for row in db.execute("SELECT order_id,status FROM orders").fetchall()
+        }
+        event_count = db.execute("SELECT count(*) FROM outbox").fetchone()[0]
+    assert statuses == {"p1": "open", "o2": "closed"}
+    assert event_count == 2
+
+
+def test_fresh_symbol_transition_continues_using_persisted_mark_for_missing_symbol(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account["used_margin"] = "81.33333334"
+    account["free_margin"] = "918.66666666"
+    xau = _open_order(stop_loss="1990")
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=xau, snapshot=account
+    )
+    btc = _open_order(
+        id="o2", symbol="BTCUSD", entry_price="44000", margin="14.66666667"
+    )
+    store.save_order("o2", "u1", "a1", "open", 1, btc, datetime.now(UTC).isoformat())
+    market_processor.processor.instruments["BTCUSD"] = Instrument(
+        "BTCUSD", D(1), D("0.01"), D("1.00"), D("0.01"), 2
+    )
+    runtimes.refresh("u1")
+
+    now = datetime.now(UTC)
+    previous = now - timedelta(seconds=30)
+    stored_btc_quote = MarketQuote(
+        "BTCUSD", D(44100), D(44101), previous, previous,
+        mid=D("44100.5"), source="BiQuote",
+    )
+    assert store.save_market_valuation(stored_btc_quote, previous.isoformat())
+    live_xau = _quote(now, "1989", "1989.5")
+    assert state.update(live_xau, local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_accounts"] == 1
+    assert result["skipped_accounts"] == 0
+    assert result["committed_transitions"] == 1
+    active = {item["id"]: item for item in store.list_active_orders("u1")}
+    assert set(active) == {"o2"}
+    assert active["o2"]["status"] == "open"
+    updated = store.load_account("u1")
+    assert updated is not None
+    assert updated["balance"] == "890.00000000"
+    assert updated["floating_pnl"] == "10.00000000"
+    assert updated["equity"] == "900.00000000"
+    with store.reader() as db:
+        rows = db.execute("SELECT event_type,payload_json FROM outbox").fetchall()
+    assert len(rows) == 1
+    assert rows[0]["event_type"] == "sync_order"
+    payload = json.loads(rows[0]["payload_json"])
+    assert payload["account_snapshot"]["floating_pnl"] == 10
+
+
+def test_stale_symbol_mark_blocks_account_level_liquidation_atomically(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account.update({
+        "balance": "100.00000000",
+        "equity": "100.00000000",
+        "used_margin": "81.33333334",
+        "free_margin": "18.66666666",
+        "margin_level": "122.95081967",
+    })
+    xau = _open_order(stop_loss="1990")
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=xau, snapshot=account
+    )
+    btc = _open_order(
+        id="o2", symbol="BTCUSD", entry_price="44000", margin="14.66666667"
+    )
+    store.save_order("o2", "u1", "a1", "open", 1, btc, datetime.now(UTC).isoformat())
+    market_processor.processor.instruments["BTCUSD"] = Instrument(
+        "BTCUSD", D(1), D("0.01"), D("1.00"), D("0.01"), 2
+    )
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    state.update(_quote(now, "1989", "1989.5"), local_received_at=now)
+
+    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+
+    assert result["committed_accounts"] == 0
+    assert result["skipped_accounts"] == 1
+    assert store.load_account("u1") == account
+    assert {item["id"] for item in store.list_active_orders("u1")} == {"o1", "o2"}
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+
+def test_market_valuation_quotes_survive_sqlite_reopen(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC)
+    quote = MarketQuote(
+        "BTCUSD", D(44000), D(44001), now, now,
+        mid=D("44000.5"), source="BiQuote",
+    )
+    assert store.save_market_valuation(quote, now.isoformat())
+    assert not store.save_market_valuation(quote, now.isoformat())
+
+    reopened = SQLiteStore(tmp_path / "engine.sqlite3")
+    restored = reopened.load_market_valuations()["BTCUSD"]
+
+    assert restored.bid == D(44000)
+    assert restored.ask == D(44001)
+    assert restored.source == "BiQuote"
+    assert restored.received_at == now

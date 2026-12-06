@@ -1,6 +1,9 @@
 name: Live Price Worker Smoke Test
 
 on:
+  push:
+    branches:
+      - "work/phase-3-market-state-contract"
   schedule:
     - cron: "30 14 * * 1-5"
   workflow_dispatch:
@@ -23,5 +26,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e .
-      - name: Verify Engine WebSocket client and live tick stream
+      - name: Verify mixed-market Engine WebSocket client and live tick stream
+        env:
+          PRICE_WORKER_TEST_TOKEN: ${{ secrets.PRICE_WORKER_TEST_TOKEN }}
         run: python scripts/price_feed_smoke.py

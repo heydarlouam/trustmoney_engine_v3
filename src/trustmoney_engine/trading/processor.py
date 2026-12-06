@@ -150,13 +150,18 @@ class OrderProcessor:
         quotes: Mapping[str, MarketQuote],
         now: datetime | None = None,
         closed_symbols: set[str] | frozenset[str] = frozenset(),
+        blocked_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> ProcessingResult:
-        active_symbols = {order.symbol for order in orders if order.status in {"open", "pending"}}
+        active_symbols = {order.symbol for order in orders if order.status == "open"}
+        active_symbols.update(
+            order.symbol for order in orders
+            if order.status == "pending" and order.symbol not in blocked_symbols
+        )
         for symbol in active_symbols:
             quote = quotes.get(symbol)
             if quote is None:
                 raise ValueError("required_quote_missing")
-            if symbol not in closed_symbols:
+            if symbol not in closed_symbols and symbol not in blocked_symbols:
                 self._validate_quote(quote, symbol, now)
 
         balance = _snapshot_decimal(snapshot, "balance")
@@ -177,10 +182,13 @@ class OrderProcessor:
             if order.status not in {"open", "pending"}:
                 updated_orders.append(order)
                 continue
-            quote = quotes[order.symbol]
             instrument = self._instrument(order.symbol)
             if order.status == "pending":
-                if order.symbol in closed_symbols or not self._pending_triggered(order, quote):
+                if order.symbol in blocked_symbols or order.symbol in closed_symbols:
+                    updated_orders.append(order)
+                    continue
+                quote = quotes[order.symbol]
+                if not self._pending_triggered(order, quote):
                     updated_orders.append(order)
                     continue
                 entry = market_execution_price(order.side, quote)
@@ -214,11 +222,16 @@ class OrderProcessor:
                 ))
                 continue
 
+            quote = quotes[order.symbol]
             current_pnl = unrealized_pnl(
                 order.side, order.size, self._required(order.entry_price, "entry_price"),
                 quote, instrument,
             )
-            exit_reason = None if order.symbol in closed_symbols else self._exit_reason(order, quote)
+            exit_reason = (
+                None
+                if order.symbol in closed_symbols or order.symbol in blocked_symbols
+                else self._exit_reason(order, quote)
+            )
             if exit_reason is None:
                 updated_orders.append(order)
                 continue

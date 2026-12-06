@@ -1,73 +1,161 @@
-# Market State Contract — Worker ↔ Engine
+# Market State Contract — BiQuote Worker ↔ Engine
 
-Status: Engine-side implementation is in progress on `work/financial-http-acceptance`.
-The Price Worker repository has not yet been updated or deployed. Do not deploy this
-Engine build against the current Worker until the message contract below is implemented.
+Status: Two Worker safety patches are merged to
+`heydarlouam/trustmoney-price-feed` main:
+- `0bfa2094cb9ac21ab48372027331bb9bdec3af3a`: feed-status transitions and
+  upstream-health gating.
+- `094df6f871ba5f8cb3149b3dbb171cdc0cb75e1a`: only accept SignalR ticks when
+  BiQuote REST authoritatively reports that symbol `open`; invalidate all
+  market states on upstream loss and refresh immediately after subscription.
 
-## Worker → Engine messages
+The deployed Worker + Engine mixed-market smoke passed on the current
+Worker main (run `47675679527`): 120 BTCUSD and 48 ETHUSD live ticks over 60
+seconds, five closed markets, zero Worker/Engine/BiQuote state mismatches, and
+58.6 seconds of continuous readiness. The controlled local Worker + Engine
+disconnect/reconnect integration also passed (run `47675679509`): all seven
+Engine market states became unknown on upstream disconnect, no market-state
+events were emitted while unhealthy, reconnect restored all seven states, and
+new live ticks arrived only for open symbols. This uses a local test token and
+does not interrupt the production Worker.
 
-Every market-state event must use this shape:
+Engine-side feed-status consumption, mixed-market readiness, durable valuation
+marks, atomic liquidation gates, and first-live-price execution tests are
+under review on PR #21. Engine CI passed 149 tests, Ruff, and Mypy (run
+`47675679534`); Supabase PostgREST bootstrap/order/financial integration
+passed (run `47675684507`).
+
+## 1. Price path and symbols
+
+The trading price path is exclusively:
+
+`BiQuote SignalR → Cloudflare Price Worker / Durable Object → Engine WebSocket`
+
+- Upstream SignalR: `wss://biquote.io/hubs/tick`
+- Downstream Worker: `wss://trustmoney-price-feed.amintrade2777.workers.dev/ws`
+- Market open/closed status comes from the existing BiQuote REST
+  `GET https://biquote.io/api/{symbol}`, but only while the upstream SignalR
+  session is healthy. REST is not polled by Engine and is not the trading-price
+  path.
+- Supported symbols: XAUUSD, XAGUSD, BTCUSD, ETHUSD, UKOIL, USOIL, US30.
+
+## 2. Worker → Engine message contract
+
+### Connected handshake
+
+The first downstream frame is a `connected` snapshot containing:
+
+- `type: "connected"`
+- `service: "trustmoney-price-hub"`
+- `provider: "BiQuote"`
+- `feed`: one of the feed states below
+- `prices`: retained last quote per symbol; this is not automatically fresh
+- `marketStates`: symbol-keyed records with `marketState`, `source`, and
+  `checkedAt`
+
+### Feed-session transitions
+
+Whenever the upstream SignalR state changes, the Worker broadcasts:
+
+```json
+{
+  "type": "feed_status",
+  "feed": "disconnected",
+  "timestamp": "2026-12-06T12:00:00.000Z"
+}
+```
+
+Allowed `feed` values are `connecting`, `handshaking`, `subscribed`,
+`live`, `disconnected`, and `error`. The Worker broadcasts transitions
+only, not periodic heartbeat status messages.
+
+Only `subscribed` and `live` are healthy upstream states. While connecting,
+handshaking, disconnected, or errored:
+
+- the Worker does not refresh or broadcast market-state results;
+- health and new handshakes report every symbol as `unknown`;
+- cached prices remain historical context only.
+
+A valid live SignalR tick moves the feed to `live`. A new connection moves
+through `connecting` → `handshaking` → `subscribed` → `live`.
+
+### Market-state event
 
 ```json
 {
   "type": "market_state",
   "symbol": "XAUUSD",
-  "marketState": "open",
-  "checkedAt": "2026-12-05T20:30:00.000Z",
-  "source": "BiQuote"
+  "marketState": "closed",
+  "source": "BiQuote",
+  "checkedAt": "2026-12-06T12:00:00.000Z"
 }
 ```
 
-Allowed states are `open` and `closed`. `checkedAt` must be a timezone-aware
-ISO-8601 timestamp generated when the Worker successfully checks BiQuote status.
-The existing connected handshake must include a `marketStates` object keyed by
-symbol, with `marketState`, `checkedAt`, and `source` in each value.
+Allowed values are `open`, `closed`, and `unknown`. A failed BiQuote status
+request is isolated to that symbol and reported as `unknown`; it is never
+inferred as closed.
 
-Every live tick must include `marketState: "open"`. The Worker must not broadcast
-a closed-market REST last-known quote as a new tick, and must not overwrite its
-cached last live tick when a market closes.
+### Live tick
 
-## Status source and polling
+Every live tick contains `type=tick`, symbol, numeric bid/ask/mid, exchange
+`timestamp`, Worker `receivedAt`, `source=BiQuote`, and
+`marketState=open`. Cached handshake prices and closed-market retained marks
+must never be treated as fresh executable ticks.
 
-For each supported symbol, the Worker should query the existing BiQuote status
-endpoint `https://biquote.io/api/{symbol}`. Accept only explicit `marketState`
-values `open` or `closed`. Poll approximately every 30 seconds and refresh on
-new downstream WebSocket connection. A failed status request must not fabricate
-an open state; retain the last known state, and leave an uninitialized symbol
-unknown in the Engine.
+## 3. Engine behavior
 
-Supported symbols: XAUUSD, XAGUSD, BTCUSD, ETHUSD, UKOIL, USOIL, US30.
+- Feed states `connecting`, `handshaking`, `disconnected`, and `error`
+  invalidate all market-session assertions while preserving quote history.
+- `subscribed` also invalidates the previous session; subsequent authoritative
+  market-state events re-establish each symbol. `live` alone does not open any
+  symbol; only that symbol's first fresh live tick does.
+- A stale event from an unhealthy feed cannot restore a symbol to `closed` or
+  `open`.
+- Market orders require that symbol to be open with a fresh Engine-received
+  quote. Manual close on closed/unknown markets is rejected with an English
+  error.
+- Pending orders may be registered while closed with normal margin reservation.
+  Pending triggers are deferred until the first fresh live tick after reopen.
+- SL/TP evaluation is deferred while the symbol is closed, unknown, or has only
+  a stale quote. On reopen, the first fresh live bid/ask is the execution price;
+  never execute at the crossed historical trigger level.
+- Open symbols continue processing while unrelated symbols are closed, stale,
+  or unknown. Readiness requires a connected/handshaken stream and at least one
+  fresh open symbol, or all seven markets explicitly known closed.
+- Stale/unknown symbols may use their durable last-known SQLite mark for account
+  valuation, but never for execution. If an open position has no known mark,
+  that account's valuation is deferred.
+- Liquidation is account-wide and atomic. Every open position symbol must have
+  either a fresh open-market quote or a retained quote with an explicit closed
+  state. A stale/unknown open symbol blocks the entire liquidation; no partial
+  liquidation or guessed price is allowed. Symbols without open positions do
+  not require liquidation quotes.
+- Pending-only symbols without a usable quote do not block valuation or
+  processing of unrelated open positions.
 
-## Engine behavior
+## 4. Liquidation price provenance
 
-- Market orders require an open market and a fresh quote for that symbol.
-- Pending orders may be registered while a market is closed; their margin is
-  reserved normally, but they must not trigger until the market reopens.
-- Manual close requests for a closed market are rejected with an English error.
-- Open positions in a closed market retain their last valid quote and floating PnL.
-- SL/TP evaluation is deferred while that symbol is closed.
-- Open symbols continue processing normally even when another symbol is closed.
-- On reopening, wait for the first fresh live tick. Evaluate pending triggers and
-  SL/TP against that first tradable bid/ask; never execute at the crossed target.
-- Liquidation is account-wide. Open symbols use fresh quotes; closed symbols use
-  their last valid quote. If any required symbol is unknown or has no last quote,
-  do not invent a price or partially liquidate the account.
+The durable liquidation Outbox payload records per-symbol provenance in the
+existing event JSON: market state, price basis (`live_market` or
+`last_known_closed_market`), bid, ask, quote timestamp, Worker receive
+timestamp, Engine receive timestamp, and source. No new Supabase table is
+authorized for this metadata.
 
-## Liquidation price provenance
+## 5. Deployment and acceptance order
 
-The Engine should attach per-symbol/per-order provenance to the durable liquidation
-outbox payload: market state, price basis (`live_market` or
-`last_known_closed_market`), bid, ask, quote timestamp, Worker receive timestamp,
-Engine receive timestamp, and source. Persist this metadata inside the existing
-liquidation event/result JSON where supported; no new Supabase table is authorized.
+1. Worker feed-status safety patch is merged to main and its Worker CI passed.
+2. Verify the deployed Worker health endpoint, connected handshake, all seven
+   symbol states, and live ticks.
+3. Run a controlled upstream disconnect while an Engine WebSocket client stays
+   connected. Verify `feed_status=disconnected`, all symbols become unknown,
+   and no closed-market status is emitted while upstream is unhealthy.
+4. Verify reconnect transitions through `connecting`, `handshaking`,
+   `subscribed`, then `live`; closed states are re-established only after
+   valid BiQuote status refreshes, and open states only after fresh ticks.
+5. Merge/deploy Engine only after CI, PostgREST, and controlled outage tests pass.
+6. Test open → closed → open, stale suppression, pending trigger deferral,
+   SL/TP deferral, gap execution at first live price, mixed open/closed symbols,
+   manual-close rejection, and account-wide liquidation with price provenance.
 
-## Deployment order and acceptance
-
-1. Implement and typecheck the Worker contract first.
-2. Deploy the Worker and verify handshake plus market-state events for all seven symbols.
-3. Deploy the Engine that requires the new tick field and consumes status events.
-4. Test open → closed → open transitions, stale-quote suppression, pending trigger
-   deferral, SL/TP deferral, gap execution at first live price, mixed open/closed
-   symbols, manual-close rejection, and account-wide liquidation with price provenance.
-
-A WebSocket connection or cached quote alone is not proof that a market is open.
+The live disconnect/reconnect test is currently gated by the missing
+`PRICE_WORKER_TEST_TOKEN` GitHub Actions secret. Do not claim outage acceptance
+until that test is enabled and passes.

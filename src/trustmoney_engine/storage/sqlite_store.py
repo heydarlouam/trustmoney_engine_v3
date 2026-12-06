@@ -9,6 +9,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from trustmoney_engine.domain import MarketQuote
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS account_snapshots (
     user_id TEXT PRIMARY KEY,
@@ -69,6 +71,11 @@ CREATE TABLE IF NOT EXISTS outbox (
     last_error TEXT
 );
 CREATE INDEX IF NOT EXISTS outbox_user_status_idx ON outbox(user_id,status,next_attempt_at);
+CREATE TABLE IF NOT EXISTS market_valuations (
+    symbol TEXT PRIMARY KEY,
+    quote_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS engine_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -292,6 +299,65 @@ class SQLiteStore:
         with self.reader() as db:
             row = db.execute("SELECT snapshot_json FROM account_snapshots WHERE user_id=?", (user_id,)).fetchone()
             return None if row is None else json.loads(row["snapshot_json"], parse_float=Decimal)
+
+    def save_market_valuation(self, quote: MarketQuote, now: str) -> bool:
+        """Persist the newest known quote for valuation; it is never an execution signal."""
+        encoded = _json_dumps({
+            "symbol": quote.symbol,
+            "bid": quote.bid,
+            "ask": quote.ask,
+            "mid": quote.mid,
+            "timestamp": quote.timestamp.isoformat(),
+            "received_at": quote.received_at.isoformat(),
+            "source": quote.source,
+            "engine_received_at": (
+                quote.engine_received_at.isoformat()
+                if quote.engine_received_at is not None else None
+            ),
+        })
+        with self.transaction() as db:
+            previous = db.execute(
+                "SELECT quote_json FROM market_valuations WHERE symbol=?",
+                (quote.symbol,),
+            ).fetchone()
+            if previous is not None:
+                old = _load_json_object(str(previous["quote_json"]))
+                old_received = datetime.fromisoformat(str(old["received_at"]))
+                if quote.received_at <= old_received:
+                    return False
+            db.execute(
+                """INSERT INTO market_valuations(symbol,quote_json,updated_at)
+                   VALUES(?,?,?) ON CONFLICT(symbol) DO UPDATE SET
+                   quote_json=excluded.quote_json,updated_at=excluded.updated_at""",
+                (quote.symbol, encoded, now),
+            )
+            return True
+
+    def load_market_valuations(self) -> dict[str, MarketQuote]:
+        """Return last-known marks for accounting only; callers must gate execution separately."""
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT quote_json FROM market_valuations ORDER BY symbol"
+            ).fetchall()
+        result: dict[str, MarketQuote] = {}
+        for row in rows:
+            item = _load_json_object(str(row["quote_json"]))
+            engine_received = item.get("engine_received_at")
+            quote = MarketQuote(
+                symbol=str(item["symbol"]),
+                bid=Decimal(str(item["bid"])),
+                ask=Decimal(str(item["ask"])),
+                timestamp=datetime.fromisoformat(str(item["timestamp"])),
+                received_at=datetime.fromisoformat(str(item["received_at"])),
+                mid=Decimal(str(item["mid"])) if item.get("mid") is not None else None,
+                source=str(item["source"]),
+                engine_received_at=(
+                    datetime.fromisoformat(str(engine_received))
+                    if engine_received is not None else None
+                ),
+            )
+            result[quote.symbol] = quote
+        return result
 
     def save_order(self, order_id: str, user_id: str, account_id: str, status: str,
                    version: int, order: dict[str, Any], now: str) -> None:

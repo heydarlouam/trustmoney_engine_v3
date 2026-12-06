@@ -12,7 +12,6 @@ from trustmoney_engine.marketdata.state import MarketState, MarketStatus
 from trustmoney_engine.runtime.manager import RuntimeManager
 from trustmoney_engine.storage.sqlite_store import SQLiteStore
 from trustmoney_engine.trading.calculations import validate_quote_freshness
-from trustmoney_engine.trading.instruments import INSTRUMENTS
 from trustmoney_engine.trading.intake import _order_from_dict, _order_to_dict
 from trustmoney_engine.trading.processor import OrderProcessor
 
@@ -81,6 +80,10 @@ class AccountMarketProcessor:
         """Capture an immutable quote-set snapshot for ordered tick processing."""
         if self._stopping:
             return
+        self.store.save_market_valuation(
+            quote,
+            (quote.engine_received_at or datetime.now(UTC)).isoformat(),
+        )
         snapshot = (
             self.market_state.snapshot(),
             self.market_state.market_states_snapshot(),
@@ -223,30 +226,66 @@ class AccountMarketProcessor:
             }
 
         orders = tuple(_order_from_dict(item) for item in raw_orders)
-        required_symbols = {order.symbol for order in orders}
+        open_symbols = {order.symbol for order in orders if order.status == "open"}
+        pending_symbols = {order.symbol for order in orders if order.status == "pending"}
+        stored_quotes = self.store.load_market_valuations()
         account_quotes: dict[str, MarketQuote] = {}
         closed_symbols: set[str] = set()
+        blocked_symbols: set[str] = set()
+        liquidation_blocked_symbols: set[str] = set()
         quotes_ready = True
-        for symbol in required_symbols:
+
+        # Open positions always need a complete mark for account valuation.
+        # A persisted last-known quote can provide that mark, but never execution.
+        for symbol in open_symbols:
             status = market_states.get(symbol, "unknown")
-            quote = quotes.get(symbol)
-            if quote is None:
-                quotes_ready = False
-                break
+            live_quote = quotes.get(symbol)
+            stored_quote = stored_quotes.get(symbol)
+            same_persisted_mark = (
+                live_quote is not None
+                and stored_quote is not None
+                and live_quote.received_at == stored_quote.received_at
+                and live_quote.timestamp == stored_quote.timestamp
+                and live_quote.bid == stored_quote.bid
+                and live_quote.ask == stored_quote.ask
+                and live_quote.source == stored_quote.source
+            )
+            live_quote_is_latest = (
+                live_quote is not None
+                and (
+                    stored_quote is None
+                    or live_quote.received_at > stored_quote.received_at
+                    or same_persisted_mark
+                )
+            )
+            latest_known_quote = (
+                live_quote if live_quote_is_latest else stored_quote
+            )
+            valuation_quote: MarketQuote | None = None
             if status == "closed":
                 closed_symbols.add(symbol)
-            elif status == "open":
+                blocked_symbols.add(symbol)
+                valuation_quote = latest_known_quote
+            elif status == "open" and live_quote is not None and live_quote_is_latest:
                 try:
                     validate_quote_freshness(
-                        quote, self.processor.quote_staleness_seconds, current_time
+                        live_quote, self.processor.quote_staleness_seconds, current_time
                     )
+                    valuation_quote = live_quote
                 except ValueError:
-                    quotes_ready = False
-                    break
+                    blocked_symbols.add(symbol)
+                    liquidation_blocked_symbols.add(symbol)
+                    valuation_quote = latest_known_quote
             else:
+                blocked_symbols.add(symbol)
+                liquidation_blocked_symbols.add(symbol)
+                valuation_quote = latest_known_quote
+
+            if valuation_quote is None:
                 quotes_ready = False
                 break
-            account_quotes[symbol] = quote
+            account_quotes[symbol] = valuation_quote
+
         if not quotes_ready:
             skipped += 1
             return {
@@ -255,45 +294,49 @@ class AccountMarketProcessor:
                 "committed_transitions": transitions_count,
             }
 
+        # Pending orders do not contribute floating PnL. They need a quote only
+        # when their own symbol is currently tradable and the quote is fresh.
+        for symbol in pending_symbols:
+            if symbol in open_symbols:
+                continue
+            status = market_states.get(symbol, "unknown")
+            live_quote = quotes.get(symbol)
+            if status == "closed":
+                closed_symbols.add(symbol)
+                blocked_symbols.add(symbol)
+                continue
+            if status != "open" or live_quote is None:
+                blocked_symbols.add(symbol)
+                continue
+            try:
+                validate_quote_freshness(
+                    live_quote, self.processor.quote_staleness_seconds, current_time
+                )
+            except ValueError:
+                blocked_symbols.add(symbol)
+                continue
+            account_quotes[symbol] = live_quote
+
         # Equity <= 0 takes precedence over SL/TP and pending fills.
         provisional_equity = self.processor.current_equity(
             snapshot=runtime.account_snapshot,
             orders=orders,
             quotes=account_quotes,
             now=current_time,
-            closed_symbols=closed_symbols,
+            closed_symbols=closed_symbols | liquidation_blocked_symbols,
         )
         if provisional_equity <= 0:
-            liquidation_quotes: dict[str, MarketQuote] = {}
-            liquidation_closed_symbols: set[str] = set()
-            for symbol in INSTRUMENTS:
-                status = market_states.get(symbol, "unknown")
-                quote = quotes.get(symbol)
-                if quote is None:
-                    quotes_ready = False
-                    break
-                if status == "closed":
-                    liquidation_closed_symbols.add(symbol)
-                elif status == "open":
-                    try:
-                        validate_quote_freshness(
-                            quote, self.processor.quote_staleness_seconds, current_time
-                        )
-                    except ValueError:
-                        quotes_ready = False
-                        break
-                else:
-                    quotes_ready = False
-                    break
-                liquidation_quotes[symbol] = quote
-            if not quotes_ready:
+            if liquidation_blocked_symbols:
                 skipped += 1
                 return {
                     "committed_accounts": committed,
                     "skipped_accounts": skipped,
                     "committed_transitions": transitions_count,
                 }
-
+            liquidation_quotes = {
+                symbol: account_quotes[symbol] for symbol in open_symbols
+            }
+            liquidation_closed_symbols = closed_symbols & open_symbols
             liquidation_id = str(uuid4())
             liquidation_request_id = str(uuid4())
             liquidation = self.processor.liquidate_account(
@@ -375,6 +418,7 @@ class AccountMarketProcessor:
             quotes=account_quotes,
             now=current_time,
             closed_symbols=closed_symbols,
+            blocked_symbols=blocked_symbols,
         )
         old_by_id = {order.id: order for order in orders}
         changed_orders = [

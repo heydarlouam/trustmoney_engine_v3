@@ -48,11 +48,13 @@ def _timestamp(value: object, field: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def parse_tick_payload(payload: object) -> MarketQuote:
-    """Parse one BiQuote tick; worker receive time is ordering metadata only."""
+def parse_tick_payload(payload: object, *, allow_closed: bool = False) -> MarketQuote:
+    """Parse a live tick or, when explicitly requested, a retained valuation quote."""
     if not isinstance(payload, dict) or payload.get("type") != "tick":
         raise PriceFeedPayloadError("message_must_be_tick_object")
-    if payload.get("marketState") != "open":
+    market_state = payload.get("marketState")
+    allowed_states = {"open", "closed"} if allow_closed else {"open"}
+    if market_state not in allowed_states:
         raise PriceFeedPayloadError("tick_market_must_be_open")
     symbol = payload.get("symbol")
     if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
@@ -89,7 +91,7 @@ def parse_market_state_payload(payload: object) -> tuple[str, MarketStatus, date
     if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
         raise PriceFeedPayloadError("unsupported_symbol")
     status = payload.get("marketState")
-    if status not in {"open", "closed"}:
+    if status not in {"open", "closed", "unknown"}:
         raise PriceFeedPayloadError("market_state_value_invalid")
     if payload.get("source") != EXPECTED_PROVIDER:
         raise PriceFeedPayloadError("unexpected_market_state_source")
@@ -126,6 +128,7 @@ class PriceFeedClient:
         self._stopping = False
         self._connected = False
         self._handshaken = False
+        self._feed_status: str | None = None
         self._connection_attempts = 0
         self._last_error: str | None = None
 
@@ -166,6 +169,8 @@ class PriceFeedClient:
         self._task = None
         self._connected = False
         self._handshaken = False
+        self._feed_status = "disconnected"
+        self.state.mark_all_unknown()
 
     def handle_message(self, message: object, *, local_received_at: datetime | None = None) -> bool:
         """Handle a text frame; return True only for a valid connected handshake."""
@@ -185,8 +190,21 @@ class PriceFeedClient:
             if not valid:
                 logger.error("price_feed_invalid_handshake")
                 return False
+            feed_status = payload.get("feed")
+            allowed_feed_statuses = {
+                "live", "subscribed", "connecting", "handshaking",
+                "disconnected", "error",
+            }
+            if feed_status is not None and feed_status not in allowed_feed_statuses:
+                logger.warning("price_feed_drop_invalid_handshake_feed_status")
+                return False
+            self._feed_status = feed_status or "live"
+            feed_is_healthy = self._feed_status in {"live", "subscribed"}
+            if not feed_is_healthy:
+                self.state.mark_all_unknown()
+
             market_states = payload.get("marketStates", {})
-            if isinstance(market_states, dict):
+            if feed_is_healthy and isinstance(market_states, dict):
                 for symbol, item in market_states.items():
                     if not isinstance(item, dict):
                         continue
@@ -196,17 +214,60 @@ class PriceFeedClient:
                             "symbol": symbol,
                             "marketState": item.get("marketState"),
                             "checkedAt": item.get("checkedAt"),
-                            "source": item.get("source", EXPECTED_PROVIDER),
+                            "source": item.get("source"),
                         }
                         parsed_symbol, status, checked_at = parse_market_state_payload(state_payload)
                         self.state.set_market_state(parsed_symbol, status, checked_at=checked_at)
                     except (PriceFeedPayloadError, ValueError):
                         logger.warning("price_feed_drop_invalid_handshake_market_state")
+            prices = payload.get("prices")
+            if feed_is_healthy and isinstance(prices, dict):
+                for symbol, item in prices.items():
+                    if not isinstance(item, dict) or item.get("marketState") != "closed":
+                        continue
+                    try:
+                        cached_payload = dict(item)
+                        cached_payload["type"] = "tick"
+                        quote = parse_tick_payload(cached_payload, allow_closed=True)
+                        if self.state.market_status(symbol) == "closed":
+                            self.state.restore_last_valid(quote)
+                            if self._on_quote is not None:
+                                restored = self.state.snapshot().get(symbol)
+                                if restored is not None:
+                                    self._on_quote(restored)
+                    except (PriceFeedPayloadError, ValueError, KeyError):
+                        logger.warning(
+                            "price_feed_drop_invalid_handshake_last_known_quote",
+                            extra={"symbol": symbol},
+                        )
             self._handshaken = True
             return True
+        if message_type == "feed_status":
+            feed_status = payload.get("feed")
+            if feed_status not in {
+                "live", "subscribed", "connecting", "handshaking",
+                "disconnected", "error",
+            }:
+                logger.warning("price_feed_drop_invalid_feed_status")
+                return False
+            try:
+                checked_at = _timestamp(payload.get("timestamp"), "timestamp")
+            except PriceFeedPayloadError:
+                logger.warning("price_feed_drop_invalid_feed_status_timestamp")
+                return False
+            self._feed_status = feed_status
+            if feed_status != "live":
+                self.state.mark_all_unknown()
+            return False
+
         if message_type == "market_state":
             try:
                 symbol, status, checked_at = parse_market_state_payload(payload)
+                if (
+                    self._feed_status not in (None, "live", "subscribed")
+                    and status != "unknown"
+                ):
+                    return False
                 self.state.set_market_state(symbol, status, checked_at=checked_at)
             except (PriceFeedPayloadError, ValueError) as exc:
                 logger.warning("price_feed_drop_invalid_market_state", extra={"reason": str(exc)})
@@ -214,7 +275,24 @@ class PriceFeedClient:
         if message_type != "tick":
             return False
         try:
+            if payload.get("marketState") == "closed":
+                quote = parse_tick_payload(payload, allow_closed=True)
+                if self._feed_status not in (None, "live", "subscribed"):
+                    return False
+                swept_at_value = payload.get("sweptAt")
+                checked_at = (
+                    _timestamp(swept_at_value, "sweptAt")
+                    if swept_at_value is not None else quote.received_at
+                )
+                if self.state.market_status(quote.symbol) != "closed":
+                    self.state.set_market_state(
+                        quote.symbol, "closed", checked_at=checked_at
+                    )
+                self.state.restore_last_valid(quote)
+                return False
+
             quote = parse_tick_payload(payload)
+            self._feed_status = "live"
             local_time = local_received_at or self._clock()
             if local_time.tzinfo is None or local_time.utcoffset() is None:
                 raise PriceFeedPayloadError("engine_receive_time_must_be_timezone_aware")
@@ -265,6 +343,8 @@ class PriceFeedClient:
             finally:
                 self._connected = False
                 self._handshaken = False
+                self._feed_status = "disconnected"
+                self.state.mark_all_unknown()
             if self._stopping:
                 break
             try:
