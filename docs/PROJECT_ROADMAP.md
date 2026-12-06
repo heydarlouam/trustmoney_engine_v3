@@ -52,9 +52,9 @@ The following values are the latest recorded evidence on mainline at the time of
 
 Evidence:
 - Mainline Engine CI: run `47570828507` — 138 tests, Ruff, and Mypy passed.
-- Current market-session work branch: run `47625100773` — 158 tests passed, Ruff passed, and Mypy passed at commit `405d4f37d3f20fc6d603aa01544d5e32c16b06d8`.
-- Live Worker WebSocket smoke: run `47625100773` — passed against the deployed Worker for 190.1 seconds. Worker reported BTCUSD/ETHUSD open and XAUUSD/XAGUSD/UKOIL/USOIL/US30 closed; Engine finished with the same 2-open/5-closed state, no state mismatches, no missing live ticks, 276 BTCUSD ticks, 116 ETHUSD ticks, and 189.1 seconds continuous readiness.
-- Final squashed-branch CI: run `47625304655` — 158 tests, Ruff, and Mypy passed; its repeat live smoke is still running.
+- Current market-session work branch: run `47625491641` — 159 tests passed, Ruff passed, and Mypy passed at commit `f76e2870e38b7b31fe352ed13fafb559bbc45aef`.
+- Live Worker WebSocket smoke: run `47625304655` — passed against the deployed Worker for 190.0 seconds. Worker reported BTCUSD/ETHUSD open and XAUUSD/XAGUSD/UKOIL/USOIL/US30 closed; Engine finished with the same 2-open/5-closed state, no state mismatches, no missing live ticks, 371 BTCUSD ticks, 142 ETHUSD ticks, and 189.4 seconds continuous readiness.
+- Final-code repeat smoke: run `47625491641` — quality passed; live WebSocket verification is still running.
 - Supabase PostgREST HTTP integration: run `47571238085` — covered order and financial lifecycle, retries, idempotency, invalid payload guards, history query, and cleanup.
 - Live Supabase inventory and migration-source gap: `docs/SUPABASE_APPLIED_STATE.md`.
 - Detailed implementation/release status: `docs/IMPLEMENTATION_STATUS.md`.
