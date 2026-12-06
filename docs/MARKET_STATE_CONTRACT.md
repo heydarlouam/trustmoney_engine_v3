@@ -1,18 +1,26 @@
 # Market State Contract — BiQuote Worker ↔ Engine
 
-Status: The upstream feed-status safety patch is merged to
-`heydarlouam/trustmoney-price-feed` main (commit
-`0bfa2094cb9ac21ab48372027331bb9bdec3af3a`). Live HTTP and WebSocket smoke
-passed on the deployed Worker (GitHub Actions run
-`47673950449`): health returned `feed=live`, the handshake contained all seven
-symbols, and 61 live ticks were observed for BTCUSD/ETHUSD. The controlled
-disconnect/reconnect subtest was skipped because the GitHub Actions
-`PRICE_WORKER_TEST_TOKEN` secret is not configured.
+Status: Two Worker safety patches are merged to
+`heydarlouam/trustmoney-price-feed` main:
+- `0bfa2094cb9ac21ab48372027331bb9bdec3af3a`: feed-status transitions and
+  upstream-health gating.
+- `094df6f871ba5f8cb3149b3dbb171cdc0cb75e1a`: only accept SignalR ticks when
+  BiQuote REST authoritatively reports that symbol `open`; invalidate all
+  market states on upstream loss and refresh immediately after subscription.
 
-Engine-side feed-status consumption, mixed-market readiness, durable
-valuation marks, and atomic liquidation gates are under review on PR #21.
-Do not deploy the Engine branch until its CI and live disconnect/reconnect
-acceptance are green.
+The deployed Worker HTTP/WebSocket smoke passed (run `47673950449`): health
+returned `feed=live`, all seven symbols were present in the handshake, and 61
+live ticks were observed from BTCUSD/ETHUSD. Engine mixed-market live smoke also
+passed against the deployed Worker (run `47674802558`): 154 BTCUSD ticks and
+50 ETHUSD ticks, five closed markets, zero Worker/Engine/BiQuote state
+mismatches, and 59.2 seconds of continuous readiness. The production
+disconnect/reconnect subtest was skipped because the
+`PRICE_WORKER_TEST_TOKEN` GitHub Actions secret is not configured.
+
+Engine-side feed-status consumption, mixed-market readiness, durable valuation
+marks, and atomic liquidation gates are under review on PR #21. A local
+Worker/Engine integration workflow is now validating the controlled
+disconnect/reconnect path without requiring a production secret.
 
 ## 1. Price path and symbols
 
