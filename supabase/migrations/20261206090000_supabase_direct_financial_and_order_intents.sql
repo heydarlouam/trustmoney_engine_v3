@@ -353,7 +353,7 @@ $old$;
     v_payload jsonb;
     v_apply_result jsonb;
     v_existing_event public.financial_events%ROWTYPE;
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected admin review variable declarations';
     END IF;
@@ -414,7 +414,7 @@ $old$;
     IF NOT FOUND OR v_tx.status <> 'pending' THEN
         RAISE EXCEPTION 'Transaction is not awaiting review';
     END IF;
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected admin review account/transaction lock block';
     END IF;
@@ -492,7 +492,7 @@ $old$;
     );
 
     RETURN v_apply_result || pg_catalog.jsonb_build_object('status','completed');
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected admin review financial enqueue block';
     END IF;
@@ -512,7 +512,7 @@ $old$;
     v_account public.trading_accounts%ROWTYPE;
     v_existing_event public.financial_events%ROWTYPE;
     v_apply_result jsonb;
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected balance adjustment variable declarations';
     END IF;
@@ -571,7 +571,7 @@ $old$;
     );
 
     RETURN v_apply_result || pg_catalog.jsonb_build_object('status','completed');
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected balance adjustment enqueue block';
     END IF;
@@ -616,7 +616,7 @@ $old$;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Financial trading account is unavailable';
     END IF;
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected failed-event retry status guard';
     END IF;
@@ -633,7 +633,7 @@ $old$;
         IF v_tx.user_id <> v_event.user_id THEN
             RAISE EXCEPTION 'Withdrawal transaction identity is invalid';
         END IF;
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected retry withdrawal account lock';
     END IF;
@@ -662,7 +662,7 @@ $old$;
         ) THEN
             RAISE EXCEPTION 'A pending order request must finish before withdrawal rejection';
         END IF;
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected retry withdrawal order guard';
     END IF;
@@ -698,7 +698,7 @@ $old$;
     RETURN v_apply_result || pg_catalog.jsonb_build_object(
         'retried_by',v_admin_id,'idempotent',false
     );
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected failed-event retry enqueue block';
     END IF;
@@ -716,7 +716,7 @@ $old$;
     v_new := $new$
     v_existing public.transactions%ROWTYPE;
     v_apply_result jsonb;
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected withdrawal variable declarations';
     END IF;
@@ -744,7 +744,7 @@ $old$;
         WHERE account_id=v_account.id AND user_id=v_user_id
           AND status IN ('open','pending')
     ) THEN
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected withdrawal order guard';
     END IF;
@@ -796,7 +796,7 @@ $old$;
         'account_snapshot',v_apply_result->'account_snapshot',
         'idempotent',false
     );
-$old$;
+$new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected withdrawal financial enqueue block';
     END IF;
