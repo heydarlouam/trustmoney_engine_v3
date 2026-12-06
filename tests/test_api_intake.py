@@ -330,6 +330,7 @@ async def test_concurrent_order_intent_retries_create_one_receipt_and_reservatio
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
+
     import httpx
 
     token = "x" * 40
