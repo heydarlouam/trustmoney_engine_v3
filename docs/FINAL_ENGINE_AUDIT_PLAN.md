@@ -167,8 +167,10 @@ RPC only in a separate reviewed migration.
 - A previously rejected/failed local intent is not resurrected by an ordinary
   client replay. Ambiguous registration timeouts remain retryable with the
   same request ID. Different payload reuse remains a 409 conflict.
-- Engine CI run 47706621197 on commit
-  8c300ae307b7abb05bf9394a65de2fbf5091baeb passed 166 tests, Ruff, and Mypy.
+- Engine CI push run 47706941708 and PR run 47706947088 on final code commit
+  09e3d741ee22aedf9d1f1e3aedbecd46c2199aab passed 166 tests, Ruff, and Mypy.
+  The tests also prove a completed Intake request replay cannot reapply its
+  account/order transition or create a second Outbox event.
 - Existing live PostgREST run 47644175627 covers exact order-intent and order
   sync RPC replay. No new live Supabase mutation test was run in this phase.
 - No Supabase schema/data, SQLite schema, Cloudflare Worker, or deployment
