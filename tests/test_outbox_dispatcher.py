@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.storage.sqlite_store import SQLiteStore, _json_dumps
 from trustmoney_engine.trading.outbox import OutboxDispatcher
 
 
@@ -63,14 +63,12 @@ def _insert_outbox(
     payload: dict[str, Any],
 ) -> None:
     now = datetime.now(UTC).isoformat()
-    import json
-
     with store.transaction() as db:
         db.execute(
             """INSERT INTO outbox(
                    request_id,user_id,event_type,payload_json,status,next_attempt_at,created_at
                ) VALUES(?,?,?,?,'pending',?,?)""",
-            (request_id, user_id, event_type, json.dumps(payload), now, now),
+            (request_id, user_id, event_type, _json_dumps(payload), now, now),
         )
 
 
