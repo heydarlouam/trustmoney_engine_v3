@@ -12,6 +12,10 @@ user/admin financial events.
 > HTTP integration. Market-state handling is implemented in the Engine but is
 > not deployable until the Price Worker emits the new market-state contract.
 
+## Project dashboard
+
+See [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) for the current Single Engine goal, scope decisions, verified progress metrics, and remaining work. This is the live project dashboard and should be updated at each completed phase.
+
 ## Implemented and tested
 
 - **Trading calculations:** Decimal-only commission, margin, realized/unrealized
