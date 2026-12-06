@@ -77,7 +77,7 @@ class MarketState:
             if status == "closed":
                 return False
             checked_at = self._market_status_checked_at.get(quote.symbol)
-            if checked_at is not None and quote.received_at.astimezone(UTC) <= checked_at:
+            if checked_at is not None and quote.received_at.astimezone(UTC) < checked_at:
                 return False
             current = self._quotes.get(quote.symbol)
             if current is not None and quote.received_at <= current.received_at:
