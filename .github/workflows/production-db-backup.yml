@@ -17,25 +17,25 @@ jobs:
     steps:
       - name: Verify repository is private before accessing production
         env:
-          GH_TOKEN: "{{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          visibility=""(gh api "repos/"{GITHUB_REPOSITORY}" --jq .visibility)"
-          if [ ""visibility" != "private" ]; then
-            echo "::error::Refusing to access production: repository visibility is '"visibility', not 'private'."
+          visibility="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .visibility)"
+          if [ "$visibility" != "private" ]; then
+            echo "::error::Refusing to access production: repository visibility is '$visibility', not 'private'."
             exit 1
           fi
           echo "Repository visibility verified: private."
 
       - name: Validate backup configuration and target project
         env:
-          SUPABASE_DB_URL: "{{ secrets.SUPABASE_DB_URL }}
-          BACKUP_ENCRYPTION_PASSPHRASE: "{{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
         run: |
           set -euo pipefail
-          test -n ""SUPABASE_DB_URL" || { echo "::error::Missing SUPABASE_DB_URL secret."; exit 1; }
-          test -n ""BACKUP_ENCRYPTION_PASSPHRASE" || { echo "::error::Missing BACKUP_ENCRYPTION_PASSPHRASE secret."; exit 1; }
-          case ""SUPABASE_DB_URL" in
+          test -n "$SUPABASE_DB_URL" || { echo "::error::Missing SUPABASE_DB_URL secret."; exit 1; }
+          test -n "$BACKUP_ENCRYPTION_PASSPHRASE" || { echo "::error::Missing BACKUP_ENCRYPTION_PASSPHRASE secret."; exit 1; }
+          case "$SUPABASE_DB_URL" in
             *jjzrgbbobhpjjduegeal*) echo "Target project reference verified." ;;
             *) echo "::error::Database URL does not identify the approved production project."; exit 1 ;;
           esac
@@ -45,14 +45,14 @@ jobs:
 
       - name: Create, validate, encrypt, and checksum database dump
         env:
-          SUPABASE_DB_URL: "{{ secrets.SUPABASE_DB_URL }}
-          BACKUP_ENCRYPTION_PASSPHRASE: "{{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
         run: |
           set -euo pipefail
           umask 077
           mkdir -p backup
           docker run --rm -e SUPABASE_DB_URL postgres:17 \
-            sh -ceu 'pg_dump --format=custom --no-owner --no-acl ""SUPABASE_DB_URL"' \
+            sh -ceu 'pg_dump --format=custom --no-owner --no-acl "$SUPABASE_DB_URL"' \
             > backup/trustmoney-production.dump
 
           test -s backup/trustmoney-production.dump
@@ -81,7 +81,7 @@ jobs:
       - name: Upload encrypted backup artifact
         uses: actions/upload-artifact@v4
         with:
-          name: trustmoney-production-db-backup-"{{ github.run_id }}
+          name: trustmoney-production-db-backup-${{ github.run_id }}
           path: |
             backup/trustmoney-production.dump.enc
             backup/SHA256SUMS
