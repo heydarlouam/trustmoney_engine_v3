@@ -90,9 +90,9 @@ Implementation is in review on PR #12 (`work/remove-engine-financial-workflow`).
 8. Keep Supabase financial tables, transaction history, and Flutter financial RPCs. No new Supabase tables are added.
 9. Verify direct Supabase RPCs, role restrictions, idempotency, exact-once balance history, order-intent/withdrawal races, and cleanup with real PostgREST integration tests.
 
-**Current review evidence:** branch CI previously passed 121 Engine tests, Ruff, and Mypy before the latest hardening changes. The migration plus `scripts/engine_financial_removal_audit.sql` passed a read-only transactional dry run against the live project (including rollback). Latest branch CI and PostgREST integration must be rerun after the final edits.
+**Current review evidence:** branch CI passed 122 Engine tests, Ruff, and Mypy (run `47643406550`). Migration `20261206112321_supabase_direct_financial_and_order_intents` is applied to live Supabase. `scripts/engine_financial_removal_audit.sql` returned `PASS` post-apply. The real PostgREST integration test must now run against this applied schema before deployment.
 
-**Completion criteria:** no financial-event worker or financial queue dependency is started by Engine; legacy financial RPCs are not executable by `service_role`; Flutter/Supabase can complete financial operations while Engine is offline; order placement and withdrawal/rejection races are serialized; and Engine reconciles authoritative balance/version changes without replacing local active orders or live PnL.
+**Completion criteria:** no financial-event worker or financial queue dependency is started by Engine; legacy financial RPCs are not executable by `service_role`; Flutter/Supabase can complete financial operations while Engine is offline; order placement and withdrawal/rejection races are serialized; and Engine reconciles authoritative balance/version changes without replacing local active orders or live PnL. The remaining gates are the real PostgREST integration run, Flutter response-contract confirmation, and deployment cutover.
 
 ### Phase B — Complete Single Engine trading acceptance
 
