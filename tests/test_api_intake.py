@@ -47,8 +47,13 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
         supabase_service_role_key="test-service-role-key",
     )
     class IdleSupabase:
-        async def claim_financial_events(self, *_args: object, **_kwargs: object) -> list[dict[str, object]]:
-            return []
+        async def register_order_intent(self, _payload: dict[str, object]) -> dict[str, object]:
+            return {"status": "pending", "idempotent": False}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
 
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: IdleSupabase())
