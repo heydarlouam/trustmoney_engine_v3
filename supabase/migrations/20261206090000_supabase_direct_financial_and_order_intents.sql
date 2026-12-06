@@ -2,6 +2,21 @@
 -- Reserve local-first place_order intents in the existing order_events table.
 -- No new tables are created.
 
+-- The Engine no longer claims, applies, completes, fails, or renews financial
+-- events. Keep the legacy RPC definitions for controlled rollback/history,
+-- but remove service_role execution. The private synchronous Supabase helper
+-- calls engine_apply as its SECURITY DEFINER owner.
+REVOKE ALL ON FUNCTION public.engine_claim_financial_events_v1(text,integer,integer)
+    FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.engine_complete_financial_event_v1(uuid,text,text,text,bigint,jsonb)
+    FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.engine_fail_financial_event_v1(uuid,text,text,integer)
+    FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.engine_renew_financial_event_v1(uuid,text,integer)
+    FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.engine_apply_financial_event_v1(uuid,text,bigint,text)
+    FROM PUBLIC, anon, authenticated, service_role;
+
 ALTER TABLE public.order_events
     DROP CONSTRAINT IF EXISTS order_events_status_check;
 ALTER TABLE public.order_events
