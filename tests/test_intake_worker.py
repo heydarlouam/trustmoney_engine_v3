@@ -93,7 +93,9 @@ def test_worker_processes_market_intent_and_commits_account_order_receipt_outbox
     assert replay == {"request_id": "r1", "state": "accepted_for_processing"}
     replay_result = asyncio.run(worker.process_batch())
     assert replay_result == {"claimed": 0, "completed": 0, "retried": 0}
-    assert store.load_account("u1")["balance"] == "996.00000000"
+    replayed_account = store.load_account("u1")
+    assert replayed_account is not None
+    assert replayed_account["balance"] == "996.00000000"
     assert len(store.list_active_orders("u1")) == 1
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
