@@ -54,20 +54,26 @@ The live RLS policies currently provide:
 
 Therefore Deputy is read-only, but does **not** currently have global read access to all profiles, accounts, orders, or balance history. This is a deliberate least-privilege boundary unless the product requires a broader management dashboard. Do not widen these policies without an explicit scope decision.
 
-## Dynamic identity-test limitation
+## Dynamic identity tests
 
-The live `profiles` query returned zero rows. Consequently, this audit could not perform authenticated HTTP/RLS tests using actual active Admin and Deputy accounts. The SQL audit verifies deployed function definitions, grants, RLS configuration, policy predicates, and event-trigger presence, but it is not a substitute for a PostgREST test using real role-specific JWTs.
+The live PostgREST integration workflow completed successfully on 2026-12-06 (run `47641382778`). It provisioned disposable Auth identities for user, Admin, and Deputy through Supabase HTTP APIs, signed in to obtain role-specific JWTs, and deleted all test users and associated rows afterward.
 
-Before marking the full security acceptance gate complete, run role-specific integration tests with dedicated test identities:
+Verified over real PostgREST HTTP:
 
-1. Deputy: global transaction SELECT succeeds.
-2. Deputy: admin review, balance adjustment, financial-event retry all fail.
-3. Deputy: deposit and withdrawal request RPCs fail.
-4. Deputy: Engine bootstrap returns `can_trade=false`.
-5. Admin: authorized management mutations pass validation and preserve their expected state transitions.
-6. Ordinary user: own transaction visibility and self-service request behavior remain intact; cross-user reads and all admin mutations fail.
+1. Deputy can SELECT another user's transaction.
+2. Deputy cannot approve/reject transactions, adjust balances, or retry failed financial events.
+3. Deputy cannot initiate deposits or withdrawals.
+4. Engine bootstrap returns `can_trade=false` for Deputy; Admin remains eligible.
+5. A forged service-role-delivered financial event requested by Deputy is rejected by Engine financial apply, with no balance or account-version change.
+6. Deputy direct transaction UPDATE/DELETE does not mutate or remove the row.
+7. Admin transaction review, balance adjustment, and retry paths succeed.
+8. Ordinary user deposit/withdrawal request and idempotency behavior remain intact.
+9. Financial event completion, rejection/refund, and account balance deltas match expected values.
+10. The workflow confirmed cleanup of all disposable rows, wallet, profiles, and Auth users.
 
-Use non-production test identities and roll back/clean up any fixture data. Never use a production financial transaction as a test.
+After cleanup, the live database again returned zero rows in profiles, accounts, wallets, transactions, and financial_events.
+
+This closes the dynamic Admin / Deputy role test gate for the current access scope.
 
 ## Remaining product-scope question
 
