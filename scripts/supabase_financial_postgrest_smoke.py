@@ -375,6 +375,18 @@ def main() -> int:
             "PATCH", f"/rest/v1/profiles?id=eq.{quote(deputy_id)}",
             {"role": "deputy", "is_active": True}, prefer="return=minimal",
         )
+        admin_profile = rows(api, "profiles", f"id=eq.{quote(admin_id)}&select=id,role,is_active")
+        deputy_profile = rows(api, "profiles", f"id=eq.{quote(deputy_id)}&select=id,role,is_active")
+        require(
+            len(admin_profile) == 1 and admin_profile[0].get("role") == "admin"
+            and admin_profile[0].get("is_active") is True,
+            "Disposable Admin profile role was not persisted",
+        )
+        require(
+            len(deputy_profile) == 1 and deputy_profile[0].get("role") == "deputy"
+            and deputy_profile[0].get("is_active") is True,
+            "Disposable Deputy profile role was not persisted",
+        )
         api.request(
             "PATCH", f"/rest/v1/trading_accounts?user_id=eq.{quote(user_id)}",
             {
@@ -431,9 +443,21 @@ def main() -> int:
             },
             prefer="return=minimal",
         )
+        event_fixture = rows(
+            api, "financial_events",
+            f"request_id=eq.{quote(deputy_event_id)}&select=requested_by,event_type,status,worker_id",
+        )
+        require(
+            len(event_fixture) == 1
+            and event_fixture[0].get("requested_by") == deputy_id
+            and event_fixture[0].get("event_type") == "balance_adjustment"
+            and event_fixture[0].get("status") == "processing"
+            and event_fixture[0].get("worker_id") == deputy_worker,
+            "Deputy authorization fixture was not persisted exactly as requested",
+        )
         before_deputy_apply = account(api, user_id)
         try:
-            api.rpc(
+            deputy_apply_result = api.rpc(
                 "engine_apply_financial_event_v1",
                 {
                     "p_request_id": deputy_event_id,
@@ -442,11 +466,15 @@ def main() -> int:
                     "p_reject_reason": None,
                 },
             )
-            raise SmokeError("Engine applied a Deputy-requested financial mutation")
         except SmokeError as exc:
             require(
                 "Active admin role is required" in str(exc),
-                "Engine financial apply returned an unexpected Deputy authorization error",
+                f"Engine financial apply returned an unexpected Deputy authorization error: {exc}",
+            )
+        else:
+            raise SmokeError(
+                "Engine applied a Deputy-requested financial mutation: "
+                + json.dumps(deputy_apply_result, default=str)
             )
         after_deputy_apply = account(api, user_id)
         require(
