@@ -510,3 +510,65 @@ def test_feed_status_without_timestamp_is_ignored() -> None:
     }))
     client.handle_message(json.dumps({"type": "feed_status", "feed": "disconnected"}))
     assert state.market_status("BTCUSD") == "open"
+
+
+
+def test_subscribed_handshake_restores_closed_cache_without_freshness() -> None:
+    now = datetime.now(UTC)
+    old = now - timedelta(hours=8)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    cached = tick(symbol="XAUUSD", received=old.isoformat())
+    cached["marketState"] = "closed"
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+        "marketStates": {
+            "XAUUSD": {
+                "marketState": "closed",
+                "checkedAt": (now - timedelta(seconds=1)).isoformat(),
+                "source": "BiQuote",
+            }
+        },
+        "prices": {"XAUUSD": cached},
+        "timestamp": now.isoformat(),
+    }
+
+    assert client.handle_message(json.dumps(handshake))
+    assert state.market_status("XAUUSD") == "closed"
+    assert state.get_last_valid("XAUUSD").received_at == old
+    with pytest.raises(ValueError, match="market_closed"):
+        state.get_fresh("XAUUSD", now=now)
+
+
+def test_stale_open_symbol_does_not_block_another_fresh_market_readiness() -> None:
+    now = datetime.now(UTC)
+    stale_at = now - timedelta(seconds=10)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    client._connected = True
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+    }))
+    stale_payload = tick(symbol="XAUUSD", received=stale_at.isoformat())
+    state.update(
+        parse_tick_payload(
+            json.loads(json.dumps(stale_payload), parse_float=Decimal, parse_int=Decimal)
+        ),
+        local_received_at=stale_at,
+    )
+    fresh_payload = tick(symbol="BTCUSD", received=now.isoformat())
+    client.handle_message(json.dumps(fresh_payload), local_received_at=now)
+
+    report = market_readiness(state, client)
+    assert report["ready"] is True
+    assert report["status"] == "ready"
+    assert report["stale_symbols"] == ["XAUUSD"]
+    assert report["unknown_market_state_symbols"] == [
+        "ETHUSD", "UKOIL", "US30", "USOIL", "XAGUSD"
+    ]
