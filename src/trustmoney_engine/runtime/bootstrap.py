@@ -142,6 +142,12 @@ class AccountBootstrapService:
         account = bootstrap["account"]
         profile = bootstrap.get("profile") or {}
         snapshot = dict(account)
+        for field in (
+            "balance","equity","floating_pnl","used_margin",
+            "free_margin","pending_margin","margin_level",
+        ):
+            if snapshot.get(field) is not None:
+                snapshot[field] = Decimal(str(snapshot[field]))
         snapshot["profile_active"] = bool(profile.get("is_active", False))
         snapshot["profile_role"] = str(profile.get("role", ""))
         snapshot["can_trade"] = bool(bootstrap.get("can_trade", False))
