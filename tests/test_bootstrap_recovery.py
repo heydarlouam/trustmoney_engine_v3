@@ -265,6 +265,27 @@ def test_remote_active_order_mismatch_fails_closed(tmp_path: Path) -> None:
         asyncio.run(service.prepare_new_order("u1"))
 
 
+def test_remote_active_order_account_identity_mismatch_fails_closed(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    store.save_bootstrap_state(
+        user_id="u1", account_id="a1", snapshot=_snapshot(), account_version=7,
+        active_orders=[_order()], now=now,
+    )
+    changed = _order()
+    changed["account_id"] = "another-account"
+    remote = _snapshot()
+    remote["account_version"] = 8
+    service = AccountBootstrapService(
+        store,
+        RuntimeManager(store),
+        BootstrapFake(_bootstrap(account=remote, active_orders=[changed])),
+    )
+
+    with pytest.raises(AccountReconciliationPending, match="remote_active_order_state_mismatch"):
+        asyncio.run(service.prepare_new_order("u1"))
+
+
 def test_periodic_reconciler_updates_active_account_snapshot(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "engine.sqlite3")
     now = datetime.now(UTC).isoformat()
