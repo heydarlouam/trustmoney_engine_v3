@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-12-06  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Active branch: `main`  
+Active review branch: `work/phase-3-market-state-contract` (base `main`)  
 Operating target: **Single Engine instance**
 
 This document is the current project dashboard. Update the status and evidence here whenever a meaningful implementation phase is completed. Historical implementation details remain in `docs/IMPLEMENTATION_STATUS.md` and the focused design documents.
@@ -28,7 +28,7 @@ The immediate goal is to finish and verify one Engine instance before considerin
 | Account balance used by trading | Engine reads/reconciles the authoritative Supabase account snapshot; it must not calculate deposit/withdrawal deltas |
 | Cloudflare Order Worker | Deferred until the Single Engine acceptance gates are complete |
 | Partial Close | Deferred; not part of the current delivery scope |
-| Market open/closed protocol | Worker and Engine PRs are open; live integration and deployment gates remain |
+| Market open/closed protocol | Worker feed-status safety patch merged; live health/handshake/tick smoke passed; Engine PR #21 in review; controlled outage test remains |
 
 **Important boundary:** removing deposit/withdrawal processing from Engine must not remove the Engine's ability to obtain a current authoritative account snapshot. Before this change is complete, the account-version and balance-reconciliation path must be explicitly tested so a Flutter/Supabase deposit or withdrawal cannot leave an active Engine account using a stale balance.
 
@@ -43,8 +43,8 @@ The following values are the latest recorded evidence on mainline at the time of
 | Mypy | Passed |
 | Real PostgREST integration | Passed for the covered order and financial lifecycle cases |
 | Configured instruments | 7 |
-| Registered Supabase migrations | 28 |
-| Applied migration source files present in this repository | 12 |
+| Registered Supabase migrations | 33 |
+| Applied migration source files present in this repository | 17 |
 | Original historical migration sources still missing | 16 |
 | Disposable test rows after cleanup | 0 |
 | New Supabase tables/columns in the completed verification work | 0 |
@@ -67,8 +67,8 @@ Evidence:
 | Account-level liquidation | Implemented and tested | Account-level operation and idempotent Supabase receipt |
 | SQLite durability and crash recovery | Implemented and tested | WAL, durable intake/Outbox, lease recovery, single-process lock |
 | Market open/closed handling in Engine | Implemented and unit-tested on phase-3 branch | Per-symbol durable valuation marks; stale/unknown symbols are valuation-only; fresh symbols continue; account liquidation remains atomic |
-| Price Worker market-state protocol | Pending external Worker implementation | Review the user's Worker code before finalizing the contract |
-| Deposit/withdrawal processing in Engine | **Removed on review branch; Supabase cutover pending** | Engine financial worker/receipt orchestration removed; synchronous Supabase RPC migration and privilege revocation require final CI/PostgREST verification before deployment |
+| Price Worker market-state protocol | Feed-status patch merged to Worker main; live protocol smoke passed | Disconnect/reconnect acceptance is gated by missing `PRICE_WORKER_TEST_TOKEN` secret |
+| Deposit/withdrawal processing in Engine | **Removed and merged via PR #12** | Supabase migrations applied; PostgREST and legacy RPC revocation verified. Flutter response-contract confirmation and Engine deployment remain |
 | Flutter/Supabase financial flow | Supabase-owned | Must remain independent of Engine availability |
 | Partial Close | Deferred | Future feature; not a current release blocker |
 | Multi-Engine / multi-host operation | Deferred | Current single-host process lock is intentional for this phase |
@@ -78,7 +78,7 @@ Evidence:
 
 ### Phase A — Remove financial workflow from Engine
 
-Implementation is in review on PR #12 (`work/remove-engine-financial-workflow`).
+<badge>Completed in main via PR #12</badge> The Engine financial worker and receipt orchestration are removed; synchronous financial RPCs and privilege revocation are applied and tested. Flutter consumer confirmation and Engine deployment cutover remain.
 
 1. Remove the Engine financial-event polling/claim/lease/renew/fail/apply worker and its startup/shutdown lifecycle.
 2. Remove financial-event receipts and financial-specific blockers from Engine SQLite and order intake.
@@ -90,13 +90,13 @@ Implementation is in review on PR #12 (`work/remove-engine-financial-workflow`).
 8. Keep Supabase financial tables, transaction history, and Flutter financial RPCs. No new Supabase tables are added.
 9. Verify direct Supabase RPCs, role restrictions, idempotency, exact-once balance history, order-intent/withdrawal races, and cleanup with real PostgREST integration tests.
 
-**Current review evidence:** branch CI passed 122 Engine tests, Ruff, and Mypy (run `47643406550`). Migrations `20261206112321_supabase_direct_financial_and_order_intents` and `20261206112802_fix_order_intent_client_request_type` are applied to live Supabase. `scripts/engine_financial_removal_audit.sql` returned `PASS` post-apply. Real PostgREST integration run `47644175627` passed bootstrap, order/pending-fill/liquidation sync, direct financial flows, role enforcement, idempotency, exact-once balance changes, and cleanup. The implementation is ready for PR review; runtime deployment and Flutter response-contract confirmation remain.
+**Verified evidence:** PR #12 is merged. Migrations `20261206112321_supabase_direct_financial_and_order_intents` and `20261206112802_fix_order_intent_client_request_type` are applied to live Supabase. `scripts/engine_financial_removal_audit.sql` returned `PASS` post-apply. Real PostgREST integration run `47644175627` passed bootstrap, order/pending-fill/liquidation sync, direct financial flows, role enforcement, idempotency, exact-once balance changes, and cleanup. Runtime deployment and Flutter response-contract confirmation remain.
 
 **Completion criteria:** no financial-event worker or financial queue dependency is started by Engine; legacy financial RPCs are not executable by `service_role`; Flutter/Supabase can complete financial operations while Engine is offline; order placement and withdrawal/rejection races are serialized; and Engine reconciles authoritative balance/version changes without replacing local active orders or live PnL. Engine CI, post-apply audit, and real PostgREST integration are green. Remaining gates are Flutter response-contract confirmation, PR review/merge, and Engine deployment cutover.
 
 ### Phase B — Complete Single Engine trading acceptance
 
-1. Review and integrate the market open/closed implementation supplied by the user.
+1. Integrate and verify Worker feed-status events and per-symbol market states.
 2. Verify seven-symbol state handling, stale/missing quotes, closed-market behavior, and reopen gap execution.
 3. Complete instrument-specific boundary/precision and malformed-payload decision tables.
 4. Add a deterministic race test for pending fill versus SL/TP modification.
@@ -105,7 +105,7 @@ Implementation is in review on PR #12 (`work/remove-engine-financial-workflow`).
 
 
 
-**Phase B progress — 2026-12-06:** Worker PR #1 and Engine PR #21 remain open; neither is merged or deployed. Engine phase-3 branch adds durable per-symbol valuation marks in SQLite, valuation-only handling for stale/unknown symbols, independent processing of fresh symbols, and an account-wide liquidation gate that requires valid marks for every open position. Final Engine commit: `d5950a925732c661a1be4edc29dd04263d654649`. Engine CI run `47669685996` passed 133 tests, Ruff, and Mypy. Supabase PostgREST integration run `47669690985` passed the existing bootstrap, order/pending-fill/liquidation, and financial RPC acceptance checks; no Supabase schema changes were made. Live Worker/BiQuote integration and explicit merge/deploy approval remain open.
+**Phase B progress — 2026-12-06:** Worker PR #2 is merged to Worker main (commit `0bfa2094cb9ac21ab48372027331bb9bdec3af3a`). Live Worker smoke run `47673950449` passed HTTP health, seven-symbol handshake, and 61 live ticks from BTCUSD/ETHUSD. The controlled upstream disconnect/reconnect subtest was skipped because `PRICE_WORKER_TEST_TOKEN` is not configured in GitHub Actions. Engine PR #21 remains open. It adds durable per-symbol valuation marks in SQLite, valuation-only handling for stale/unknown symbols, independent processing of fresh symbols, atomic liquidation gating, feed-status invalidation, and mixed-market readiness. The latest Engine phase-3 run before the last three test additions passed 138 tests, Ruff, and Mypy (run `47674362166`); the final run is pending. No Supabase schema changes were made in this phase.
 
 ### Explicitly out of scope for this phase
 
