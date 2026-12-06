@@ -35,7 +35,7 @@ def _decimal(value: Any, field: str, *, optional: bool = False) -> Decimal | Non
         raise TypeError(f"{field}_invalid")
     try:
         result = Decimal(str(value))
-    except Exception as exc:  # noqa: BLE001 - retry transient Supabase failures
+    except Exception as exc:
         raise ValueError(f"{field}_invalid") from exc
     if not result.is_finite():
         raise ValueError(f"{field}_invalid")
