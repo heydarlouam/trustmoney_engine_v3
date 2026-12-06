@@ -655,6 +655,63 @@ $new$;
     v_definition := pg_catalog.replace(v_definition,v_old,v_new);
 
     v_old := $old$
+    IF v_event.event_type='withdrawal_rejection' THEN
+$old$;
+    v_new := $new$
+    IF v_event.event_type IN ('withdrawal_request','withdrawal_rejection') THEN
+$new$;
+    IF pg_catalog.strpos(v_definition,v_old)=0 THEN
+        RAISE EXCEPTION 'Unexpected retry withdrawal event-type guard';
+    END IF;
+    v_definition := pg_catalog.replace(v_definition,v_old,v_new);
+
+    v_old := $old$
+        IF NOT FOUND OR v_tx.type <> 'withdraw' OR v_tx.status <> 'pending' OR v_tx.applied_at IS NULL THEN
+            RAISE EXCEPTION 'Withdrawal transaction is not awaiting rejection';
+        END IF;
+$old$;
+    v_new := $new$
+        IF NOT FOUND OR v_tx.type <> 'withdraw' OR v_tx.status <> 'pending' THEN
+            RAISE EXCEPTION 'Withdrawal transaction is not awaiting processing';
+        END IF;
+        IF v_event.event_type='withdrawal_rejection'
+           AND (v_tx.applied_at IS NULL OR v_tx.refunded_at IS NOT NULL) THEN
+            RAISE EXCEPTION 'Withdrawal transaction is not awaiting rejection';
+        END IF;
+        IF v_event.event_type='withdrawal_request'
+           AND (v_tx.applied_at IS NOT NULL OR v_tx.refunded_at IS NOT NULL) THEN
+            RAISE EXCEPTION 'Withdrawal request has already been applied';
+        END IF;
+$new$;
+    IF pg_catalog.strpos(v_definition,v_old)=0 THEN
+        RAISE EXCEPTION 'Unexpected retry withdrawal transaction state guard';
+    END IF;
+    v_definition := pg_catalog.replace(v_definition,v_old,v_new);
+
+    v_old := $old$
+        IF NOT FOUND OR v_tx.status <> 'pending' OR v_tx.applied_at IS NULL THEN
+            RAISE EXCEPTION 'Withdrawal transaction is not awaiting rejection';
+        END IF;
+$old$;
+    v_new := $new$
+        IF NOT FOUND OR v_tx.status <> 'pending' THEN
+            RAISE EXCEPTION 'Withdrawal transaction is not awaiting processing';
+        END IF;
+        IF v_event.event_type='withdrawal_rejection'
+           AND (v_tx.applied_at IS NULL OR v_tx.refunded_at IS NOT NULL) THEN
+            RAISE EXCEPTION 'Withdrawal transaction is not awaiting rejection';
+        END IF;
+        IF v_event.event_type='withdrawal_request'
+           AND (v_tx.applied_at IS NOT NULL OR v_tx.refunded_at IS NOT NULL) THEN
+            RAISE EXCEPTION 'Withdrawal request has already been applied';
+        END IF;
+$new$;
+    IF pg_catalog.strpos(v_definition,v_old)=0 THEN
+        RAISE EXCEPTION 'Unexpected retry locked withdrawal state guard';
+    END IF;
+    v_definition := pg_catalog.replace(v_definition,v_old,v_new);
+
+    v_old := $old$
         IF EXISTS (
             SELECT 1 FROM public.orders
             WHERE account_id=v_account.id AND user_id=v_tx.user_id
@@ -669,13 +726,22 @@ $old$;
             WHERE account_id=v_account.id AND user_id=v_tx.user_id
               AND status IN ('open','pending')
         ) THEN
-            RAISE EXCEPTION 'A withdrawal can be rejected only when the account has no open positions or pending orders.';
+            RAISE EXCEPTION 'A withdrawal can be processed only when the account has no open positions or pending orders.';
         END IF;
         IF EXISTS (
             SELECT 1 FROM public.order_events
             WHERE user_id=v_tx.user_id AND event_type='place_order' AND status='pending'
         ) THEN
-            RAISE EXCEPTION 'A pending order request must finish before withdrawal rejection';
+            RAISE EXCEPTION 'A pending order request must finish before withdrawal processing';
+        END IF;
+        IF v_event.event_type='withdrawal_request'
+           AND (
+               v_account.used_margin <> 0
+               OR v_account.pending_margin <> 0
+               OR v_account.floating_pnl <> 0
+               OR v_tx.amount > v_account.balance
+           ) THEN
+            RAISE EXCEPTION 'Withdrawal request no longer meets balance and flat-account requirements';
         END IF;
 $new$;
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
