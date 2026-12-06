@@ -9,13 +9,8 @@ from decimal import Decimal
 from pathlib import Path
 from urllib.parse import quote
 
-from trustmoney_engine.integrations.supabase import SupabaseEngineClient
-from trustmoney_engine.storage.sqlite_store import SQLiteStore, _json_dumps
-from trustmoney_engine.trading.outbox import OutboxDispatcher
-
 from supabase_postgrest_integration_smoke import (
     INITIAL_BALANCE,
-    SmokeError,
     SupabaseHTTP,
     account_snapshot,
     decimal_round,
@@ -23,6 +18,10 @@ from supabase_postgrest_integration_smoke import (
     register_order_intent,
     require,
 )
+
+from trustmoney_engine.integrations.supabase import SupabaseEngineClient
+from trustmoney_engine.storage.sqlite_store import SQLiteStore, _json_dumps
+from trustmoney_engine.trading.outbox import OutboxDispatcher
 
 ZERO = Decimal(0)
 
