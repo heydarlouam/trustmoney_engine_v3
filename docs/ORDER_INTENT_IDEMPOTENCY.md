@@ -19,4 +19,4 @@ This change affects only request receipt lookup and API acceptance ordering. It 
 
 ## Verification
 
-The API regression test submits three identical Buy intents with distinct IDs, confirms all three are accepted and reserved, changes the market to closed, then replays one accepted request and confirms the original 202 response is returned without another reservation. It also confirms that changing the payload while reusing the ID is rejected.
+The API regression tests submit three identical Buy intents with distinct IDs and confirm all three are accepted and reserved; replay one after the market changes to closed and confirm the original 202 response is returned without another reservation; reject a changed payload that reuses an ID; and submit concurrent retries of one ID to confirm only one durable intake row and one initial Supabase reservation.
