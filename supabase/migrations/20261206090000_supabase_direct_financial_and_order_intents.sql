@@ -286,7 +286,7 @@ $old$;
             RAISE EXCEPTION 'Request ID already used with different synchronized data';
         END IF;
     END IF;
-$old$;
+$new$;
 
     v_definition := pg_catalog.pg_get_functiondef(
         'public.sync_engine_order_result_v1(jsonb)'::regprocedure
@@ -322,7 +322,7 @@ $old$;
             1,1,v_result,pg_catalog.now(),pg_catalog.now(),pg_catalog.now()
         );
     END IF;
-$old$;
+$new$;
 
     IF pg_catalog.strpos(v_definition,v_old)=0 THEN
         RAISE EXCEPTION 'Unexpected order-event completion insert';
