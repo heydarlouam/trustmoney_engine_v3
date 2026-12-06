@@ -223,6 +223,11 @@ def rebase_account_outbox(
     remote_balance = _decimal(remote_account.get("balance"), "remote_balance")
     baseline_balance = local_balance - balance_delta
     external_delta = remote_balance - baseline_balance
+    has_liquidation = any(
+        event["payload"].get("event_type") == "liquidation" for event in events
+    )
+    if has_liquidation and external_delta != 0:
+        raise ValueError("outbox_recovery_liquidation_balance_changed")
 
     baseline_used = _decimal(local_snapshot.get("used_margin"), "local_used_margin") - used_delta
     baseline_pending = (
@@ -278,6 +283,11 @@ def rebase_account_outbox(
         payload["expected_account_version"] = remote_version + index
         snapshot = payload["account_snapshot"]
         snapshot["balance"] = _decimal(snapshot["balance"], "event_balance") + external_delta
+        if (
+            snapshot["balance"] < 0
+            and payload.get("event_type") != "liquidation"
+        ):
+            raise ValueError("outbox_recovery_negative_balance_requires_liquidation")
         snapshot["equity"] = _decimal(snapshot["equity"], "event_equity") + external_delta
         snapshot["free_margin"] = (
             _decimal(snapshot["free_margin"], "event_free_margin") + external_delta
