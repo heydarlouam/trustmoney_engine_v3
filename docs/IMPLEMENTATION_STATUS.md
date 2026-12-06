@@ -15,8 +15,9 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - Post-apply `scripts/engine_financial_removal_audit.sql` returned **PASS**: five legacy financial RPCs have no API-role execute access, the internal apply helper is not externally executable, required Engine trading/bootstrap RPCs remain executable, 10 public tables remain, and the pending place-order intent index/status contract is installed.
 - First live PostgREST run found a `text = uuid` comparison in the modified order-sync RPC (`orders.client_request_id` is text). Corrective migration `20261206112802_fix_order_intent_client_request_type` was applied; both comparisons now cast the UUID to text, and the SQL audit checks this. Full PostgREST rerun is pending.
 - Latest Engine CI on the review branch passed **122 tests**, Ruff, and Mypy (run `47643406550`).
-- The updated PostgREST integration workflow is intentionally skipped while PR #12 remains draft. It must now run against the applied migration before the new Engine is deployed.
-- The new Engine has **not** been deployed. Do not cut over runtime until the real PostgREST integration test and Flutter RPC response contract review pass.
+- PostgREST integration run `47644175627` passed all steps: bootstrap, order/pending-fill/liquidation sync and idempotency, direct financial request/review/adjustment/retry, Deputy restrictions, legacy Engine financial RPC revocation, tampered/orphan event guards, exact-once balance changes, and cleanup.
+- After the run, all disposable rows were confirmed at zero; seven instruments remain.
+- PR #12 is ready for review but not merged. The new Engine has **not** been deployed. Flutter's consumer handling of synchronous RPC response fields still needs confirmation before runtime cutover.
 
 The historical implementation notes below describe the system at their recorded checkpoints. They are retained for audit history and are not the current financial architecture.
 
