@@ -567,3 +567,27 @@ def test_feed_status_without_timestamp_is_ignored() -> None:
 
     assert state.market_status("BTCUSD") == "open"
     assert state.get_fresh("BTCUSD", now=now).bid == Decimal(100)
+
+
+def test_first_open_tick_is_accepted_when_state_event_has_same_timestamp() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient("wss://example.invalid/ws", state, clock=lambda: now)
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+
+    client.handle_message(json.dumps({
+        "type": "market_state",
+        "symbol": "XAUUSD",
+        "marketState": "open",
+        "timestamp": now.isoformat(),
+    }))
+    tick = worker_tick("XAUUSD", status="open", received_at=now)
+    client.handle_message(json.dumps(tick), local_received_at=now)
+
+    assert state.market_status("XAUUSD") == "open"
+    assert state.get_fresh("XAUUSD", now=now).bid == Decimal(100)
