@@ -139,20 +139,20 @@ def test_rebase_supports_pending_fill_with_reserved_margin() -> None:
     pending = _order()
     pending.update({
         "id": "o-pending", "status": "pending", "version": 1,
-        "margin": Decimal("60"), "commission": Decimal(0),
-        "entry_price": None, "pending_price": Decimal("2000"),
+        "margin": Decimal(60), "commission": Decimal(0),
+        "entry_price": None, "pending_price": Decimal(2000),
         "execution_request_id": None, "client_request_id": "r-pending",
     })
     filled = deepcopy(pending)
     filled.update({
-        "status": "open", "version": 2, "margin": Decimal("70"),
-        "commission": Decimal("4"), "entry_price": Decimal("2001"),
+        "status": "open", "version": 2, "margin": Decimal(70),
+        "commission": Decimal(4), "entry_price": Decimal(2001),
         "execution_request_id": "r-fill",
     })
     snapshot = {
         "id": "a1", "account_version": 7, "leverage": 300,
-        "balance": Decimal("996"), "equity": Decimal("1008.5"),
-        "floating_pnl": Decimal("12.5"), "used_margin": Decimal("70"),
+        "balance": Decimal(996), "equity": Decimal("1008.5"),
+        "floating_pnl": Decimal("12.5"), "used_margin": Decimal(70),
         "free_margin": Decimal("938.5"), "pending_margin": Decimal(0),
         "margin_level": Decimal("1440.71428571"),
         "is_active": True, "liquidation_status": "active",
@@ -174,7 +174,7 @@ def test_rebase_supports_pending_fill_with_reserved_margin() -> None:
     }
     remote = _remote_account()
     remote.update({
-        "pending_margin": Decimal("60"), "free_margin": Decimal("1040"),
+        "pending_margin": Decimal(60), "free_margin": Decimal(1040),
     })
 
     merged, rebased = rebase_account_outbox(
@@ -185,8 +185,8 @@ def test_rebase_supports_pending_fill_with_reserved_margin() -> None:
         events=[event],
     )
 
-    assert merged["balance"] == Decimal("1096")
-    assert merged["used_margin"] == Decimal("70")
+    assert merged["balance"] == Decimal(1096)
+    assert merged["used_margin"] == Decimal(70)
     assert merged["pending_margin"] == Decimal(0)
     assert rebased[0]["payload"]["account_snapshot"]["margin_level"] == Decimal(
         "1583.57142857"
@@ -197,15 +197,15 @@ def test_rebase_supports_close_order_and_preserves_terminal_balance_delta() -> N
     opened = _order()
     closed = deepcopy(opened)
     closed.update({
-        "status": "closed", "version": 2, "pnl": Decimal("5"),
-        "exit_price": Decimal("2001"), "close_reason": "manual",
+        "status": "closed", "version": 2, "pnl": Decimal(5),
+        "exit_price": Decimal(2001), "close_reason": "manual",
         "closed_at": "2026-12-07T10:00:00+00:00",
     })
     snapshot = {
         "id": "a1", "account_version": 7, "leverage": 300,
-        "balance": Decimal("1005"), "equity": Decimal("1005"),
+        "balance": Decimal(1005), "equity": Decimal(1005),
         "floating_pnl": Decimal(0), "used_margin": Decimal(0),
-        "free_margin": Decimal("1005"), "pending_margin": Decimal(0),
+        "free_margin": Decimal(1005), "pending_margin": Decimal(0),
         "margin_level": None, "is_active": True,
         "liquidation_status": "active",
     }
@@ -238,9 +238,9 @@ def test_rebase_supports_close_order_and_preserves_terminal_balance_delta() -> N
         events=[event],
     )
 
-    assert merged["balance"] == Decimal("1105")
+    assert merged["balance"] == Decimal(1105)
     assert merged["used_margin"] == Decimal(0)
-    assert rebased[0]["payload"]["account_snapshot"]["balance"] == Decimal("1105")
+    assert rebased[0]["payload"]["account_snapshot"]["balance"] == Decimal(1105)
 
 
 def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced() -> None:
@@ -248,14 +248,14 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
     pending = _order()
     pending.update({
         "id": "o-pending", "status": "pending", "version": 1,
-        "margin": Decimal("60"), "commission": Decimal(0),
-        "entry_price": None, "pending_price": Decimal("2000"),
+        "margin": Decimal(60), "commission": Decimal(0),
+        "entry_price": None, "pending_price": Decimal(2000),
         "execution_request_id": None, "client_request_id": "r-pending",
     })
     closed = deepcopy(opened)
     closed.update({
-        "status": "closed", "version": 2, "pnl": Decimal("5"),
-        "exit_price": Decimal("2001"), "close_reason": "liquidation",
+        "status": "closed", "version": 2, "pnl": Decimal(5),
+        "exit_price": Decimal(2001), "close_reason": "liquidation",
         "closed_at": "2026-12-07T10:00:00+00:00", "liquidation_id": "liq-1",
     })
     cancelled = deepcopy(pending)
@@ -265,9 +265,9 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
     })
     snapshot = {
         "id": "a1", "account_version": 7, "leverage": 300,
-        "balance": Decimal("1005"), "equity": Decimal("1005"),
+        "balance": Decimal(1005), "equity": Decimal(1005),
         "floating_pnl": Decimal(0), "used_margin": Decimal(0),
-        "free_margin": Decimal("1005"), "pending_margin": Decimal(0),
+        "free_margin": Decimal(1005), "pending_margin": Decimal(0),
         "margin_level": None, "is_active": True,
         "liquidation_status": "liquidated",
     }
@@ -289,7 +289,7 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
     remote = _remote_account()
     remote.update({
         "used_margin": Decimal("66.66666667"),
-        "pending_margin": Decimal("60"),
+        "pending_margin": Decimal(60),
         "free_margin": Decimal("973.33333333"),
     })
 
@@ -301,8 +301,8 @@ def test_rebase_preserves_liquidated_state_until_liquidation_receipt_is_synced()
         events=[event],
     )
 
-    assert merged["balance"] == Decimal("1105")
+    assert merged["balance"] == Decimal(1105)
     assert merged["liquidation_status"] == "liquidated"
     assert merged["used_margin"] == Decimal(0)
     assert merged["pending_margin"] == Decimal(0)
-    assert rebased[0]["payload"]["account_snapshot"]["balance"] == Decimal("1105")
+    assert rebased[0]["payload"]["account_snapshot"]["balance"] == Decimal(1105)
