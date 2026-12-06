@@ -56,7 +56,7 @@ def _same_order(left: dict[str, Any], right: dict[str, Any]) -> bool:
         elif field == "version":
             if int(a) != int(b):
                 return False
-        elif str(a) if a is not None else None != (str(b) if b is not None else None):
+        elif (str(a) if a is not None else None) != (str(b) if b is not None else None):
             return False
     return True
 
