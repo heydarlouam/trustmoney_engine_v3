@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS intake_queue (
     lease_expires_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    last_error TEXT
+    last_error TEXT,
+    order_intent_state INTEGER NOT NULL DEFAULT 0 CHECK(order_intent_state IN (0,1,2))
 );
 CREATE INDEX IF NOT EXISTS intake_user_status_idx ON intake_queue(user_id,status,next_attempt_at,created_at);
 CREATE TABLE IF NOT EXISTS outbox (
@@ -68,15 +69,6 @@ CREATE TABLE IF NOT EXISTS outbox (
     last_error TEXT
 );
 CREATE INDEX IF NOT EXISTS outbox_user_status_idx ON outbox(user_id,status,next_attempt_at);
-CREATE TABLE IF NOT EXISTS financial_event_receipts (
-    request_id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    event_type TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('received','applied','completed','failed')),
-    payload_json TEXT NOT NULL,
-    completion_json TEXT,
-    updated_at TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS engine_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -133,16 +125,18 @@ class SQLiteStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=FULL")
             connection.executescript(SCHEMA)
-            columns = {
+            intake_columns = {
                 str(row["name"])
-                for row in connection.execute(
-                    "PRAGMA table_info(financial_event_receipts)"
-                ).fetchall()
+                for row in connection.execute("PRAGMA table_info(intake_queue)").fetchall()
             }
-            if "completion_json" not in columns:
+            if "order_intent_state" not in intake_columns:
                 connection.execute(
-                    "ALTER TABLE financial_event_receipts ADD COLUMN completion_json TEXT"
+                    "ALTER TABLE intake_queue ADD COLUMN order_intent_state INTEGER NOT NULL DEFAULT 0"
                 )
+            connection.execute(
+                "UPDATE intake_queue SET order_intent_state=1 "
+                "WHERE operation <> 'place_order' AND order_intent_state=0"
+            )
         finally:
             connection.close()
 
@@ -204,7 +198,6 @@ class SQLiteStore:
         snapshot: dict[str, Any],
         account_version: int,
         active_orders: list[dict[str, Any]],
-        financial_events: list[dict[str, Any]],
         now: str,
     ) -> None:
         """Atomically hydrate one Supabase bootstrap response into durable local state."""
@@ -212,7 +205,6 @@ class SQLiteStore:
             raise ValueError("bootstrap_account_version_invalid")
         encoded_snapshot = _json_dumps(snapshot)
         seen_order_ids: set[str] = set()
-        seen_event_ids: set[str] = set()
         with self.transaction() as db:
             account = db.execute(
                 "SELECT account_id,account_version,local_version FROM account_snapshots WHERE user_id=?",
@@ -281,37 +273,6 @@ class SQLiteStore:
                     (order_id,user_id,account_id,status,version,encoded_order,now),
                 )
 
-            for event in financial_events:
-                request_id = str(event.get("request_id", ""))
-                event_user_id = str(event.get("user_id", user_id))
-                event_type = str(event.get("event_type", ""))
-                payload = event.get("payload") or {}
-                if (
-                    not request_id or request_id in seen_event_ids
-                    or event_user_id != user_id or not event_type
-                    or not isinstance(payload, dict)
-                ):
-                    raise ValueError("bootstrap_financial_event_invalid")
-                seen_event_ids.add(request_id)
-                existing = db.execute(
-                    "SELECT user_id,event_type,payload_json FROM financial_event_receipts WHERE request_id=?",
-                    (request_id,),
-                ).fetchone()
-                encoded_event = _json_dumps(payload)
-                if existing is not None:
-                    if (
-                        existing["user_id"] != user_id
-                        or existing["event_type"] != event_type
-                        or existing["payload_json"] != encoded_event
-                    ):
-                        raise ValueError("financial_event_request_id_payload_conflict")
-                    continue
-                db.execute(
-                    """INSERT INTO financial_event_receipts(
-                           request_id,user_id,event_type,state,payload_json,updated_at
-                       ) VALUES(?,?,?,'received',?,?)""",
-                    (request_id,user_id,event_type,encoded_event,now),
-                )
 
     def account_versions(self, user_id: str) -> tuple[int, int]:
         with self.reader() as db:
@@ -367,10 +328,6 @@ class SQLiteStore:
                        SELECT 1 FROM outbox AS o
                        WHERE o.user_id=a.user_id AND o.status<>'delivered'
                    )
-                   OR EXISTS (
-                       SELECT 1 FROM financial_event_receipts AS f
-                       WHERE f.user_id=a.user_id AND f.state<>'completed'
-                   )
                    ORDER BY a.user_id"""
             ).fetchall()
             return [str(row["user_id"]) for row in rows]
@@ -417,9 +374,13 @@ class SQLiteStore:
             )
             db.execute(
                 """INSERT INTO intake_queue(
-                       request_id,user_id,operation,payload_json,status,next_attempt_at,created_at,updated_at
-                   ) VALUES(?,?,?,?,?,?,?,?)""",
-                (request_id,user_id,operation,encoded_payload,"accepted",now,now,now),
+                       request_id,user_id,operation,payload_json,status,next_attempt_at,
+                       order_intent_state,created_at,updated_at
+                   ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    request_id,user_id,operation,encoded_payload,"accepted",now,
+                    0 if operation == "place_order" else 1,now,now,
+                ),
             )
         return response
 
@@ -446,6 +407,7 @@ class SQLiteStore:
                      AND q.next_attempt_at <= ?
                      AND (q.status='accepted' OR
                           (q.status='processing' AND q.lease_expires_at <= ?))
+                     AND (q.operation <> 'place_order' OR q.order_intent_state=1)
                      AND NOT EXISTS (
                        SELECT 1 FROM intake_queue AS earlier
                        WHERE earlier.user_id=q.user_id
@@ -897,14 +859,6 @@ class SQLiteStore:
             ).fetchone()
             return int(row["pending"])
 
-    def has_pending_financial_events(self, user_id: str) -> bool:
-        with self.reader() as db:
-            row = db.execute(
-                "SELECT EXISTS(SELECT 1 FROM financial_event_receipts WHERE user_id=? AND state<>'completed') AS pending",
-                (user_id,),
-            ).fetchone()
-            return bool(row["pending"])
-
     def has_unresolved_outbox(
         self, user_id: str, excluding_request_id: str | None = None
     ) -> bool:
@@ -930,9 +884,8 @@ class SQLiteStore:
                            WHERE user_id=? AND status<>'completed'
                        )
                        OR EXISTS(SELECT 1 FROM outbox WHERE user_id=? AND status<>'delivered')
-                       OR EXISTS(SELECT 1 FROM financial_event_receipts
-                                 WHERE user_id=? AND state NOT IN ('completed')) AS busy""",
-                    (user_id, user_id, user_id),
+                       AS busy""",
+                    (user_id, user_id),
                 ).fetchone()
             else:
                 # The caller owns the FIFO head. Later accepted requests must not block it.
@@ -947,197 +900,133 @@ class SQLiteStore:
                              )
                        )
                        OR EXISTS(SELECT 1 FROM outbox WHERE user_id=? AND status<>'delivered')
-                       OR EXISTS(SELECT 1 FROM financial_event_receipts
-                                 WHERE user_id=? AND state NOT IN ('completed')) AS busy""",
-                    (user_id, user_id, excluding_intake_request_id, user_id, user_id),
+                       AS busy""",
+                    (user_id, user_id, excluding_intake_request_id, user_id),
                 ).fetchone()
             return bool(row["busy"])
 
-    def has_preexisting_order_intent(self, user_id: str, before: str) -> bool:
-        """Return whether an order intent existed before a financial decision.
-
-        Active local orders are joined to their original intake receipt so an
-        order accepted before the decision remains ordered before it even after
-        a pending fill or other state transition updates the order row.
-        """
-        with self.reader() as db:
-            row = db.execute(
-                """SELECT EXISTS(
-                       SELECT 1 FROM intake_queue
-                       WHERE user_id=? AND operation='place_order'
-                         AND status<>'completed' AND created_at<=?
-                   ) OR EXISTS(
-                       SELECT 1 FROM orders AS o
-                       JOIN intake_queue AS q
-                         ON q.request_id=o.order_id AND q.user_id=o.user_id
-                       WHERE o.user_id=? AND q.operation='place_order'
-                         AND q.created_at<=?
-                         AND (o.status IN ('open','pending') OR o.updated_at>?)
-                   ) AS exists_before""",
-                (user_id, before, user_id, before, before),
-            ).fetchone()
-            return bool(row["exists_before"])
-
-    def record_financial_event(
-        self, request_id: str, user_id: str, event_type: str,
-        payload: dict[str, Any], now: str,
-    ) -> bool:
-        encoded = _json_dumps(payload)
-        with self.transaction() as db:
-            existing = db.execute(
-                """SELECT user_id,event_type,payload_json,state
-                   FROM financial_event_receipts WHERE request_id=?""",
-                (request_id,),
-            ).fetchone()
-            if existing is not None:
-                if (
-                    existing["user_id"] != user_id
-                    or existing["event_type"] != event_type
-                    or existing["payload_json"] != encoded
-                ):
-                    raise ValueError("financial_event_request_id_payload_conflict")
-                if existing["state"] == "failed":
-                    db.execute(
-                        """UPDATE financial_event_receipts
-                           SET state='received',updated_at=?
-                           WHERE request_id=? AND state='failed'""",
-                        (now, request_id),
-                    )
-                return False
-            db.execute(
-                """INSERT INTO financial_event_receipts
-                   (request_id,user_id,event_type,state,payload_json,updated_at)
-                   VALUES(?,?,?,'received',?,?)""",
-                (request_id,user_id,event_type,encoded,now),
-            )
-            return True
-
-    def get_financial_event_receipt(self, request_id: str) -> dict[str, Any] | None:
-        with self.reader() as db:
-            row = db.execute(
-                """SELECT request_id,user_id,event_type,state,payload_json,completion_json
-                   FROM financial_event_receipts WHERE request_id=?""",
-                (request_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            return {
-                "request_id": str(row["request_id"]),
-                "user_id": str(row["user_id"]),
-                "event_type": str(row["event_type"]),
-                "state": str(row["state"]),
-                "payload": json.loads(row["payload_json"], parse_float=Decimal),
-                "completion": (
-                    None if row["completion_json"] is None
-                    else json.loads(row["completion_json"], parse_float=Decimal)
-                ),
-            }
-
-    def list_prepared_financial_events(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_unregistered_order_intents(self, *, limit: int = 50) -> list[dict[str, Any]]:
         if limit < 1 or limit > 500:
-            raise ValueError("invalid_prepared_financial_event_limit")
+            raise ValueError("invalid_order_intent_limit")
         with self.reader() as db:
             rows = db.execute(
-                """SELECT request_id,user_id,event_type,state,payload_json,completion_json
-                   FROM financial_event_receipts
-                   WHERE state='applied' AND completion_json IS NOT NULL
+                """SELECT request_id,user_id,payload_json
+                   FROM intake_queue
+                   WHERE operation='place_order' AND order_intent_state=0
+                     AND status IN ('accepted','processing')
+                   ORDER BY created_at,request_id LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "request_id": str(row["request_id"]),
+                "user_id": str(row["user_id"]),
+                "payload": json.loads(row["payload_json"], parse_float=Decimal),
+            }
+            for row in rows
+        ]
+
+    def mark_order_intent_registered(self, request_id: str) -> None:
+        with self.transaction() as db:
+            db.execute(
+                """UPDATE intake_queue SET order_intent_state=1,updated_at=?
+                   WHERE request_id=? AND operation='place_order'
+                     AND status IN ('accepted','processing')""",
+                (_now_text(), request_id),
+            )
+
+    def list_failed_order_intents(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        if limit < 1 or limit > 500:
+            raise ValueError("invalid_failed_order_intent_limit")
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT request_id,user_id,last_error
+                   FROM intake_queue
+                   WHERE operation='place_order' AND order_intent_state=1
+                     AND status='failed'
                    ORDER BY updated_at,request_id LIMIT ?""",
                 (limit,),
             ).fetchall()
-            return [
-                {
-                    "request_id": str(row["request_id"]),
-                    "user_id": str(row["user_id"]),
-                    "event_type": str(row["event_type"]),
-                    "state": str(row["state"]),
-                    "payload": json.loads(row["payload_json"], parse_float=Decimal),
-                    "completion": json.loads(row["completion_json"], parse_float=Decimal),
-                }
-                for row in rows
-            ]
+        return [
+            {
+                "request_id": str(row["request_id"]),
+                "user_id": str(row["user_id"]),
+                "error": str(row["last_error"] or "Order intake failed"),
+            }
+            for row in rows
+        ]
 
-    def prepare_financial_event_completion(
-        self, request_id: str, user_id: str, event_type: str,
-        payload: dict[str, Any], completion: dict[str, Any], now: str,
+    def mark_order_intent_rejected(self, request_id: str) -> None:
+        with self.transaction() as db:
+            db.execute(
+                """UPDATE intake_queue SET order_intent_state=2,updated_at=?
+                   WHERE request_id=? AND operation='place_order' AND status='failed'""",
+                (_now_text(), request_id),
+            )
+
+    def reconcile_account_snapshot(
+        self,
+        *,
+        user_id: str,
+        account_id: str,
+        remote_snapshot: dict[str, Any],
+        remote_account_version: int,
+        now: str,
     ) -> dict[str, Any]:
-        encoded_payload = _json_dumps(payload)
-        encoded_completion = _json_dumps(completion)
         with self.transaction() as db:
             row = db.execute(
-                """SELECT user_id,event_type,payload_json,state,completion_json
-                   FROM financial_event_receipts WHERE request_id=?""",
-                (request_id,),
-            ).fetchone()
-            if row is None:
-                raise ValueError("financial_event_receipt_missing")
-            if (
-                row["user_id"] != user_id
-                or row["event_type"] != event_type
-                or row["payload_json"] != encoded_payload
-            ):
-                raise ValueError("financial_event_receipt_identity_conflict")
-            if row["state"] == "completed":
-                return {"state": "completed"}
-            if row["completion_json"] is not None:
-                previous = json.loads(row["completion_json"], parse_float=Decimal)
-                comparable = dict(previous)
-                comparable["p_worker_id"] = completion["p_worker_id"]
-                if _json_dumps(comparable) != encoded_completion:
-                    raise ValueError("financial_event_completion_decision_conflict")
-            db.execute(
-                """UPDATE financial_event_receipts
-                   SET state='applied',completion_json=?,updated_at=?
-                   WHERE request_id=?""",
-                (encoded_completion, now, request_id),
-            )
-        return {"state": "applied"}
-
-    def acknowledge_financial_event(
-        self, request_id: str, user_id: str, expected_account_version: int,
-        account_snapshot: dict[str, Any], result: dict[str, Any], now: str,
-        version_increment: int = 1,
-    ) -> None:
-        if version_increment not in (0, 1):
-            raise ValueError("financial_event_version_increment_invalid")
-        result_version = result.get("account_version")
-        if (
-            isinstance(result_version, bool)
-            or not isinstance(result_version, int)
-            or result_version != expected_account_version + version_increment
-        ):
-            raise ValueError("financial_event_ack_version_invalid")
-        snapshot = dict(account_snapshot)
-        snapshot["account_version"] = result_version
-        encoded_snapshot = _json_dumps(snapshot)
-        with self.transaction() as db:
-            receipt = db.execute(
-                """SELECT user_id,state FROM financial_event_receipts
-                   WHERE request_id=?""",
-                (request_id,),
-            ).fetchone()
-            if receipt is None or receipt["user_id"] != user_id:
-                raise ValueError("financial_event_receipt_missing")
-            if receipt["state"] == "completed":
-                return
-            if receipt["state"] != "applied":
-                raise ValueError("financial_event_not_prepared")
-            account = db.execute(
-                """SELECT account_id,account_version,local_version
+                """SELECT account_id,account_version,local_version,snapshot_json
                    FROM account_snapshots WHERE user_id=?""",
                 (user_id,),
             ).fetchone()
-            if account is None:
-                raise ValueError("financial_event_account_snapshot_missing")
-            if int(account["account_version"]) != expected_account_version:
-                raise ValueError("financial_event_local_account_version_conflict")
-            db.execute(
-                """UPDATE account_snapshots
-                   SET snapshot_json=?,account_version=?,local_version=local_version+1,updated_at=?
-                   WHERE user_id=?""",
-                (encoded_snapshot,result_version,now,user_id),
+            if row is None:
+                raise ValueError("local_account_snapshot_missing")
+            if row["account_id"] != account_id:
+                raise ValueError("account_identity_mismatch")
+
+            local_version = int(row["account_version"])
+            if remote_account_version < local_version:
+                raise ValueError("remote_account_version_regression")
+
+            local = json.loads(row["snapshot_json"], parse_float=Decimal)
+            local_balance = Decimal(str(local["balance"]))
+            remote_balance = Decimal(str(remote_snapshot["balance"]))
+            local_used = Decimal(str(local["used_margin"]))
+            remote_used = Decimal(str(remote_snapshot["used_margin"]))
+            local_pending = Decimal(str(local["pending_margin"]))
+            remote_pending = Decimal(str(remote_snapshot["pending_margin"]))
+
+            if remote_account_version == local_version and remote_balance != local_balance:
+                raise ValueError("same_version_balance_conflict")
+            if remote_used != local_used or remote_pending != local_pending:
+                raise ValueError("remote_margin_state_conflict")
+
+            merged = dict(local)
+            merged["balance"] = remote_balance
+            merged["account_version"] = remote_account_version
+            for key in (
+                "profile_active","profile_role","can_trade",
+                "is_active","liquidation_status","leverage",
+            ):
+                if key in remote_snapshot:
+                    merged[key] = remote_snapshot[key]
+
+            floating = Decimal(str(local["floating_pnl"]))
+            equity = remote_balance + floating
+            free_margin = equity - local_used - local_pending
+            merged["equity"] = equity
+            merged["free_margin"] = free_margin
+            merged["margin_level"] = (
+                None if local_used == 0 else equity / local_used * Decimal("100")
             )
-            db.execute(
-                """UPDATE financial_event_receipts
-                   SET state='completed',updated_at=? WHERE request_id=?""",
-                (now,request_id),
-            )
+
+            if merged != local or remote_account_version != local_version:
+                db.execute(
+                    """UPDATE account_snapshots
+                       SET snapshot_json=?,account_version=?,local_version=local_version+1,updated_at=?
+                       WHERE user_id=? AND account_version=?""",
+                    (_json_dumps(merged),remote_account_version,now,user_id,local_version),
+                )
+                if db.execute("SELECT changes()").fetchone()[0] != 1:
+                    raise ValueError("account_snapshot_reconcile_conflict")
+            return merged
