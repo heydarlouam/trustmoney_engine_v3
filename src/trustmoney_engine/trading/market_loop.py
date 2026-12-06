@@ -227,30 +227,46 @@ class AccountMarketProcessor:
             }
 
         orders = tuple(_order_from_dict(item) for item in raw_orders)
-        required_symbols = {order.symbol for order in orders}
+        open_symbols = {order.symbol for order in orders if order.status == "open"}
+        pending_symbols = {order.symbol for order in orders if order.status == "pending"}
+        required_symbols = open_symbols | pending_symbols
+        stored_quotes = self.store.load_market_valuations()
         account_quotes: dict[str, MarketQuote] = {}
         closed_symbols: set[str] = set()
+        blocked_symbols: set[str] = set()
+        liquidation_blocked_symbols: set[str] = set()
         quotes_ready = True
-        for symbol in required_symbols:
+
+        # Open positions always need a complete mark for account valuation.
+        # A persisted last-known quote can provide that mark, but never execution.
+        for symbol in open_symbols:
             status = market_states.get(symbol, "unknown")
-            quote = quotes.get(symbol)
-            if quote is None:
-                quotes_ready = False
-                break
+            live_quote = quotes.get(symbol)
+            valuation_quote: MarketQuote | None = None
             if status == "closed":
                 closed_symbols.add(symbol)
-            elif status == "open":
+                blocked_symbols.add(symbol)
+                valuation_quote = live_quote or stored_quotes.get(symbol)
+            elif status == "open" and live_quote is not None:
                 try:
                     validate_quote_freshness(
-                        quote, self.processor.quote_staleness_seconds, current_time
+                        live_quote, self.processor.quote_staleness_seconds, current_time
                     )
+                    valuation_quote = live_quote
                 except ValueError:
-                    quotes_ready = False
-                    break
+                    blocked_symbols.add(symbol)
+                    liquidation_blocked_symbols.add(symbol)
+                    valuation_quote = stored_quotes.get(symbol) or live_quote
             else:
+                blocked_symbols.add(symbol)
+                liquidation_blocked_symbols.add(symbol)
+                valuation_quote = stored_quotes.get(symbol) or live_quote
+
+            if valuation_quote is None:
                 quotes_ready = False
                 break
-            account_quotes[symbol] = quote
+            account_quotes[symbol] = valuation_quote
+
         if not quotes_ready:
             skipped += 1
             return {
@@ -258,6 +274,29 @@ class AccountMarketProcessor:
                 "skipped_accounts": skipped,
                 "committed_transitions": transitions_count,
             }
+
+        # Pending orders do not contribute floating PnL. They need a quote only
+        # when their own symbol is currently tradable and the quote is fresh.
+        for symbol in pending_symbols:
+            if symbol in open_symbols:
+                continue
+            status = market_states.get(symbol, "unknown")
+            live_quote = quotes.get(symbol)
+            if status == "closed":
+                closed_symbols.add(symbol)
+                blocked_symbols.add(symbol)
+                continue
+            if status != "open" or live_quote is None:
+                blocked_symbols.add(symbol)
+                continue
+            try:
+                validate_quote_freshness(
+                    live_quote, self.processor.quote_staleness_seconds, current_time
+                )
+            except ValueError:
+                blocked_symbols.add(symbol)
+                continue
+            account_quotes[symbol] = live_quote
 
         # Equity <= 0 takes precedence over SL/TP and pending fills.
         provisional_equity = self.processor.current_equity(
