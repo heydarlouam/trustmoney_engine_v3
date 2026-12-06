@@ -13,10 +13,18 @@ from trustmoney_engine.marketdata.price_feed import SUPPORTED_SYMBOLS, PriceFeed
 from trustmoney_engine.marketdata.readiness import market_readiness
 from trustmoney_engine.marketdata.state import MarketState
 
-BASE_URL = "https://trustmoney-price-feed.amintrade2777.workers.dev"
-WS_URL = "wss://trustmoney-price-feed.amintrade2777.workers.dev/ws"
-OBSERVATION_SECONDS = 60.0
-REQUIRED_CONTINUOUS_READINESS_SECONDS = 30.0
+BASE_URL = os.getenv(
+    "PRICE_WORKER_BASE_URL",
+    "https://trustmoney-price-feed.amintrade2777.workers.dev",
+)
+WS_URL = os.getenv(
+    "PRICE_WORKER_WS_URL",
+    "wss://trustmoney-price-feed.amintrade2777.workers.dev/ws",
+)
+OBSERVATION_SECONDS = float(os.getenv("PRICE_FEED_SMOKE_OBSERVATION_SECONDS", "60"))
+REQUIRED_CONTINUOUS_READINESS_SECONDS = float(
+    os.getenv("PRICE_FEED_SMOKE_REQUIRED_READY_SECONDS", "30")
+)
 QUOTE_MAX_AGE_SECONDS = 5.0
 FEED_STATES = {"connecting", "handshaking", "subscribed", "live", "disconnected", "error"}
 
