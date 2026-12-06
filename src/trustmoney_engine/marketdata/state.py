@@ -102,6 +102,16 @@ class MarketState:
         validate_quote_freshness(quote, self.max_age_seconds, now=current_time)
         return quote
 
+    def restore_last_valid(self, quote: MarketQuote) -> None:
+        """Restore a cached closed-market quote for valuation, never execution."""
+        with self._lock:
+            if self._market_status.get(quote.symbol, "unknown") != "closed":
+                raise ValueError("cached_quote_requires_closed_market")
+            current = self._quotes.get(quote.symbol)
+            if current is None or quote.received_at > current.received_at:
+                self._quotes[quote.symbol] = replace(quote, engine_received_at=None)
+                self._local_received_at.pop(quote.symbol, None)
+
     def get_last_valid(self, symbol: str) -> MarketQuote:
         with self._lock:
             status = self._market_status.get(symbol, "unknown")
