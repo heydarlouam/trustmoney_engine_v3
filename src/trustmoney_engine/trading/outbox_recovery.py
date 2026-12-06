@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any  # noqa: I001
 
 
 _ACCOUNT_FIELDS = (
@@ -100,10 +100,10 @@ def rebase_account_outbox(
     for event in events:
         payload = event.get("payload")
         if not isinstance(payload, dict):
-            raise ValueError("outbox_recovery_payload_invalid")
+            raise TypeError("outbox_recovery_payload_invalid")
         expected = payload.get("expected_account_version")
         if isinstance(expected, bool) or not isinstance(expected, int):
-            raise ValueError("outbox_recovery_expected_version_invalid")
+            raise TypeError("outbox_recovery_expected_version_invalid")
         if expected != previous_expected_version:
             raise ValueError("outbox_recovery_version_sequence_invalid")
         previous_expected_version += 1
