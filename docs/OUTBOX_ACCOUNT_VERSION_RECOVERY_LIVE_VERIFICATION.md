@@ -37,6 +37,6 @@ The fixture was removed after testing. Final verification returned zero rows for
 
 ## What this does not prove
 
-This was a direct database-function probe through the Supabase SQL integration, not an HTTP PostgREST round trip and not a live Python Engine process executing its SQLite Outbox dispatcher against the project. The Engine-side recovery algorithm and dispatcher integration are covered by the branch's automated tests; latest Engine CI before this documentation-only commit passed 158 tests, Ruff, and Mypy (run `47700429487`). A post-documentation CI run should be checked before PR review.
+This was a direct database-function probe through the Supabase SQL integration, not an HTTP PostgREST round trip and not a live Python Engine process executing its SQLite Outbox dispatcher against the project. The Engine-side recovery algorithm and dispatcher integration are covered by the branch's automated tests. Latest Engine CI on commit `ae2d10d49ecc5a0b935c69eebf09736114484ad6` passed all steps: 158 tests, Ruff, and Mypy across 26 source files (run `47701884714`). HTTP PostgREST and live Engine/SQLite dispatcher verification remain outstanding.
 
 No migration, schema change, Worker change, deployment, or merge was performed. PR #24 remains draft pending explicit review/approval.
