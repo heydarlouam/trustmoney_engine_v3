@@ -186,7 +186,7 @@ def test_bootstrap_hydrates_snapshot_and_ignores_legacy_financial_fields(
     runtime = asyncio.run(service.prepare_new_order("u1"))
 
     assert runtime.account_snapshot["balance"] == Decimal("1000.00000000")
-    assert runtime.account_snapshot["withdrawal_review_pending"] is None
+    assert runtime.account_snapshot.get("withdrawal_review_pending") is None
     assert [item["id"] for item in runtime.active_orders] == ["o1"]
 
 
