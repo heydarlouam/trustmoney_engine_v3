@@ -203,7 +203,7 @@ def test_dispatcher_rebases_outbox_after_explicit_account_version_conflict(
         "used_margin": Decimal("66.66666667"),
         "free_margin": Decimal("941.83333333"),
         "pending_margin": Decimal(0),
-        "margin_level": Decimal("1512.75000000"),
+        "margin_level": Decimal("1512.74999992"),
         "leverage": 300, "is_active": True, "liquidation_status": "active",
     }
     store.save_account("u1", "a1", snapshot, 7, now)
@@ -220,7 +220,7 @@ def test_dispatcher_rebases_outbox_after_explicit_account_version_conflict(
             "used_margin": Decimal("66.66666667"),
             "free_margin": Decimal("941.83333333"),
             "pending_margin": Decimal(0),
-            "margin_level": Decimal("1512.75000000"),
+            "margin_level": Decimal("1512.74999992"),
         },
     }
     _insert_outbox(store, "r1", "u1", "sync_order", payload)
