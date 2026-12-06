@@ -41,11 +41,6 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
         assert db.execute("select count(*) from intake_queue").fetchone()[0] == 0
 
     configured_db = tmp_path / "configured.sqlite3"
-    configured_app = create_app(
-        configured_db, token,
-        supabase_url="https://example.supabase.co",
-        supabase_service_role_key="test-service-role-key",
-    )
     class IdleSupabase:
         async def register_order_intent(self, _payload: dict[str, object]) -> dict[str, object]:
             return {"status": "pending", "idempotent": False}
@@ -57,6 +52,11 @@ def test_order_intake_requires_configured_processing_and_is_durable_before_202(
 
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: IdleSupabase())
+    configured_app = create_app(
+        configured_db, token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
     try:
         with TestClient(configured_app) as configured_client:
             assert configured_app.state.order_intake_worker.is_running
