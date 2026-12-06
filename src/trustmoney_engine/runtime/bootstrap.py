@@ -178,7 +178,8 @@ class AccountBootstrapService:
             "entry_price", "stop_loss", "take_profit",
         )
         stable_fields = (
-            "status", "version", "symbol", "side", "order_type", "leverage",
+            "user_id", "account_id", "status", "version",
+            "symbol", "side", "order_type", "leverage",
         )
         for order_id, local in local_by_id.items():
             remote = remote_by_id[order_id]
