@@ -2,7 +2,7 @@
 
 Last verified: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/outbox-account-version-recovery` (unmerged review branch; no deployment)  
+Current branch: `fix/outbox-account-version-recovery` (draft PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
 
 ## Current status — financial cutover review branch (2026-12-06)
@@ -31,7 +31,7 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - Added coverage for market placement, pending fill, close, liquidation, unsafe liquidation races, margin mismatch, order replay mismatch, and version-sequence mismatch, plus dispatcher recovery and exact rebased payload delivery.
 - GitHub Engine CI run `47700054222` on commit `24f58ec3221ce3287ab730799ff8689fdf007a09`: **158 tests passed**, Ruff passed, and Mypy passed across 26 source files. One existing Starlette/httpx deprecation warning remains.
 - No Supabase migration, table, production row, Cloudflare Worker, or deployment was changed. The real PostgREST smoke was not run for this branch because its current workflow writes disposable test records to the live project; isolated PostgREST verification remains a separate gate.
-- This work remains on `fix/outbox-account-version-recovery`; it is not merged and is not deployed.
+- Draft PR #24 is open for review. It is not merged and is not deployed; no merge or production change has been made.
 
 The historical implementation notes below describe the system at their recorded checkpoints. They are retained for audit history and are not the current financial architecture.
 
