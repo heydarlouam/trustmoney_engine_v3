@@ -182,7 +182,7 @@ class OutboxDispatcher:
     ) -> None:
         bootstrap = await self.supabase.bootstrap_account(user_id)
         if not isinstance(bootstrap, dict):
-            raise ValueError("outbox_recovery_bootstrap_response_invalid")
+            raise TypeError("outbox_recovery_bootstrap_response_invalid")
         rebased_count = self.store.rebase_outbox_account_version(
             user_id=user_id,
             request_id=request_id,
