@@ -977,8 +977,22 @@ class SQLiteStore:
                 payload = json.loads(row["payload_json"], parse_float=Decimal)
                 if not isinstance(payload, dict):
                     raise TypeError("outbox_recovery_payload_invalid")
-                if str(payload.get("account_id") or account_id) != account_id:
+                if payload.get("request_id") != str(row["request_id"]):
+                    raise ValueError("outbox_recovery_request_identity_mismatch")
+                if str(payload.get("user_id")) != user_id:
+                    raise ValueError("outbox_recovery_user_identity_mismatch")
+                if str(payload.get("account_id")) != account_id:
                     raise ValueError("outbox_recovery_payload_account_mismatch")
+                expected_rpc_type = {
+                    "sync_order": {
+                        "place_order", "close_order", "cancel_order",
+                        "modify_order", "reject_pending_order",
+                    },
+                    "sync_pending_fill": {"pending_fill"},
+                    "sync_liquidation": {"liquidation"},
+                }.get(str(row["event_type"]), set())
+                if payload.get("event_type") not in expected_rpc_type:
+                    raise ValueError("outbox_recovery_event_type_mismatch")
                 events.append({
                     "request_id": str(row["request_id"]),
                     "event_type": str(row["event_type"]),
