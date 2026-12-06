@@ -240,6 +240,7 @@ async def main() -> None:
 
         test_token = os.getenv("PRICE_WORKER_TEST_TOKEN", "")
         if test_token:
+            counts_before_disconnect = live_tick_counts.copy()
             async with httpx.AsyncClient(timeout=15.0) as http:
                 response = await http.post(
                     f"{BASE_URL}/admin/test-disconnect",
@@ -301,12 +302,45 @@ async def main() -> None:
                 timeout_seconds=60.0,
                 label="Engine market states re-established after reconnect",
             )
+            open_after_reconnect = [
+                symbol for symbol, market_state in final_biquote_states.items()
+                if market_state == "open"
+            ]
+            closed_after_reconnect = [
+                symbol for symbol, market_state in final_biquote_states.items()
+                if market_state == "closed"
+            ]
+            await wait_until(
+                lambda: all(
+                    live_tick_counts[symbol] > counts_before_disconnect[symbol]
+                    for symbol in open_after_reconnect
+                ),
+                timeout_seconds=60.0,
+                label="fresh live ticks after reconnect",
+            )
+            if any(
+                live_tick_counts[symbol] > counts_before_disconnect[symbol]
+                for symbol in closed_after_reconnect
+            ):
+                raise RuntimeError("closed_market_emitted_live_tick_after_reconnect")
+            reconnect_report = market_readiness(state, price_client)
+            if reconnect_report["ready"] is not True:
+                raise RuntimeError(f"engine_not_ready_after_reconnect:{reconnect_report}")
+            for symbol in open_after_reconnect:
+                state.get_fresh(symbol)
             reconnect_states = state.market_states_snapshot()
             if reconnect_states != final_biquote_states:
                 raise RuntimeError(f"engine_reconnect_market_state_mismatch:{reconnect_states}")
             print(
                 "ENGINE_FEED_RECONNECT_PASS "
-                + json.dumps(reconnect_states, sort_keys=True),
+                + json.dumps({
+                    "marketStates": reconnect_states,
+                    "newLiveTicks": {
+                        symbol: live_tick_counts[symbol] - counts_before_disconnect[symbol]
+                        for symbol in SUPPORTED_SYMBOLS
+                    },
+                    "readiness": reconnect_report,
+                }, sort_keys=True),
                 flush=True,
             )
         else:
