@@ -1032,7 +1032,9 @@ class SQLiteStore:
             merged["equity"] = equity
             merged["free_margin"] = free_margin
             merged["margin_level"] = (
-                None if local_used == 0 else equity / local_used * Decimal(100)
+                None
+                if local_used == 0
+                else (equity / local_used * Decimal(100)).quantize(Decimal("0.00000001"))
             )
 
             if merged != local or remote_account_version != local_version:
