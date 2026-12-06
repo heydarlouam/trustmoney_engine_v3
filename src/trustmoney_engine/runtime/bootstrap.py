@@ -189,12 +189,14 @@ class AccountBootstrapService:
             raise AccountNotEligible("profile_role_read_only")
         if not snapshot.get("profile_active", False):
             raise AccountNotEligible("profile_inactive")
-        if not snapshot.get("can_trade", False):
-            raise AccountNotEligible("account_not_eligible")
-        if not snapshot.get("is_active", False):
-            raise AccountNotEligible("account_inactive")
+        if snapshot.get("liquidation_status") == "liquidated":
+            raise AccountNotEligible("account_liquidated")
         if snapshot.get("liquidation_status") != "active":
             raise AccountNotEligible("account_not_active")
+        if not snapshot.get("is_active", False):
+            raise AccountNotEligible("account_inactive")
+        if not snapshot.get("can_trade", False):
+            raise AccountNotEligible("account_not_eligible")
 
 
 class AccountSnapshotReconciler:
