@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from trustmoney_engine.integrations.supabase import SupabaseEngineClient
-from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.storage.sqlite_store import SQLiteStore, _json_dumps
 from trustmoney_engine.trading.outbox import OutboxDispatcher
 
 from scripts.supabase_postgrest_integration_smoke import (
@@ -75,7 +75,7 @@ def main() -> int:
         require(isinstance(rows, list) and len(rows) == 1, "Could not seed exactly one disposable account")
         account_id = str(rows[0]["id"])
 
-        bootstrap = awaitable = asyncio.run(engine.bootstrap_account(user_id))
+        bootstrap = asyncio.run(engine.bootstrap_account(user_id))
         require(bootstrap.get("can_trade") is True, "Bootstrap account is not tradable")
         remote_account = bootstrap.get("account")
         require(isinstance(remote_account, dict), "Bootstrap account payload missing")
@@ -130,11 +130,7 @@ def main() -> int:
                     request_id,
                     user_id,
                     "sync_order",
-                    __import__("json").dumps(payload, default=str, separators=(",", ":"))
-                    .replace('"0.01"', "0.01")
-                    .replace('"2000"', "2000")
-                    .replace('"6.66666667"', "6.66666667")
-                    .replace('"0.40"', "0.40"),
+                    _json_dumps(payload),
                     now,
                     now,
                 ),
