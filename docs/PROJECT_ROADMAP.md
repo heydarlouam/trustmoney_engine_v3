@@ -78,7 +78,7 @@ Evidence:
 
 ### Phase A — Remove financial workflow from Engine
 
-<badge>Completed in main via PR #12</badge> The Engine financial worker and receipt orchestration are removed; synchronous financial RPCs and privilege revocation are applied and tested. Flutter consumer confirmation and Engine deployment cutover remain.
+**Completed in main via PR #12.** The Engine financial worker and receipt orchestration are removed; synchronous financial RPCs and privilege revocation are applied and tested. Flutter consumer confirmation and Engine deployment cutover remain.
 
 1. Remove the Engine financial-event polling/claim/lease/renew/fail/apply worker and its startup/shutdown lifecycle.
 2. Remove financial-event receipts and financial-specific blockers from Engine SQLite and order intake.
