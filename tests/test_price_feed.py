@@ -600,7 +600,7 @@ def test_open_handshake_snapshot_does_not_create_a_fresh_executable_quote() -> N
     assert client.handle_message(json.dumps(handshake))
     assert state.market_status("BTCUSD") == "open"
     assert "BTCUSD" not in state.snapshot()
-    with pytest.raises(ValueError, match="quote_missing"):
+    with pytest.raises(KeyError, match="quote_missing"):
         state.get_fresh("BTCUSD", now=now)
 
 
