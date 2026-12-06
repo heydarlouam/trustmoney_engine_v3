@@ -48,7 +48,7 @@ The public `admin_*` wrappers are SECURITY INVOKER wrappers. Their private imple
 
 The request functions `request_deposit_v1` and `request_withdrawal_v1` require an active profile and reject Deputy. The profiles role constraint limits roles to `user`, `deputy`, and `admin`.
 
-Engine bootstrap and synchronization RPCs are restricted to service_role or the database owner; no anon/authenticated execution was found for those service endpoints.
+Engine bootstrap, order-intent, and trading synchronization RPCs are restricted to service_role or the database owner; no anon/authenticated execution was found for those service endpoints. The five legacy Engine financial claim/complete/fail/renew/apply RPCs are intentionally revoked from service_role, anon, and authenticated by the applied financial cutover migration. The internal `private.apply_financial_event_now_v1` helper is executable only by its owner and is called from SECURITY DEFINER Supabase request/admin RPCs. Do not restore Engine access to the legacy financial queue.
 
 ### Event triggers and table triggers
 
