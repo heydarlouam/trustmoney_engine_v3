@@ -809,7 +809,7 @@ def test_fresh_symbol_transition_continues_using_persisted_mark_for_missing_symb
     assert result["skipped_accounts"] == 0
     assert result["committed_transitions"] == 1
     active = {item["id"]: item for item in store.list_active_orders("u1")}
-    assert active == {"o2": active["o2"]}
+    assert set(active) == {"o2"}
     assert active["o2"]["status"] == "open"
     updated = store.load_account("u1")
     assert updated is not None
