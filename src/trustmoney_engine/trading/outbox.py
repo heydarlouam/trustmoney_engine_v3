@@ -192,7 +192,14 @@ class OutboxDispatcher:
         if rebased_count < 1:
             raise ValueError("outbox_recovery_no_events_rebased")
         if self.runtimes is not None:
-            self.runtimes.refresh(user_id)
+            try:
+                self.runtimes.refresh(user_id)
+            except Exception:
+                self.runtimes.invalidate(user_id)
+                logger.exception(
+                    "supabase_outbox_runtime_refresh_failed_after_rebase",
+                    extra={"request_id": request_id, "user_id": user_id},
+                )
 
     async def _dispatch(
         self, event_type: str, payload: dict[str, Any]
