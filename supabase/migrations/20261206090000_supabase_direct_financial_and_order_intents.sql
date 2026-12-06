@@ -29,7 +29,8 @@ BEGIN
 
     UPDATE public.financial_events
     SET status='processing',
-        attempts=attempts+1,
+        attempts=1,
+        max_attempts=10,
         worker_id='supabase-direct',
         locked_at=pg_catalog.now(),
         lease_expires_at=pg_catalog.now()+interval '5 minutes',
@@ -249,7 +250,6 @@ DECLARE
     v_new text;
 BEGIN
     v_old := $old$
-    SELECT * INTO v_event FROM public.order_events WHERE request_id = v_request_id;
     IF FOUND THEN
         IF v_event.user_id = v_user_id AND v_event.event_type = v_event_type
            AND v_event.order_id = v_order_id AND v_event.payload = p_sync_payload
@@ -260,7 +260,6 @@ BEGIN
     END IF;
 $old$;
     v_new := $new$
-    SELECT * INTO v_event FROM public.order_events WHERE request_id = v_request_id;
     IF FOUND THEN
         IF v_event.status='completed'
            AND v_event.user_id = v_user_id AND v_event.event_type = v_event_type
@@ -583,6 +582,18 @@ $old$;
     v_definition := pg_catalog.pg_get_functiondef(
         'private.admin_retry_failed_financial_event_v1(uuid)'::regprocedure
     );
+
+    v_old := $old$
+    v_account public.trading_accounts%ROWTYPE;
+$old$;
+    v_new := $new$
+    v_account public.trading_accounts%ROWTYPE;
+    v_apply_result jsonb;
+$new$;
+    IF pg_catalog.strpos(v_definition,v_old)=0 THEN
+        RAISE EXCEPTION 'Unexpected retry variable declarations';
+    END IF;
+    v_definition := pg_catalog.replace(v_definition,v_old,v_new);
 
     v_old := $old$
     IF NOT FOUND OR v_event.status <> 'failed' THEN
