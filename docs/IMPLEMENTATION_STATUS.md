@@ -1,21 +1,21 @@
 # Implementation status — TrustMoney Engine V3
 
 Last verified: 2026-12-06  
-Repository: \`heydarlouam/trustmoney_engine_v3\`  
-Current branch: \`main\` (\`d321dfff979abcb08a21c7074b48d43526abc82c\`)  
+Repository: `heydarlouam/trustmoney_engine_v3`  
+Current branch: `main` (`d321dfff979abcb08a21c7074b48d43526abc82c`)  
 Merged work: PR #12 financial workflow cutover; PR #21 market-state integration.
 
 ## Current status — reconciled against live Supabase and main code
 
-- Supabase project \`trustmoney_tm\` is ACTIVE_HEALTHY, PostgreSQL 17.12, with 33 registered migrations.
+- Supabase project `trustmoney_tm` is ACTIVE_HEALTHY, PostgreSQL 17.12, with 33 registered migrations.
 - The live public schema has 10 application tables, all RLS-enabled; 14 SELECT policies; 28 public/private functions; 52 indexes; 89 constraints; and 13 non-internal public/auth triggers.
 - The repository contains 17 applied migration SQL sources. Sixteen original historical migration sources remain missing; none have been reconstructed.
-- PR #12 is merged. Engine financial-event processing and local financial receipts are removed. Supabase directly owns deposit/withdrawal and Admin balance mutations. The existing \`financial_events\` table is an internal audit/result ledger, not an Engine queue.
+- PR #12 is merged. Engine financial-event processing and local financial receipts are removed. Supabase directly owns deposit/withdrawal and Admin balance mutations. The existing `financial_events` table is an internal audit/result ledger, not an Engine queue.
 - PR #21 is merged. Worker feed-status/market-state protocol and Engine consumer are integrated on main. Live mixed-market and controlled local disconnect/reconnect evidence passed.
 - Current Engine service-role RPC surface is bootstrap, order-intent register/reject, order sync, pending-fill sync and liquidation sync. Legacy financial queue/apply RPCs have no API-role EXECUTE grants.
 - Admin and Deputy have global management read access. Only active Admin can invoke financial management mutations; Deputy remains read-only. Authenticated has no direct table DML grants.
 - Seven live instrument records match Engine static definitions.
-- Engine CI on main run \`47676310913\` and PostgREST + management JWT/RLS run \`47676310905\` both completed successfully.
+- Engine CI on main run `47676310913` and PostgREST + management JWT/RLS run `47676310905` both completed successfully.
 - Engine runtime deployment and Flutter's handling of synchronous financial RPC responses are not verified.
 
 ## Current release gates
@@ -23,7 +23,7 @@ Merged work: PR #12 financial workflow cutover; PR #21 market-state integration.
 1. **Account-version recovery:** an external financial mutation can increment Supabase account_version while an Engine order-sync Outbox event is unresolved. Outbox retries the stale payload and AccountSnapshotReconciler skips unresolved Outbox accounts. No verified automatic rebase/recovery path exists yet.
 2. **Order acceptance:** complete instrument-specific min/max/step/precision and malformed-payload decision tables; add a deterministic concurrent pending-fill versus SL/TP modification test.
 3. **Network and restore:** Supabase outage/latency/rate-limit fault injection, sustained mixed-load soak, and SQLite backup/restore reconciliation.
-4. **Market queue:** Engine tick queue is unbounded; \`max_queue_size\` is a warning threshold, not enforced backpressure.
+4. **Market queue:** Engine tick queue is unbounded; `max_queue_size` is a warning threshold, not enforced backpressure.
 5. **Security/operations:** final SECURITY DEFINER and credential-boundary review, monitoring and operational runbook.
 6. **Flutter/deployment:** confirm synchronous RPC response handling and verify Engine deployment/old-runtime shutdown.
 7. **Migration reproducibility:** recover 16 missing original SQL sources or prove a canonical schema baseline on an isolated database.
