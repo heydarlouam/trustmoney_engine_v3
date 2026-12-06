@@ -70,9 +70,9 @@ def test_active_local_order_reconciles_supabase_snapshot(tmp_path: Path) -> None
         account_version=1, active_orders=[order], now=now,
     )
     remote = dict(snapshot)
-    remote["balance"] = Decimal("125")
-    remote["equity"] = Decimal("125")
-    remote["free_margin"] = Decimal("125")
+    remote["balance"] = Decimal(125)
+    remote["equity"] = Decimal(125)
+    remote["free_margin"] = Decimal(125)
     remote["account_version"] = 2
     result = {
         "profile_exists": True, "account_exists": True, "can_trade": True,
@@ -85,7 +85,7 @@ def test_active_local_order_reconciles_supabase_snapshot(tmp_path: Path) -> None
     runtime = asyncio.run(service.prepare_new_order("u1"))
 
     assert runtime.user_id == "u1"
-    assert runtime.account_snapshot["balance"] == Decimal("125")
+    assert runtime.account_snapshot["balance"] == Decimal(125)
     assert fake.calls == 1
 
 
