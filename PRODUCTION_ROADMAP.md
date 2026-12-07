@@ -28,7 +28,7 @@
 | برنچ فعال Engine | `production-readiness` |
 | PRهای Engine #24، #25، #26، #28 و #29 | [x] در برنچ فعال ادغام شده‌اند |
 | CI جداگانه Head این PRها | [x] موفق گزارش شده |
-| CI یکپارچه روی HEAD فعلی برنچ | [ ] پس از اصلاحات مستندات A4 باید روی SHA نهایی دوباره اجرا شود |
+| CI یکپارچه روی HEAD فعلی برنچ | وضعیت هر SHA فقط از [GitHub Actions](https://github.com/heydarlouam/trustmoney_engine_v3/actions/workflows/ci.yml?query=branch%3Aproduction-readiness) خوانده شود؛ نتیجه تاریخی در این جدول ثابت نمی‌ماند |
 | Engine ↔ Price Worker protocol v1 | [ ] پذیرش زنده باقی مانده |
 | Order Worker | [ ] پیکربندی و پذیرش زنده باقی مانده |
 | Flutter integration | [ ] کد Flutter هنوز در این بررسی ممیزی نشده |
