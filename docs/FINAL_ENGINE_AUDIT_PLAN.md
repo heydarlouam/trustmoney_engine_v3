@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/closed-market-margin-liquidation` (Draft PR #28 stacked on the updated PR #26, PR #25, and PR #24; not merged or deployed)  
+Current branch: `fix/order-idempotency-replay` (Draft PR #26 stacked on Draft PR #25 and Draft PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (order HTTP lifecycle coverage).  
 Supabase: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
@@ -165,7 +165,7 @@ RPC only in a separate reviewed migration.
   Supabase intent RPC only when local registration is still unconfirmed.
 - A previously rejected/failed local intent is not resurrected by an ordinary
   client replay. Ambiguous registration timeouts remain retryable with the
-  same request ID. A per-request lock now serializes receipt creation and the Supabase reservation for concurrent identical deliveries without blocking distinct request IDs. Ambiguous registration failure remains retryable; different payload reuse remains a 409 conflict.
+  same request ID. A per-request-ID async lock now serializes receipt creation and Supabase reservation for concurrent identical deliveries without blocking distinct IDs. Ambiguous registration failure remains retryable; different payload reuse remains a 409 conflict.
 - Engine CI push run 47732599507 and PR run 47732608313 on integrated code commit
   020f977a9f13b483359679fdb5bc269cdb76c80e passed 168 tests, Ruff, and Mypy.
   The tests also prove a completed Intake request replay cannot reapply its
@@ -258,3 +258,11 @@ deferred unless explicitly approved.
   its producers/consumers, per-symbol ordering, overload and stale-tick
   handling, and interactions with account processing and liquidation.
   Then write the acceptance criteria and targeted test matrix before coding.
+
+
+### Feed interruption continuity — Engine Tick phase hardening
+
+- A feed disconnect/unknown state on a symbol with prior local Tick history or an active/pending order now durably sets `RECOVERY_REQUIRED`.
+- A socket reconnect, open-state refresh, or latest quote cannot clear this marker. Only verified upstream continuity/replay may invoke the explicit recovery handoff.
+- `FEED_UNAVAILABLE` is limited to a first-use symbol with no local Tick history and no active order; the first durable live Tick may establish that initial baseline.
+- Healthy symbols remain independent. This is a fail-closed Engine guard until the Price Worker durable ACK/Replay protocol is delivered.

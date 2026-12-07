@@ -124,6 +124,8 @@ class OrderIntakeWorker:
         readiness: Callable[[], bool] | None = None,
         max_concurrency: int = 16,
         order_intent_client: OrderIntentClient | None = None,
+        symbol_processing_state: Callable[[str], str] | None = None,
+        symbol_pending_ticks: Callable[[str], int] | None = None,
     ) -> None:
         self.store = store
         self.runtimes = runtimes
@@ -134,6 +136,8 @@ class OrderIntakeWorker:
         if max_concurrency < 1 or max_concurrency > 256:
             raise ValueError("intake_max_concurrency_invalid")
         self.readiness = readiness
+        self.symbol_processing_state = symbol_processing_state
+        self.symbol_pending_ticks = symbol_pending_ticks
         self.max_concurrency = max_concurrency
         self.order_intent_client = order_intent_client or getattr(bootstrap, "supabase", None)
         self._task: asyncio.Task[None] | None = None
@@ -256,12 +260,41 @@ class OrderIntakeWorker:
         async with self.runtimes.account_lock(item["user_id"]):
             await self._process_item_locked(item)
 
-    def _ensure_market_open_for_mutation(self, order: Order) -> None:
+    async def _ensure_symbol_tick_queue_drained(self, symbol: str) -> None:
+        if self.symbol_pending_ticks is None:
+            return
+        try:
+            pending = await asyncio.to_thread(self.symbol_pending_ticks, symbol)
+        except Exception as exc:
+            raise MarketNotTradableDeferred(
+                "market_tick_queue_state_unavailable"
+            ) from exc
+        if pending > 0:
+            raise MarketNotTradableDeferred("market_tick_processing_pending")
+
+    async def _ensure_market_open_for_mutation(self, order: Order) -> None:
+        if (
+            self.symbol_processing_state is not None
+            and self.symbol_processing_state(order.symbol) != "LIVE"
+        ):
+            raise MarketNotTradableDeferred(
+                "market_tick_processing_unavailable_order_mutation_deferred"
+            )
+        await self._ensure_symbol_tick_queue_drained(order.symbol)
         status = self.quotes.market_status(order.symbol)
         if status == "closed":
             raise MarketNotTradableDeferred("market_closed_order_mutation_deferred")
         if status != "open":
             raise MarketNotTradableDeferred("market_state_unavailable_order_mutation_deferred")
+
+    def _ensure_market_open_for_placement(self, symbol: str) -> None:
+        status = self.quotes.market_status(symbol)
+        if status == "closed":
+            raise MarketNotTradableDeferred("market_closed_order_placement_deferred")
+        if status != "open":
+            raise MarketNotTradableDeferred(
+                "market_state_unavailable_order_placement_deferred"
+            )
 
     async def _process_item_locked(self, item: dict[str, Any]) -> None:
         payload = item["payload"]
@@ -281,6 +314,15 @@ class OrderIntakeWorker:
             if account_id != str(runtime.account_snapshot.get("id")):
                 raise ValueError("request_account_identity_mismatch")
             symbol = str(payload["symbol"])
+            if (
+                self.symbol_processing_state is not None
+                and self.symbol_processing_state(symbol) != "LIVE"
+            ):
+                raise MarketNotTradableDeferred(
+                    "market_tick_processing_unavailable"
+                )
+            await self._ensure_symbol_tick_queue_drained(symbol)
+            self._ensure_market_open_for_placement(symbol)
             instrument = self.instruments.get(symbol)
             if instrument is None or not instrument.enabled:
                 raise ValueError("instrument_unavailable")
@@ -319,7 +361,7 @@ class OrderIntakeWorker:
             if order.user_id != user_id or order.account_id != account_id:
                 raise ValueError("order_identity_mismatch")
             mutation_order = order
-            self._ensure_market_open_for_mutation(order)
+            await self._ensure_market_open_for_mutation(order)
             if operation == "cancel_order":
                 decision = self.processor.cancel_order(snapshot=runtime.account_snapshot, order=order)
             elif operation == "close_order":
@@ -359,7 +401,18 @@ class OrderIntakeWorker:
 
         changed_order = decision.orders[0]
         if mutation_order is not None:
-            self._ensure_market_open_for_mutation(mutation_order)
+            await self._ensure_market_open_for_mutation(mutation_order)
+        else:
+            # Close the race with a Tick that arrived while account bootstrap or
+            # order calculation was awaiting another task.
+            symbol = str(payload["symbol"])
+            if (
+                self.symbol_processing_state is not None
+                and self.symbol_processing_state(symbol) != "LIVE"
+            ):
+                raise MarketNotTradableDeferred("market_tick_processing_unavailable")
+            await self._ensure_symbol_tick_queue_drained(symbol)
+            self._ensure_market_open_for_placement(symbol)
         account_version, previous_local_version = self.store.account_versions(user_id)
         next_local_version = previous_local_version + 1
         order_data = _order_to_dict(changed_order)

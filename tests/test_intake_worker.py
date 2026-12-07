@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
@@ -41,6 +42,7 @@ def _setup(tmp_path: Path) -> tuple[SQLiteStore, RuntimeManager, MarketState, Or
     market = MarketState(5)
     now = datetime.now(UTC)
     market.update(MarketQuote("XAUUSD", D(2000), D("2000.5"), now, now))
+    market.set_market_state("XAUUSD", "open", checked_at=now)
     bootstrap = FakeBootstrap(runtime)
     worker = OrderIntakeWorker(
         store=store,
@@ -332,37 +334,6 @@ def test_worker_modifies_pending_order_size_price_and_margin_atomically(
     assert '"pending_price":"1900"' in sync["payload_json"]
 
 
-def test_pending_order_can_be_registered_while_market_is_closed(
-    tmp_path: Path,
-) -> None:
-    import asyncio
-
-    store, _, market, worker = _setup(tmp_path)
-    now = datetime.now(UTC)
-    assert market.set_market_state("XAUUSD", "closed", checked_at=now)
-    store.accept_request(
-        "pending-closed-market", "u1", "place_order",
-        {
-            "request_id": "pending-closed-market", "user_id": "u1",
-            "account_id": "a1", "operation": "place_order",
-            "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
-            "size": "0.10", "pending_price": "1900",
-        },
-        now.isoformat(),
-    )
-
-    result = asyncio.run(worker.process_batch())
-
-    assert result == {"claimed": 1, "completed": 1, "retried": 0}
-    order = store.list_active_orders("u1")[0]
-    assert order["status"] == "pending"
-    assert order["pending_price"] == "1900"
-    assert order["margin"] == "63.33333333"
-    account = store.load_account("u1")
-    assert account is not None
-    assert account["pending_margin"] == "63.33333333"
-
-
 @pytest.mark.parametrize("operation", ["cancel_order", "modify_order"])
 def test_order_mutation_waits_without_consuming_attempts_while_market_is_closed(
     tmp_path: Path, operation: str,
@@ -436,3 +407,278 @@ def test_order_mutation_waits_without_consuming_attempts_while_market_is_closed(
         assert final_orders[0]["take_profit"] == "2200"
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 1
+
+def test_market_tick_backpressure_isolated_to_affected_symbol(tmp_path: Path) -> None:
+    store, runtimes, market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    worker.symbol_processing_state = lambda symbol: (
+        "BACKPRESSURED" if symbol == "XAUUSD" else "LIVE"
+    )
+    btc_instrument = Instrument("BTCUSD", D(1), D("0.01"), D("1.00"), D("0.01"), 2)
+    worker.instruments["BTCUSD"] = btc_instrument
+    worker.processor.instruments["BTCUSD"] = btc_instrument
+    market.update(
+        MarketQuote(
+            "BTCUSD", D(44000), D(44001), now, now,
+            mid=D("44000.5"), source="BiQuote",
+        )
+    )
+    second_snapshot = {
+        "id": "a2", "balance": "1000", "equity": "1000", "floating_pnl": "0",
+        "used_margin": "0", "free_margin": "1000", "pending_margin": "0",
+        "margin_level": None, "leverage": 300, "account_version": 1,
+        "is_active": True, "profile_active": True, "liquidation_status": "active",
+    }
+    store.save_account("u2", "a2", second_snapshot, 1, now.isoformat())
+    runtimes.get_or_load("u2")
+
+    class MultiAccountBootstrap:
+        async def prepare_new_order(
+            self, user_id: str, current_request_id: str | None = None
+        ) -> Any:
+            return runtimes.get_or_load(user_id)
+
+    worker.bootstrap = MultiAccountBootstrap()  # type: ignore[assignment]
+    for request_id, user_id, account_id, symbol in (
+        ("blocked-xau", "u1", "a1", "XAUUSD"),
+        ("live-btc", "u2", "a2", "BTCUSD"),
+    ):
+        store.accept_request(
+            request_id,
+            user_id,
+            "place_order",
+            {
+                "request_id": request_id,
+                "user_id": user_id,
+                "account_id": account_id,
+                "operation": "place_order",
+                "symbol": symbol,
+                "side": "buy",
+                "order_type": "market",
+                "size": "0.10",
+            },
+            now.isoformat(),
+        )
+
+    result = asyncio.run(worker.process_batch())
+
+    assert result == {"claimed": 2, "completed": 1, "retried": 1}
+    assert store.list_active_orders("u1") == []
+    active_btc = store.list_active_orders("u2")
+    assert len(active_btc) == 1
+    assert active_btc[0]["symbol"] == "BTCUSD"
+    with store.reader() as db:
+        blocked = db.execute(
+            "SELECT status,attempts,last_error FROM intake_queue WHERE request_id='blocked-xau'"
+        ).fetchone()
+    assert blocked["status"] == "accepted"
+    assert blocked["attempts"] == 0
+    assert blocked["last_error"] == "market_tick_processing_unavailable"
+
+
+
+def test_order_intake_waits_for_durable_tick_backlog_without_consuming_attempts(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, _market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    pending_ticks = {"XAUUSD": 1}
+    worker.symbol_processing_state = lambda _symbol: "LIVE"
+    worker.symbol_pending_ticks = lambda symbol: pending_ticks.get(symbol, 0)
+    request_id = "pending-order-waits-for-ticks"
+    store.accept_request(
+        request_id,
+        "u1",
+        "place_order",
+        {
+            "request_id": request_id,
+            "user_id": "u1",
+            "account_id": "a1",
+            "operation": "place_order",
+            "symbol": "XAUUSD",
+            "side": "buy",
+            "order_type": "limit",
+            "size": "0.10",
+            "pending_price": "1900",
+        },
+        now.isoformat(),
+    )
+
+    deferred = asyncio.run(worker.process_batch())
+    assert deferred == {"claimed": 1, "completed": 0, "retried": 1}
+    assert store.list_active_orders("u1") == []
+    with store.reader() as db:
+        row = db.execute(
+            "SELECT status,attempts,last_error FROM intake_queue WHERE request_id=?",
+            (request_id,),
+        ).fetchone()
+    assert row["status"] == "accepted"
+    assert row["attempts"] == 0
+    assert row["last_error"] == "market_tick_processing_pending"
+
+    pending_ticks["XAUUSD"] = 0
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE intake_queue SET next_attempt_at=? WHERE request_id=?",
+            (datetime.now(UTC).isoformat(), request_id),
+        )
+    completed = asyncio.run(worker.process_batch())
+    assert completed == {"claimed": 1, "completed": 1, "retried": 0}
+    active = store.list_active_orders("u1")
+    assert len(active) == 1
+    assert active[0]["symbol"] == "XAUUSD"
+    assert active[0]["status"] == "pending"
+
+def test_order_mutation_defers_while_its_symbol_tick_lane_is_unavailable(
+    tmp_path: Path,
+) -> None:
+    store, runtimes, _market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    order = {
+        "id": "pending-xau",
+        "user_id": "u1",
+        "account_id": "a1",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "limit",
+        "size": "0.10",
+        "status": "pending",
+        "leverage": 300,
+        "margin": "66.66666667",
+        "commission": "0",
+        "pnl": "0",
+        "pending_price": "1900",
+        "entry_price": None,
+        "exit_price": None,
+        "stop_loss": None,
+        "take_profit": None,
+        "version": 1,
+    }
+    store.save_order(
+        "pending-xau", "u1", "a1", "pending", 1, order, now.isoformat()
+    )
+    runtimes.refresh("u1")
+    worker.symbol_processing_state = lambda _symbol: "RECOVERY_REQUIRED"
+    store.accept_request(
+        "cancel-during-recovery",
+        "u1",
+        "cancel_order",
+        {
+            "request_id": "cancel-during-recovery",
+            "user_id": "u1",
+            "account_id": "a1",
+            "operation": "cancel_order",
+            "order_id": "pending-xau",
+        },
+        now.isoformat(),
+    )
+
+    result = asyncio.run(worker.process_batch())
+
+    assert result == {"claimed": 1, "completed": 0, "retried": 1}
+    unchanged = store.list_active_orders("u1")[0]
+    assert unchanged["status"] == "pending"
+    assert unchanged["version"] == 1
+    with store.reader() as db:
+        row = db.execute(
+            "SELECT status,attempts,last_error FROM intake_queue WHERE request_id='cancel-during-recovery'"
+        ).fetchone()
+    assert row["status"] == "accepted"
+    assert row["attempts"] == 0
+    assert row["last_error"] == (
+        "market_tick_processing_unavailable_order_mutation_deferred"
+    )
+
+def test_pending_order_intake_waits_for_backpressured_symbol_without_consuming_attempts(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, _market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    worker.symbol_processing_state = lambda _symbol: "BACKPRESSURED"
+    store.accept_request(
+        "pending-during-backpressure",
+        "u1",
+        "place_order",
+        {
+            "request_id": "pending-during-backpressure",
+            "user_id": "u1",
+            "account_id": "a1",
+            "operation": "place_order",
+            "symbol": "XAUUSD",
+            "side": "buy",
+            "order_type": "limit",
+            "size": "0.10",
+            "pending_price": "1900",
+        },
+        now.isoformat(),
+    )
+
+    result = asyncio.run(worker.process_batch())
+
+    assert result == {"claimed": 1, "completed": 0, "retried": 1}
+    assert store.list_active_orders("u1") == []
+    with store.reader() as db:
+        row = db.execute(
+            "SELECT status,attempts,last_error FROM intake_queue "
+            "WHERE request_id='pending-during-backpressure'"
+        ).fetchone()
+    assert row["status"] == "accepted"
+    assert row["attempts"] == 0
+    assert row["last_error"] == "market_tick_processing_unavailable"
+
+
+
+def test_pending_order_accepted_before_market_close_defers_without_attempt_until_reopen(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    market.set_market_state("XAUUSD", "open", checked_at=now)
+    payload = {
+        "request_id": "pending-before-close",
+        "user_id": "u1",
+        "account_id": "a1",
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "limit",
+        "size": "0.10",
+        "pending_price": "1900",
+    }
+    store.accept_request(
+        payload["request_id"], "u1", "place_order", payload, now.isoformat()
+    )
+    market.set_market_state("XAUUSD", "closed", checked_at=now + timedelta(seconds=1))
+
+    deferred = asyncio.run(worker.process_batch())
+
+    assert deferred == {"claimed": 1, "completed": 0, "retried": 1}
+    assert store.list_active_orders("u1") == []
+    account = store.load_account("u1")
+    assert account is not None
+    assert account["pending_margin"] == "0"
+    with store.reader() as db:
+        row = db.execute(
+            "SELECT status,attempts,last_error FROM intake_queue WHERE request_id=?",
+            (payload["request_id"],),
+        ).fetchone()
+        assert tuple(row[:2]) == ("accepted", 0)
+        assert row["last_error"] == "market_closed_order_placement_deferred"
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+    market.set_market_state("XAUUSD", "open", checked_at=now + timedelta(seconds=10))
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE intake_queue SET next_attempt_at=? WHERE request_id=?",
+            (datetime.now(UTC).isoformat(), payload["request_id"]),
+        )
+
+    completed = asyncio.run(worker.process_batch())
+
+    assert completed == {"claimed": 1, "completed": 1, "retried": 0}
+    orders = store.list_active_orders("u1")
+    assert len(orders) == 1
+    assert orders[0]["status"] == "pending"
+    account_after = store.load_account("u1")
+    assert account_after is not None
+    assert account_after["pending_margin"] == "63.33333333"

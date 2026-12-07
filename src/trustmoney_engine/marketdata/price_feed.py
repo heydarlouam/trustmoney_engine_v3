@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -111,7 +111,8 @@ class PriceFeedClient:
         connect_timeout: float = 10.0,
         backoff_initial: float = 0.5,
         backoff_max: float = 30.0,
-        on_quote: Callable[[MarketQuote], None] | None = None,
+        on_quote: Callable[[MarketQuote], Awaitable[None] | None] | None = None,
+        on_market_state: Callable[[str, MarketStatus], Awaitable[None] | None] | None = None,
     ) -> None:
         if not url.strip():
             raise ValueError("price_feed_url_must_not_be_empty")
@@ -124,6 +125,8 @@ class PriceFeedClient:
         self._backoff_initial = backoff_initial
         self._backoff_max = backoff_max
         self._on_quote = on_quote
+        self._on_market_state = on_market_state
+        self._pending_callbacks: list[Awaitable[None]] = []
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
         self._connected = False
@@ -161,12 +164,13 @@ class PriceFeedClient:
     async def stop(self) -> None:
         self._stopping = True
         task = self._task
-        if task is None:
-            return
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
         self._task = None
+        self._close_pending_callbacks(self._pending_callbacks)
+        self._pending_callbacks = []
         self._connected = False
         self._handshaken = False
         self._feed_status = "disconnected"
@@ -202,6 +206,8 @@ class PriceFeedClient:
             feed_is_healthy = self._feed_status in {"live", "subscribed"}
             if not feed_is_healthy:
                 self.state.mark_all_unknown()
+                for symbol in SUPPORTED_SYMBOLS:
+                    self._dispatch_market_state_callback(symbol, "unknown")
 
             market_states = payload.get("marketStates", {})
             if feed_is_healthy and isinstance(market_states, dict):
@@ -218,6 +224,7 @@ class PriceFeedClient:
                         }
                         parsed_symbol, status, checked_at = parse_market_state_payload(state_payload)
                         self.state.set_market_state(parsed_symbol, status, checked_at=checked_at)
+                        self._dispatch_market_state_callback(parsed_symbol, status)
                     except (PriceFeedPayloadError, ValueError):
                         logger.warning("price_feed_drop_invalid_handshake_market_state")
             prices = payload.get("prices")
@@ -234,7 +241,7 @@ class PriceFeedClient:
                             if self._on_quote is not None:
                                 restored = self.state.snapshot().get(symbol)
                                 if restored is not None:
-                                    self._on_quote(restored)
+                                    self._dispatch_quote_callback(restored)
                     except (PriceFeedPayloadError, ValueError, KeyError):
                         logger.warning(
                             "price_feed_drop_invalid_handshake_last_known_quote",
@@ -258,6 +265,8 @@ class PriceFeedClient:
             self._feed_status = feed_status
             if feed_status != "live":
                 self.state.mark_all_unknown()
+                for symbol in SUPPORTED_SYMBOLS:
+                    self._dispatch_market_state_callback(symbol, "unknown")
             return False
 
         if message_type == "market_state":
@@ -269,6 +278,7 @@ class PriceFeedClient:
                 ):
                     return False
                 self.state.set_market_state(symbol, status, checked_at=checked_at)
+                self._dispatch_market_state_callback(symbol, status)
             except (PriceFeedPayloadError, ValueError) as exc:
                 logger.warning("price_feed_drop_invalid_market_state", extra={"reason": str(exc)})
             return False
@@ -308,7 +318,7 @@ class PriceFeedClient:
                 stored_quote = self.state.snapshot().get(quote.symbol)
                 if stored_quote is not None:
                     try:
-                        self._on_quote(stored_quote)
+                        self._dispatch_quote_callback(stored_quote)
                     except Exception as exc:
                         logger.exception(
                             "price_feed_quote_callback_failed",
@@ -317,6 +327,45 @@ class PriceFeedClient:
         except (PriceFeedPayloadError, ValueError) as exc:
             logger.warning("price_feed_drop_invalid_tick", extra={"reason": str(exc)})
         return False
+
+    def _dispatch_quote_callback(self, quote: MarketQuote) -> None:
+        if self._on_quote is None:
+            return
+        result = self._on_quote(quote)
+        if result is not None:
+            self._pending_callbacks.append(result)
+
+    def _dispatch_market_state_callback(
+        self, symbol: str, status: MarketStatus
+    ) -> None:
+        if self._on_market_state is None:
+            return
+        result = self._on_market_state(symbol, status)
+        if result is not None:
+            self._pending_callbacks.append(result)
+
+    @staticmethod
+    def _close_pending_callbacks(callbacks: list[Awaitable[None]]) -> None:
+        for callback in callbacks:
+            close = getattr(callback, "close", None)
+            if callable(close):
+                close()
+
+    async def _flush_quote_callbacks(self) -> None:
+        callbacks = self._pending_callbacks
+        self._pending_callbacks = []
+        first_error: Exception | None = None
+        for index, callback in enumerate(callbacks):
+            try:
+                await callback
+            except asyncio.CancelledError:
+                self._close_pending_callbacks(callbacks[index + 1 :])
+                raise
+            except Exception as exc:  # noqa: BLE001 - callbacks are supplied by runtime components.
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
 
     async def _run(self) -> None:
         backoff = self._backoff_initial
@@ -332,6 +381,7 @@ class PriceFeedClient:
                         local_time = self._clock()
                         if self.handle_message(message, local_received_at=local_time):
                             backoff = self._backoff_initial
+                        await self._flush_quote_callbacks()
             except asyncio.CancelledError:
                 raise
             except (OSError, TimeoutError, ValueError, WebSocketException) as exc:
@@ -340,11 +390,30 @@ class PriceFeedClient:
                     "price_feed_connection_lost",
                     extra={"attempt": self._connection_attempts, "error_type": self._last_error},
                 )
+            except Exception as exc:
+                self._last_error = type(exc).__name__
+                logger.exception(
+                    "price_feed_message_processing_failed",
+                    extra={"attempt": self._connection_attempts, "error_type": self._last_error},
+                )
             finally:
                 self._connected = False
                 self._handshaken = False
                 self._feed_status = "disconnected"
                 self.state.mark_all_unknown()
+                if not self._stopping and self._on_market_state is not None:
+                    for symbol in SUPPORTED_SYMBOLS:
+                        self._dispatch_market_state_callback(symbol, "unknown")
+                    try:
+                        await self._flush_quote_callbacks()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        self._last_error = type(exc).__name__
+                        logger.exception(
+                            "price_feed_disconnect_state_callback_failed",
+                            extra={"error_type": self._last_error},
+                        )
             if self._stopping:
                 break
             try:

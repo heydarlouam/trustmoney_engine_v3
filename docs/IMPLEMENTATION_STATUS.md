@@ -2,8 +2,27 @@
 
 Last verified: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/closed-market-margin-liquidation` (Draft PR #28; based on the updated Draft PR #26, PR #25 and PR #24; not merged or deployed)  
+Current branch: `fix/tick-queue-backpressure-engine` (Draft PR #29; based on Draft PR #28; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
+
+
+
+## Current workstream — Tick Queue Backpressure (Engine side, 2026-12-07)
+
+**Implementation status: complete; CI verified; awaiting user phase sign-off.** Detailed operational and technical contract: [`docs/TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
+
+- Replaced the unbounded in-memory full-snapshot Tick queue with the durable SQLite `market_tick_events` journal, per-symbol `market_tick_cursors`, and seven independent sequential symbol consumers.
+- A committed event contains the exact Decimal quote, Worker timestamps, Engine receive timestamp, and market state captured at arrival. Its local per-symbol sequence and ingested cursor are committed together before the symbol wake-up is signalled.
+- The in-memory `asyncio.Event` is only a wake-up; it contains no Tick payload. SQLite writes and active-account reads run via `asyncio.to_thread`. Account work remains protected by per-account locks and bounded account concurrency.
+- Consumers process only the next contiguous sequence. Failed processing retains the journal event and retries without advancing the cursor. Stop/restart resumes pending journal rows from the durable cursor.
+- A valid pre-close Tick is evaluated using its arrival-time open state even if a later close/disconnect update arrives while it waits.
+- Healthy symbol lanes continue independently. Account-wide valuation/liquidation is coordinated separately and deferred for an account whose required open-symbol quote cut is incoherent because of pending events, stale/unavailable data, or recovery-required state.
+- Same-symbol Intake waits for earlier durable Ticks to drain. Normal backlog depth is observable but does not itself activate backpressure; the configured threshold is warning-only. Transient processing/storage failures use `BACKPRESSURED`; continuity gaps or unprovable durable ingest use `RECOVERY_REQUIRED`; upstream unknown/disconnect uses `RECOVERY_REQUIRED` for symbols with prior local Tick history or active orders; `FEED_UNAVAILABLE` is reserved for first-use symbols with no prior operational state.
+- Local event processing is at-least-once across a crash between account commit and processed-cursor advance; this phase does not claim exactly-once delivery. Local sequences are not Worker source sequences.
+- CI on final implementation head `b1fefa117e5ad2a7ccc8e05fa30b257ddc8ebfc0`: PR run [47730611352](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47730611352) passed **197 tests**, Ruff, and Mypy (26 source files). One non-blocking Starlette/httpx TestClient deprecation warning remains.
+- CI workflow now runs for Pull Requests, pushes to `main`, and manual dispatch, avoiding duplicate branch-push CI on PR branches.
+- Draft PR #29 remains open, unmerged, and undeployed. No Supabase schema/data, Worker, Production deployment, or multi-Engine work changed.
+- **Remaining integration gate:** Price Worker source sequence/event ID/epoch, durable retention, contiguous ACK, replay/live high-watermark handoff, and retention-gap recovery are not implemented yet. Sustained capacity testing remains deferred until near Production; no capacity number is claimed.
 
 ## Current status — financial cutover review branch (2026-12-06)
 
@@ -471,9 +490,17 @@ Verification on final documentation head
 Draft PR #28 remains open and unmerged as part of the stacked review chain.
 No Production deployment, Supabase change, or Worker change was made.
 
-**Next phase:** Tick Queue Backpressure. The current tick processor uses an
-unbounded `asyncio.Queue`; `max_queue_size` is only a warning threshold.
-The next phase starts with a read-only audit of tick ingestion, queue consumers,
-ordering/coalescing semantics, overload behavior, freshness guarantees, and
-liquidation safety. No implementation starts until that audit and test plan
-are reviewed.
+**Tick Queue Backpressure — Engine phase:** implemented and CI-verified on
+Draft PR #29 as documented above. The next separate phase is the Price Worker
+reliable-delivery protocol: source sequence/event ID/epoch, durable retention,
+Engine ACK, replay/high-watermark handoff, and retention-gap recovery. PR #29
+remains unmerged and undeployed. Capacity stress testing remains deferred until
+near Production.
+
+
+## Feed interruption continuity gate — Engine Tick phase hardening
+
+- Unknown/disconnected feed state for a symbol with prior local Tick history or any active/pending order now persists `RECOVERY_REQUIRED`.
+- Reconnect, open market-state refresh, and latest quote cannot resume that symbol. Only verified upstream continuity/replay may call the explicit recovery handoff.
+- A first-use symbol with no prior Tick history and no active orders remains `FEED_UNAVAILABLE` until its first durable live Tick establishes a baseline.
+- Tests cover active-order disconnect, flat-account disconnect after processed Tick history, blocked latest quote, explicit recovery handoff, and per-symbol isolation.
