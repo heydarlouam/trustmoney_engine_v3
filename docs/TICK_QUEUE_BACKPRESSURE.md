@@ -1,6 +1,6 @@
 # Tick Queue Backpressure — Engine Implementation
 
-Status: **Implemented and CI-verified on Draft PR #29.** This is the Engine-local durability phase only. PR #29 remains Draft, open, unmerged, and undeployed.
+Status: **Implemented, CI-verified, and integrated into `production-readiness`.** This is the Engine-local durability phase only. PR #29 was the historical implementation PR. The separate Worker-originated ACK/Replay protocol remains a release gate.
 
 ## 1. Purpose and scope
 
