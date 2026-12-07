@@ -822,8 +822,7 @@ class AccountMarketProcessor:
                 live_quote_is_latest = True
             valuation_quote: MarketQuote | None = None
             if (
-                self._symbol_states.get(symbol)
-                in {"RECOVERY_PENDING", "RECOVERY_REQUIRED"}
+                self._symbol_states.get(symbol) == "RECOVERY_REQUIRED"
                 or (
                     symbol in effective_backlogged_symbols
                     and symbol != processing_symbol
@@ -871,8 +870,7 @@ class AccountMarketProcessor:
             if symbol in open_symbols:
                 continue
             if (
-                self._symbol_states.get(symbol)
-                in {"RECOVERY_PENDING", "RECOVERY_REQUIRED"}
+                self._symbol_states.get(symbol) == "RECOVERY_REQUIRED"
                 or processing_symbol is None
                 or symbol != processing_symbol
             ):
