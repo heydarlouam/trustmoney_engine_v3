@@ -99,6 +99,13 @@ CREATE TABLE IF NOT EXISTS market_tick_recovery (
     reason TEXT NOT NULL,
     occurred_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS market_source_cursors (
+    symbol TEXT PRIMARY KEY,
+    sequence INTEGER NOT NULL CHECK(sequence >= 0),
+    stream_epoch INTEGER NOT NULL CHECK(stream_epoch >= 0),
+    event_id TEXT,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS engine_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -356,14 +363,56 @@ class SQLiteStore:
             )
             return True
 
+    def market_source_cursors(self) -> dict[str, dict[str, int]]:
+        """Return the highest source Tick durably appended for every supported symbol."""
+        symbols = ("XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30")
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT symbol,sequence,stream_epoch FROM market_source_cursors"
+            ).fetchall()
+        stored = {
+            str(row["symbol"]): {
+                "sequence": int(row["sequence"]),
+                "streamEpoch": int(row["stream_epoch"]),
+            }
+            for row in rows
+        }
+        return {
+            symbol: stored.get(symbol, {"sequence": 0, "streamEpoch": 0})
+            for symbol in symbols
+        }
+
     def append_market_tick(
-        self, quote: MarketQuote, now: str, market_state: str = "open"
-    ) -> int:
-        """Durably append one accepted live tick with its arrival-time market state."""
+        self,
+        quote: MarketQuote,
+        now: str,
+        market_state: str = "open",
+        source_event_id: str | None = None,
+        source_sequence: int | None = None,
+        source_stream_epoch: int | None = None,
+    ) -> int | None:
+        """Durably append one Tick and its Worker cursor in the same SQLite transaction.
+
+        Returns None for an exact duplicate delivery, which is safe to ACK again.
+        """
         if quote.engine_received_at is None:
             raise ValueError("market_tick_requires_engine_receive_timestamp")
         if market_state != "open":
             raise ValueError("market_tick_requires_open_market_state")
+        source_values = (source_event_id, source_sequence, source_stream_epoch)
+        has_source_metadata = any(value is not None for value in source_values)
+        if has_source_metadata:
+            if (
+                not isinstance(source_event_id, str)
+                or not source_event_id
+                or isinstance(source_sequence, bool)
+                or not isinstance(source_sequence, int)
+                or source_sequence < 1
+                or isinstance(source_stream_epoch, bool)
+                or not isinstance(source_stream_epoch, int)
+                or source_stream_epoch < 1
+            ):
+                raise ValueError("market_source_event_identity_invalid")
         encoded = _json_dumps({
             "symbol": quote.symbol,
             "bid": quote.bid,
@@ -374,8 +423,33 @@ class SQLiteStore:
             "source": quote.source,
             "engine_received_at": quote.engine_received_at.isoformat(),
             "market_state": market_state,
+            "source_event_id": source_event_id,
+            "source_sequence": source_sequence,
+            "source_stream_epoch": source_stream_epoch,
         })
         with self.transaction() as db:
+            if has_source_metadata:
+                source_cursor = db.execute(
+                    "SELECT sequence,stream_epoch,event_id FROM market_source_cursors WHERE symbol=?",
+                    (quote.symbol,),
+                ).fetchone()
+                previous_sequence = int(source_cursor["sequence"]) if source_cursor else 0
+                previous_epoch = int(source_cursor["stream_epoch"]) if source_cursor else 0
+                previous_event_id = str(source_cursor["event_id"]) if source_cursor and source_cursor["event_id"] is not None else None
+                if source_sequence == previous_sequence:
+                    if (
+                        source_stream_epoch == previous_epoch
+                        and source_event_id == previous_event_id
+                    ):
+                        return None
+                    raise ValueError("market_source_event_identity_conflict")
+                if source_sequence != previous_sequence + 1:
+                    raise ValueError("market_source_sequence_gap")
+                if source_stream_epoch < previous_epoch:
+                    raise ValueError("market_source_stream_epoch_regression")
+                if source_cursor is None and source_sequence != 1:
+                    raise ValueError("market_source_initial_sequence_invalid")
+
             db.execute(
                 "INSERT OR IGNORE INTO market_tick_cursors(symbol) VALUES(?)",
                 (quote.symbol,),
@@ -397,6 +471,16 @@ class SQLiteStore:
                 "UPDATE market_tick_cursors SET ingested_sequence=? WHERE symbol=?",
                 (sequence, quote.symbol),
             )
+            if has_source_metadata:
+                db.execute(
+                    """INSERT INTO market_source_cursors(
+                           symbol,sequence,stream_epoch,event_id,updated_at
+                       ) VALUES(?,?,?,?,?)
+                       ON CONFLICT(symbol) DO UPDATE SET
+                       sequence=excluded.sequence,stream_epoch=excluded.stream_epoch,
+                       event_id=excluded.event_id,updated_at=excluded.updated_at""",
+                    (quote.symbol, source_sequence, source_stream_epoch, source_event_id, now),
+                )
             previous = db.execute(
                 "SELECT quote_json FROM market_valuations WHERE symbol=?",
                 (quote.symbol,),
