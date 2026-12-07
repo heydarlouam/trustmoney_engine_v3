@@ -1268,12 +1268,15 @@ def test_market_processor_restores_and_only_explicitly_clears_symbol_recovery(
     )
 
     async def run() -> None:
-        await processor.start()
+        await asyncio.wait_for(processor.start(), timeout=3.0)
         assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
-        await processor.complete_symbol_recovery_after_replay("XAUUSD")
+        await asyncio.wait_for(
+            processor.complete_symbol_recovery_after_replay("XAUUSD"),
+            timeout=3.0,
+        )
         assert processor.symbol_states["XAUUSD"] == "LIVE"
         assert store.market_tick_recovery_required_symbols() == {}
-        await processor.stop()
+        await asyncio.wait_for(processor.stop(), timeout=3.0)
 
     asyncio.run(run())
 
