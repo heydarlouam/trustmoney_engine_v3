@@ -215,3 +215,85 @@ def test_missing_journal_row_is_detected_as_a_sequence_gap(tmp_path: Path) -> No
     backlog = store.market_tick_backlog()
     assert backlog["XAUUSD"]["journal_gap"] == 1
 
+
+
+def test_worker_source_cursor_and_local_tick_append_are_atomic_and_idempotent(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "engine.sqlite3"
+    store = SQLiteStore(database)
+    now = datetime.now(UTC)
+    quote = _quote("XAUUSD", now, "2000.01")
+
+    first = store.append_market_tick(
+        quote, now.isoformat(), "open", "worker-event-1", 1, 1
+    )
+    duplicate = store.append_market_tick(
+        quote, now.isoformat(), "open", "worker-event-1", 1, 1
+    )
+
+    assert first == 1
+    assert duplicate is None
+    assert store.market_source_cursors()["XAUUSD"] == {
+        "sequence": 1,
+        "streamEpoch": 1,
+    }
+    assert store.pending_market_tick_count("XAUUSD") == 1
+
+    with pytest.raises(ValueError, match="market_source_sequence_gap"):
+        store.append_market_tick(
+            _quote("XAUUSD", now + timedelta(milliseconds=1), "2000.02"),
+            (now + timedelta(milliseconds=1)).isoformat(),
+            "open",
+            "worker-event-3",
+            3,
+            1,
+        )
+
+    reopened = SQLiteStore(database)
+    assert reopened.market_source_cursors()["XAUUSD"] == {
+        "sequence": 1,
+        "streamEpoch": 1,
+    }
+    assert reopened.pending_market_tick_count("XAUUSD") == 1
+
+
+def test_worker_source_cursor_accepts_contiguous_sequence_across_stream_epoch(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC)
+
+    assert store.append_market_tick(
+        _quote("BTCUSD", now), now.isoformat(), "open", "btc-1", 1, 1
+    ) == 1
+    assert store.append_market_tick(
+        _quote("BTCUSD", now + timedelta(milliseconds=1), "44001"),
+        (now + timedelta(milliseconds=1)).isoformat(),
+        "open",
+        "btc-2",
+        2,
+        3,
+    ) == 2
+
+    assert store.market_source_cursors()["BTCUSD"] == {
+        "sequence": 2,
+        "streamEpoch": 3,
+    }
+
+
+def test_worker_source_cursor_rejects_reused_sequence_with_different_event_id(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC)
+    store.append_market_tick(
+        _quote("ETHUSD", now), now.isoformat(), "open", "eth-original", 1, 1
+    )
+
+    with pytest.raises(
+        ValueError, match="market_source_event_identity_conflict"
+    ):
+        store.append_market_tick(
+            _quote("ETHUSD", now), now.isoformat(), "open", "eth-substitute", 1, 1
+        )
