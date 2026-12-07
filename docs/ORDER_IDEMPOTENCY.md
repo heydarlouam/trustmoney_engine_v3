@@ -69,6 +69,6 @@ Existing live PostgREST integration run 47644175627 verified exact idempotent re
 The API now uses a per-request-ID lock across receipt lookup, first acceptance, and the Supabase reservation state transition. This combines the durable retry behavior with same-ID concurrency protection without globally serializing unrelated orders.
 
 Regression coverage:
-- Eight concurrent deliveries of one request ID: one ambiguous reservation failure, one retry succeeds, remaining replays return the original 202 receipt; exactly one SQLite receipt/intake row and one successful Supabase reservation.
+- Eight concurrent deliveries of one request ID with successful reservation produce one Supabase reservation and one SQLite receipt/intake row. A separate eight-delivery fault test proves an ambiguous first failure is retried once and then replays return the original 202 receipt.
 - Three simultaneous intentional Buy requests with distinct request IDs are independently accepted and reserved.
 - The lock registry tracks active/waiting callers and removes idle entries, avoiding an unbounded in-memory lock map.
