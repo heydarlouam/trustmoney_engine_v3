@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -104,6 +105,7 @@ CREATE TABLE IF NOT EXISTS market_source_cursors (
     sequence INTEGER NOT NULL CHECK(sequence >= 0),
     stream_epoch INTEGER NOT NULL CHECK(stream_epoch >= 0),
     event_id TEXT,
+    payload_hash TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS engine_meta (
@@ -166,6 +168,17 @@ class SQLiteStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=FULL")
             connection.executescript(SCHEMA)
+            source_cursor_columns = {
+                str(row["name"])
+                for row in connection.execute(
+                    "PRAGMA table_info(market_source_cursors)"
+                ).fetchall()
+            }
+            if "payload_hash" not in source_cursor_columns:
+                connection.execute(
+                    "ALTER TABLE market_source_cursors "
+                    "ADD COLUMN payload_hash TEXT NOT NULL DEFAULT ''"
+                )
             intake_columns = {
                 str(row["name"])
                 for row in connection.execute("PRAGMA table_info(intake_queue)").fetchall()
@@ -413,6 +426,24 @@ class SQLiteStore:
                 or source_stream_epoch < 1
             ):
                 raise ValueError("market_source_event_identity_invalid")
+        source_payload_hash = ""
+        if has_source_metadata:
+            source_payload = _json_dumps({
+                "symbol": quote.symbol,
+                "bid": quote.bid,
+                "ask": quote.ask,
+                "mid": quote.mid,
+                "timestamp": quote.timestamp.isoformat(),
+                "received_at": quote.received_at.isoformat(),
+                "source": quote.source,
+                "market_state": market_state,
+                "source_event_id": source_event_id,
+                "source_sequence": source_sequence,
+                "source_stream_epoch": source_stream_epoch,
+            })
+            source_payload_hash = hashlib.sha256(
+                source_payload.encode("utf-8")
+            ).hexdigest()
         encoded = _json_dumps({
             "symbol": quote.symbol,
             "bid": quote.bid,
@@ -430,16 +461,18 @@ class SQLiteStore:
         with self.transaction() as db:
             if has_source_metadata:
                 source_cursor = db.execute(
-                    "SELECT sequence,stream_epoch,event_id FROM market_source_cursors WHERE symbol=?",
+                    "SELECT sequence,stream_epoch,event_id,payload_hash FROM market_source_cursors WHERE symbol=?",
                     (quote.symbol,),
                 ).fetchone()
                 previous_sequence = int(source_cursor["sequence"]) if source_cursor else 0
                 previous_epoch = int(source_cursor["stream_epoch"]) if source_cursor else 0
                 previous_event_id = str(source_cursor["event_id"]) if source_cursor and source_cursor["event_id"] is not None else None
+                previous_payload_hash = str(source_cursor["payload_hash"]) if source_cursor else ""
                 if source_sequence == previous_sequence:
                     if (
                         source_stream_epoch == previous_epoch
                         and source_event_id == previous_event_id
+                        and source_payload_hash == previous_payload_hash
                     ):
                         return None
                     raise ValueError("market_source_event_identity_conflict")
@@ -474,12 +507,16 @@ class SQLiteStore:
             if has_source_metadata:
                 db.execute(
                     """INSERT INTO market_source_cursors(
-                           symbol,sequence,stream_epoch,event_id,updated_at
-                       ) VALUES(?,?,?,?,?)
+                           symbol,sequence,stream_epoch,event_id,payload_hash,updated_at
+                       ) VALUES(?,?,?,?,?,?)
                        ON CONFLICT(symbol) DO UPDATE SET
                        sequence=excluded.sequence,stream_epoch=excluded.stream_epoch,
-                       event_id=excluded.event_id,updated_at=excluded.updated_at""",
-                    (quote.symbol, source_sequence, source_stream_epoch, source_event_id, now),
+                       event_id=excluded.event_id,payload_hash=excluded.payload_hash,
+                       updated_at=excluded.updated_at""",
+                    (
+                        quote.symbol, source_sequence, source_stream_epoch,
+                        source_event_id, source_payload_hash, now,
+                    ),
                 )
             previous = db.execute(
                 "SELECT quote_json FROM market_valuations WHERE symbol=?",
