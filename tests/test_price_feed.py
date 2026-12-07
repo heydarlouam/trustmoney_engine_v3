@@ -11,6 +11,7 @@ import pytest
 from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.marketdata import price_feed as price_feed_module
 from trustmoney_engine.marketdata.price_feed import (
+    SUPPORTED_SYMBOLS,
     PriceFeedClient,
     PriceFeedPayloadError,
     parse_tick_event_payload,

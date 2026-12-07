@@ -1397,7 +1397,7 @@ def test_protocol_tick_append_persists_source_cursor_and_duplicate_is_noop(
     asyncio.run(run())
 
 
-def test_protocol_replay_is_durably_accepted_while_symbol_is_recovery_required(
+def test_protocol_replay_is_durably_accepted_while_symbol_is_recovery_pending(
     tmp_path: Path,
 ) -> None:
     store, _runtimes, _state, processor = _setup(tmp_path)
@@ -1406,7 +1406,7 @@ def test_protocol_replay_is_durably_accepted_while_symbol_is_recovery_required(
 
     async def run() -> None:
         await processor.notify_market_state("XAUUSD", "unknown")
-        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_PENDING"
 
         accepted = await processor.notify_quote(
             quote,
@@ -1416,7 +1416,7 @@ def test_protocol_replay_is_durably_accepted_while_symbol_is_recovery_required(
         )
 
         assert accepted is True
-        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_PENDING"
         assert store.pending_market_tick_count("XAUUSD") == 1
         assert store.market_source_cursors()["XAUUSD"] == {
             "sequence": 1,

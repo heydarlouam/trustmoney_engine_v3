@@ -35,7 +35,7 @@ def market_readiness(
             "ready": False,
             "status": "awaiting_replay",
             **empty,
-            "recovery_required_symbols": sorted(client.recovery_required_symbols),
+            "recovery_required_symbols": sorted(recovery_required),
         }
 
     available = state.snapshot()
