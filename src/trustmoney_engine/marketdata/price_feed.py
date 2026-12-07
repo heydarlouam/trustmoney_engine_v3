@@ -24,6 +24,13 @@ SUPPORTED_SYMBOLS: Final[frozenset[str]] = frozenset(
  )
 EXPECTED_SERVICE: Final[str] = "trustmoney-price-hub"
 EXPECTED_PROVIDER: Final[str] = "BiQuote"
+REPLAYABLE_RECOVERY_REASONS: Final[frozenset[str]] = frozenset({
+    "upstream_feed_disconnected",
+    "worker_restart_during_active_feed",
+    "unacknowledged_retention_limit_reached",
+    "durable_tick_append_failed",
+    "tick_journal_state_unavailable",
+})
 
 
 class PriceFeedPayloadError(ValueError):
@@ -186,6 +193,7 @@ class PriceFeedClient:
         self._resume_state_symbols: set[str] = set()
         self._resume_recovery_reasons: dict[str, str] = {}
         self._replay_complete_symbols: set[str] = set()
+        self._recovery_pending_symbols: dict[str, str] = {}
         self._recovery_required_symbols: dict[str, str] = {}
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
@@ -220,6 +228,13 @@ class PriceFeedClient:
 
     @property
     def recovery_required_symbols(self) -> dict[str, str]:
+        return {
+            **self._recovery_pending_symbols,
+            **self._recovery_required_symbols,
+        }
+
+    @property
+    def terminal_recovery_required_symbols(self) -> dict[str, str]:
         return dict(self._recovery_required_symbols)
 
     @property
@@ -333,6 +348,7 @@ class PriceFeedClient:
             self._resume_state_symbols.clear()
             self._resume_recovery_reasons.clear()
             self._replay_complete_symbols.clear()
+            self._recovery_pending_symbols.clear()
             self._recovery_required_symbols.clear()
             self._resume_requested = self._require_protocol_v1
             return True
@@ -361,6 +377,20 @@ class PriceFeedClient:
                 raise PriceFeedPayloadError("resume_recovery_reason_invalid")
             if isinstance(recovery_reason, str):
                 self._resume_recovery_reasons[symbol] = recovery_reason
+            if payload.get("recoveryRequired") is True:
+                reason = (
+                    recovery_reason
+                    if isinstance(recovery_reason, str)
+                    else "worker_reported_recovery_required"
+                )
+                if reason in REPLAYABLE_RECOVERY_REASONS:
+                    self._recovery_pending_symbols[symbol] = reason
+                else:
+                    self._recovery_required_symbols[symbol] = reason
+                if self._on_recovery_required is not None:
+                    result = self._on_recovery_required(symbol, reason)
+                    if result is not None:
+                        self._pending_callbacks.append(result)
             self._resume_state_symbols.add(symbol)
             return False
         if message_type == "replay_complete":
@@ -375,9 +405,13 @@ class PriceFeedClient:
             if symbol not in self._resume_state_symbols:
                 raise PriceFeedPayloadError("replay_complete_before_resume_state")
             self._replay_complete_symbols.add(symbol)
-            if payload.get("recoveryRequired") is True:
-                reason = self._resume_recovery_reasons.get(
-                    symbol, "worker_reported_recovery_required"
+            pending_reason = self._recovery_pending_symbols.pop(symbol, None)
+            if payload.get("recoveryRequired") is True or pending_reason is not None:
+                reason = (
+                    pending_reason
+                    or self._resume_recovery_reasons.get(
+                        symbol, "worker_reported_recovery_required"
+                    )
                 )
                 self._recovery_required_symbols[symbol] = reason
                 if self._on_recovery_required is not None:
@@ -394,7 +428,14 @@ class PriceFeedClient:
                 raise PriceFeedPayloadError("recovery_symbol_invalid")
             if not isinstance(reason, str) or not reason.strip():
                 raise PriceFeedPayloadError("recovery_reason_invalid")
-            self._recovery_required_symbols[symbol] = reason
+            if (
+                reason in REPLAYABLE_RECOVERY_REASONS
+                and symbol not in self._replay_complete_symbols
+            ):
+                self._recovery_pending_symbols[symbol] = reason
+            else:
+                self._recovery_pending_symbols.pop(symbol, None)
+                self._recovery_required_symbols[symbol] = reason
             if self._on_recovery_required is not None:
                 result = self._on_recovery_required(symbol, reason)
                 if result is not None:
