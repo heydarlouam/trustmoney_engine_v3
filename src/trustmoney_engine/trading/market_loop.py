@@ -141,6 +141,29 @@ class AccountMarketProcessor:
     async def _mark_symbol_recovery_required(
         self, symbol: str, reason: str, occurred_at: str
     ) -> None:
+        try:
+            await asyncio.to_thread(
+                self.store.mark_market_tick_recovery_required,
+                symbol,
+                reason,
+                occurred_at,
+            )
+        except (sqlite3.Error, OSError, ValueError):
+            # Keep the symbol fail-closed even if its durable marker cannot be
+            # committed; emit a critical alert so operators can repair storage.
+            self._symbol_states[symbol] = "RECOVERY_REQUIRED"
+            self._last_error = "market_tick_recovery_marker_persist_failed"
+            self._coherent_snapshot_pending = True
+            self._coherent_wakeup.set()
+            wakeup = self._wakeups.get(symbol)
+            if wakeup is not None:
+                wakeup.set()
+            logger.critical(
+                "market_tick_recovery_marker_persist_failed",
+                extra={"symbol": symbol},
+                exc_info=True,
+            )
+            return
         self._pending_recovery_reasons.pop(symbol, None)
         self._recovery_finalization_requested.discard(symbol)
         self._symbol_states[symbol] = "RECOVERY_REQUIRED"
@@ -150,19 +173,6 @@ class AccountMarketProcessor:
         wakeup = self._wakeups.get(symbol)
         if wakeup is not None:
             wakeup.set()
-        try:
-            await asyncio.to_thread(
-                self.store.mark_market_tick_recovery_required,
-                symbol,
-                reason,
-                occurred_at,
-            )
-        except (sqlite3.Error, OSError, ValueError):
-            logger.critical(
-                "market_tick_recovery_marker_persist_failed",
-                extra={"symbol": symbol},
-                exc_info=True,
-            )
 
     async def notify_quote(
         self,
@@ -387,8 +397,6 @@ class AccountMarketProcessor:
             self.store.pending_market_tick_count, symbol
         )
         self._symbol_states[symbol] = "REPLAYING" if pending else "LIVE"
-        self._coherent_snapshot_pending = True
-        self._coherent_wakeup.set()
         wakeup.set()
 
     async def start(self) -> None:
