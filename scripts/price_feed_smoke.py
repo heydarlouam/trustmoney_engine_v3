@@ -371,8 +371,9 @@ async def main() -> None:
                 symbol for symbol, market_state in final_biquote_states.items()
                 if market_state == "open"
             ]
-            if open_after_reconnect and reconnect_report_is_ready := (
-                market_readiness(state, price_client)["ready"] is True
+            if (
+                open_after_reconnect
+                and market_readiness(state, price_client)["ready"] is True
             ):
                 raise RuntimeError(
                     "engine_became_ready_despite_unproven_upstream_continuity"
