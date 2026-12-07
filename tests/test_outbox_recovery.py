@@ -118,6 +118,34 @@ def test_rebase_fails_closed_when_remote_order_replay_does_not_match_local_state
         )
 
 
+@pytest.mark.parametrize(
+    ("field", "changed_value"),
+    [
+        ("pnl", Decimal("0.01")),
+        ("exit_price", Decimal("2001.00")),
+        ("close_reason", "manual"),
+        ("cancel_reason", "user"),
+        ("reject_reason", "insufficient_margin"),
+        ("closed_at", "2026-12-07T10:00:00+00:00"),
+        ("filled_at", "2026-12-07T10:00:00+00:00"),
+    ],
+)
+def test_rebase_fails_closed_when_any_persisted_order_result_field_differs(
+    field: str, changed_value: object,
+) -> None:
+    changed = deepcopy(_order())
+    changed[field] = changed_value
+
+    with pytest.raises(ValueError, match="final_order_state_mismatch"):
+        rebase_account_outbox(
+            local_snapshot=_snapshot(),
+            remote_account=_remote_account(),
+            remote_orders=[],
+            local_orders=[changed],
+            events=[_event()],
+        )
+
+
 def test_rebase_requires_contiguous_expected_account_versions() -> None:
     first = _event()
     second = deepcopy(first)
