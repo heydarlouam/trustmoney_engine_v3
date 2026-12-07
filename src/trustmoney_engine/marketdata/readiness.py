@@ -16,20 +16,28 @@ def market_readiness(
 ) -> dict[str, object]:
     """Report transport readiness and per-symbol tradability.
 
-    Known closed or unknown symbols do not prevent unrelated fresh open
+    Known closed or unavailable symbols do not prevent unrelated fresh open
     symbols from operating. Orders and accounts touching unavailable symbols
     remain independently gated by the market processor.
     """
+    processing_states = symbol_processing_states or {}
+    local_recovery = {
+        symbol for symbol, status in processing_states.items()
+        if status in {"RECOVERY_PENDING", "RECOVERY_REQUIRED"}
+    }
     empty: dict[str, list[str]] = {
         "missing_symbols": [],
         "stale_symbols": [],
         "closed_symbols": [],
         "unknown_market_state_symbols": [],
+        "recovery_required_symbols": sorted(local_recovery),
     }
     if client is None or not client.is_connected:
         return {"ready": False, "status": "disconnected", **empty}
     if not client.is_handshaken:
         return {"ready": False, "status": "awaiting_handshake", **empty}
+
+    recovery_required = set(client.recovery_required_symbols) | local_recovery
     if not client.is_protocol_ready:
         return {
             "ready": False,
@@ -39,12 +47,6 @@ def market_readiness(
         }
 
     available = state.snapshot()
-    recovery_required = set(client.recovery_required_symbols)
-    processing_states = symbol_processing_states or {}
-    recovery_required.update(
-        symbol for symbol, status in processing_states.items()
-        if status in {"RECOVERY_PENDING", "RECOVERY_REQUIRED"}
-    )
     processing_blocked = {
         symbol for symbol, status in processing_states.items()
         if status != "LIVE"
@@ -77,10 +79,14 @@ def market_readiness(
     all_markets_known_closed = len(closed) == len(REQUIRED_SYMBOLS)
     ready = fresh_open_symbols > 0 or all_markets_known_closed
     status = "ready" if ready else (
-        "recovery_required" if open_symbols and not tradable_open_symbols and recovery_required
-        else "symbol_processing_blocked" if open_symbols and not tradable_open_symbols
-        else "missing_symbols" if missing
-        else "stale_symbols" if stale
+        "recovery_required"
+        if open_symbols and not tradable_open_symbols and recovery_required
+        else "symbol_processing_blocked"
+        if open_symbols and not tradable_open_symbols
+        else "missing_symbols"
+        if missing
+        else "stale_symbols"
+        if stale
         else "unknown_market_states"
     )
     return {
@@ -90,5 +96,5 @@ def market_readiness(
         "stale_symbols": stale,
         "closed_symbols": closed,
         "unknown_market_state_symbols": unknown,
-        "recovery_required_symbols": sorted(client.recovery_required_symbols),
+        "recovery_required_symbols": sorted(recovery_required),
     }
