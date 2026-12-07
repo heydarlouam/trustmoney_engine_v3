@@ -2,7 +2,7 @@
 
 Last verified: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/outbox-account-version-recovery` (draft PR #24; not merged or deployed)  
+Current branch: `fix/account-snapshot-reconciliation` (stacked Draft PR #25; based on Draft PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
 
 ## Current status — financial cutover review branch (2026-12-06)
@@ -28,14 +28,30 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - A verified external balance delta is applied consistently to each queued financial snapshot; expected account versions are rebased from the fresh remote version. Request IDs, order transitions, idempotency identity, and event order are preserved.
 - Every event snapshot is checked against the exact equity, free-margin, and margin-level formulas before rewrite. Margin-level rounding matches Engine `ROUND_HALF_UP` behavior.
 - Fail-closed cases include order-state/version mismatch, margin mismatch, malformed payloads, inactive/non-tradable accounts, non-liquidation negative balances, and any external balance change racing a queued liquidation. Liquidation remains blocked for manual review in that last case rather than being applied using a stale balance decision.
-- Added coverage for market placement, pending fill, close, liquidation, unsafe liquidation races, margin mismatch, order replay mismatch, version-sequence mismatch, and dispatcher recovery. Final replay comparison now covers every persisted `Order` dataclass field, including realized PnL, exit price, terminal reasons, and fill/close timestamps; seven regression cases verify mismatches fail closed.
-- Latest Engine CI on commit `1f7a96b294b02e13fd7d3b7a56428c42e806d211` passed: **165 tests**, Ruff, and Mypy (GitHub Actions run `47735987788`).
+- Added coverage for market placement, pending fill, close, liquidation, unsafe liquidation races, margin mismatch, order replay mismatch, and version-sequence mismatch, plus dispatcher recovery and exact rebased payload delivery. Final replay comparison checks every persisted `Order` dataclass field, including realized PnL, exit price, terminal reasons, and fill/close timestamps; seven regression cases verify mismatches fail closed.
+- Latest Engine CI on commit `1f7a96b294b02e13fd7d3b7a56428c42e806d211` passed: **165 tests**, Ruff, and Mypy (run `47735987788`).
 - Added dedicated GitHub Actions workflow `.github/workflows/outbox-account-version-recovery-live.yml` and HTTP integration runner `scripts/outbox_account_version_recovery_postgrest_smoke.py`. Live run `47703335738` passed against the configured `trustmoney_tm` Supabase project.
 - The Action created one disposable Auth user/account, registered a real order intent, simulated an external +100 balance mutation and version bump through PostgREST, then ran the production `OutboxDispatcher` with the real `SupabaseEngineClient` and a real SQLite database. It observed the explicit HTTP `P0001 Account version conflict:`, fetched a fresh bootstrap over HTTP, atomically rebased SQLite and the queued payload, retried the same request ID, synchronized exactly one open order, and verified final Supabase account version 3 and balance 10099.60.
 - The Action confirmed deletion of the disposable user's rows from `order_events`, `liquidation_events`, `balance_history`, `orders`, `trading_accounts`, `profiles`, and deletion of the Auth user. No pre-existing user/account/order data was targeted.
 - The earlier direct-SQL probe also passed. No HTTP or live Engine/SQLite dispatcher integration gap remains for the tested single-order market-placement conflict/recovery path. Multi-event FIFO rebase and fail-closed edge cases remain covered by unit tests, not by this one live Action scenario.
 - No Supabase migration/schema change, pre-existing production-row change, Cloudflare Worker change, or deployment was performed.
 - Draft PR #24 is open for review. It is not merged and is not deployed; no merge or production change has been made.
+
+
+## Current workstream — Account snapshot reconciliation hardening (2026-12-07)
+
+- Completed the existing reconciliation path rather than introducing a second account-sync mechanism.
+- Periodic reconciliation now covers every durable SQLite account snapshot: accounts with active local orders are checked every 2 seconds; flat/idle accounts are checked every 30 seconds. The first idle pass runs during reconciler startup.
+- Reconciliation acquires the per-account Runtime lock before requesting the Supabase bootstrap. It skips accounts with unresolved Intake or Outbox work, preventing an in-flight local order transition from racing the snapshot.
+- For accounts with local active orders, the Engine verifies the exact remote/local active-order identity, status, version, terms, and margin state. It updates only the authoritative remote balance/account version and account eligibility metadata while retaining local active orders and local floating PnL.
+- For flat local accounts, the Engine still refreshes the durable balance/version snapshot. If Supabase reports active orders absent from local operational state, the Engine atomically hydrates the remote active orders and snapshot into SQLite instead of silently ignoring the account.
+- Bootstrap validation now checks account identity/version, account formulas, used/pending margin against the sum of active order margins, and the zero-floating-PnL invariant when there are no active orders. Malformed or inconsistent state fails closed.
+- SQLite reconciliation recalculates equity, free margin, and margin level using Decimal and ROUND_HALF_UP, matching the Engine calculation contract. It never replaces local floating PnL when active positions exist.
+- Added tests for idle-account refresh, remote-active-order recovery, unresolved Intake blocking, lock-before-bootstrap ordering, account formula/margin mismatch, and local floating-PnL/order preservation.
+- GitHub Actions Engine CI on commit 3c6e26146f59017d28ac6b571ff779a8219d9835 passed **164 tests**, Ruff, and Mypy (run 47704771555).
+- The Supabase engine_bootstrap_account_v1 definition was inspected read-only to confirm its account and active-order fields satisfy the validation contract. No live reconciliation mutation test was run in this phase; automated tests use the real SQLite store and a deterministic bootstrap client.
+- No Supabase schema, migration, production row, SQLite schema, Cloudflare Worker, or deployment was changed.
+- Draft PR #25 is prepared on fix/account-snapshot-reconciliation, stacked on Draft PR #24. Neither PR is merged; no deployment or Production change was made.
 
 The historical implementation notes below describe the system at their recorded checkpoints. They are retained for audit history and are not the current financial architecture.
 

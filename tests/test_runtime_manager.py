@@ -95,7 +95,12 @@ def test_no_local_orders_fetches_supabase_and_rejects_liquidated_account(tmp_pat
     result = {
         "profile_exists": True, "account_exists": True, "can_trade": False,
         "profile": {"is_active": True, "role": "user"},
-        "account": {"id": "a1", "account_version": 4, "balance": 0, "is_active": True, "liquidation_status": "liquidated"},
+        "account": {
+            "id": "a1", "account_version": 4, "balance": 0, "equity": 0,
+            "floating_pnl": 0, "used_margin": 0, "free_margin": 0,
+            "pending_margin": 0, "margin_level": None, "leverage": 300,
+            "is_active": True, "liquidation_status": "liquidated",
+        },
         "active_orders": [], "unresolved_financial_events": [],
     }
     fake = FakeSupabase(result)
@@ -112,8 +117,16 @@ def test_supabase_active_orders_are_hydrated_before_new_order(tmp_path: Path) ->
     result = {
         "profile_exists": True, "account_exists": True, "can_trade": True,
         "profile": {"is_active": True, "role": "user"},
-        "account": {"id": "a1", "account_version": 2, "balance": 100, "is_active": True, "liquidation_status": "active"},
-        "active_orders": [{"id": "o1", "account_id": "a1", "user_id": "u1", "status": "open", "version": 1}],
+        "account": {
+            "id": "a1", "account_version": 2, "balance": 100, "equity": 100,
+            "floating_pnl": 0, "used_margin": 0, "free_margin": 100,
+            "pending_margin": 0, "margin_level": None, "leverage": 300,
+            "is_active": True, "liquidation_status": "active",
+        },
+        "active_orders": [{
+            "id": "o1", "account_id": "a1", "user_id": "u1",
+            "status": "open", "version": 1, "margin": 0,
+        }],
         "unresolved_financial_events": [],
     }
     fake = FakeSupabase(result)

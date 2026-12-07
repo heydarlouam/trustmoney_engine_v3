@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -403,10 +403,32 @@ class SQLiteStore:
             ).fetchall()
             return [str(row["user_id"]) for row in rows]
 
+    def list_users_with_account_snapshots(self) -> list[str]:
+        """Return every account retained in the durable local account ledger."""
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT user_id FROM account_snapshots ORDER BY user_id"
+            ).fetchall()
+            return [str(row["user_id"]) for row in rows]
+
     def list_users_with_active_orders(self) -> list[str]:
+        """Return users with locally active orders."""
         with self.reader() as db:
             rows = db.execute(
                 "SELECT DISTINCT user_id FROM orders WHERE status IN ('open','pending') ORDER BY user_id"
+            ).fetchall()
+            return [str(row["user_id"]) for row in rows]
+
+    def list_users_with_idle_account_snapshots(self) -> list[str]:
+        """Return durable account snapshots that currently have no local active orders."""
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT a.user_id FROM account_snapshots AS a
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM orders AS o
+                       WHERE o.user_id=a.user_id AND o.status IN ('open','pending')
+                   )
+                   ORDER BY a.user_id"""
             ).fetchall()
             return [str(row["user_id"]) for row in rows]
 
@@ -1188,20 +1210,42 @@ class SQLiteStore:
             ).fetchone()
             if row is None:
                 raise ValueError("local_account_snapshot_missing")
-            if row["account_id"] != account_id:
+            if row["account_id"] != account_id or str(remote_snapshot.get("id")) != account_id:
                 raise ValueError("account_identity_mismatch")
+            if (
+                isinstance(remote_account_version, bool)
+                or not isinstance(remote_account_version, int)
+                or remote_account_version < 1
+            ):
+                raise ValueError("remote_account_version_invalid")
+            if (
+                remote_snapshot.get("account_version") is not None
+                and remote_snapshot.get("account_version") != remote_account_version
+            ):
+                raise ValueError("remote_account_version_payload_mismatch")
 
             local_version = int(row["account_version"])
             if remote_account_version < local_version:
                 raise ValueError("remote_account_version_regression")
 
             local = json.loads(row["snapshot_json"], parse_float=Decimal)
-            local_balance = Decimal(str(local["balance"]))
-            remote_balance = Decimal(str(remote_snapshot["balance"]))
-            local_used = Decimal(str(local["used_margin"]))
-            remote_used = Decimal(str(remote_snapshot["used_margin"]))
-            local_pending = Decimal(str(local["pending_margin"]))
-            remote_pending = Decimal(str(remote_snapshot["pending_margin"]))
+
+            def decimal_field(snapshot: dict[str, Any], field: str) -> Decimal:
+                try:
+                    value = Decimal(str(snapshot[field]))
+                except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
+                    raise ValueError("account_snapshot_numeric_field_invalid") from exc
+                if not value.is_finite():
+                    raise ValueError("account_snapshot_numeric_field_invalid")
+                return value
+
+            local_balance = decimal_field(local, "balance")
+            remote_balance = decimal_field(remote_snapshot, "balance")
+            local_used = decimal_field(local, "used_margin")
+            remote_used = decimal_field(remote_snapshot, "used_margin")
+            local_pending = decimal_field(local, "pending_margin")
+            remote_pending = decimal_field(remote_snapshot, "pending_margin")
+            floating = decimal_field(local, "floating_pnl")
 
             if remote_account_version == local_version and remote_balance != local_balance:
                 raise ValueError("same_version_balance_conflict")
@@ -1218,15 +1262,19 @@ class SQLiteStore:
                 if key in remote_snapshot:
                     merged[key] = remote_snapshot[key]
 
-            floating = Decimal(str(local["floating_pnl"]))
-            equity = remote_balance + floating
-            free_margin = equity - local_used - local_pending
+            scale = Decimal("0.00000001")
+            equity = (remote_balance + floating).quantize(scale, rounding=ROUND_HALF_UP)
+            free_margin = (equity - local_used - local_pending).quantize(
+                scale, rounding=ROUND_HALF_UP
+            )
             merged["equity"] = equity
             merged["free_margin"] = free_margin
             merged["margin_level"] = (
                 None
                 if local_used == 0
-                else (equity / local_used * Decimal(100)).quantize(Decimal("0.00000001"))
+                else ((equity / local_used) * Decimal(100)).quantize(
+                    scale, rounding=ROUND_HALF_UP
+                )
             )
 
             if merged != local or remote_account_version != local_version:
