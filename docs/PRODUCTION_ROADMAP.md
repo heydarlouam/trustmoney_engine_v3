@@ -37,16 +37,16 @@ Related repositories:
 | Engine core trading | Implemented and automated-tested | Current feature branches add further hardening; final integrated acceptance remains |
 | Supabase financial ownership | Implemented and merged | Engine PR #12 merged; financial RPCs are Supabase-owned; Flutter response contract and runtime cutover still need confirmation |
 | Market open/closed protocol | Implemented and merged | Price Worker market-state/feed-status work and Engine PR #21 merged; live mixed-market and controlled reconnect evidence recorded |
-| Engine account-version recovery | Implemented on stacked PR | PR #24, CI and a live PostgREST recovery run passed; PR is still Draft/open |
-| Account snapshot reconciliation | Implemented on stacked PR | PR #25, CI passed; PR is still Draft/open |
-| Order-intent replay/idempotency | Two overlapping implementations need reconciliation | PR #26 (stacked) and PR #27 (independent); do not merge both blindly |
-| Closed-market margin/liquidation | Implemented on stacked PR | PR #28; PR body records user approval on 2026-12-07; still Draft/open/unmerged |
-| Engine Tick journal/backpressure | Implemented on stacked PR | PR #29; 197 tests, Ruff and Mypy passed on final PR head; awaiting phase sign-off; not merged |
-| Price Worker durable Tick delivery | Not implemented | Current Worker keeps latest-price snapshots and market state, but no durable per-Tick source sequence/ACK/replay protocol |
+| Engine account-version recovery | Implemented on stacked PR | PR #24: 158 tests, Ruff, Mypy, and live PostgREST recovery run passed; Draft/open/unmerged |
+| Account snapshot reconciliation | Implemented on stacked PR | PR #25: 164 tests, Ruff, Mypy passed; Draft/open/unmerged |
+| Order-intent replay/idempotency | Reconciled on PR #26 | PR #26 includes per-request-ID serialization and durable ambiguous-retry behavior; 168 tests/Ruff/Mypy passed. PR #27 closed as superseded; its concurrent-success test is retained in PR #29 |
+| Closed-market margin/liquidation | Implemented and CI-verified on stacked PR | PR #28 rebased onto updated PR #26; 172 tests/Ruff/Mypy passed; user approved phase on 2026-12-07; Draft/open/unmerged |
+| Engine Tick journal/backpressure | Implemented and CI-verified on stacked PR | PR #29: 202 tests/Ruff/Mypy passed. Per-symbol durable journal, disconnect-to-RECOVERY_REQUIRED guard, and closed-market all-order intake gates; Draft/open/unmerged. Worker ACK/Replay still missing |
+| Price Worker durable Tick delivery | Next development phase | Current Worker keeps latest-price snapshots and market state, but no durable per-Tick source sequence/epoch, ACK, replay, or gap-recovery protocol |
 | Order Worker hardening | Implemented on two open PRs | PR #1 and stacked PR #2; latest PR reports 34 tests and CI green; both remain Draft/open |
 | Engine deployment | Not deployed / not verified | No Production Engine HTTPS endpoint or persistent runtime acceptance evidence |
 | Flutter integration | Not verified from an accessible Flutter repository | Flutter source repository was not present in the connected GitHub repositories available for this review |
-| Supabase reproducibility / backup | Open | 33 registered migrations, 17 tracked applied SQL sources, 16 original historical SQL sources missing; backup restore drill not completed |
+| Supabase reproducibility / backup | Open | Live audit: 33 registered migrations, 17 tracked applied SQL sources, 16 original historical SQL sources missing; encrypted backup/restore drill not completed. PR #10 snapshot is stale (7 policies vs 14 in later live audit) and must be regenerated |
 | Production end-to-end | Not started / not passed | Requires all gates below |
 
 ## 3. Completed milestones (historical, verified scope only)
@@ -57,25 +57,28 @@ Related repositories:
 - [x] Supabase financial ownership cutover merged in Engine PR #12. Current Engine does not run a financial-event worker; `financial_events` is an internal audit/idempotency/result ledger, not an Engine-polled queue.
 - [x] Engine market-state integration merged in PR #21. Feed loss invalidates session market-state assertions; mixed open/closed symbols are isolated; stale/unknown quotes are valuation-only; liquidation remains account-wide atomic.
 - [x] Price Worker market-state/feed-status protocol is present on Worker main. BiQuote REST is authoritative for open/closed state; live SignalR ticks are accepted only for confirmed-open symbols.
-- [x] Admin/Deputy access audit evidence exists in open Engine PR #22: Admin can perform authorized administrative mutations; Deputy is global read-only; ordinary users remain own-row scoped. Live RLS/PostgREST tests are recorded in the PR.
-- [x] Engine PR #24 account-version conflict recovery implementation and live PostgREST test evidence are recorded. The PR is still unmerged.
-- [x] Engine PR #25 account snapshot reconciliation implementation and CI evidence are recorded. The PR is still unmerged.
-- [x] Engine PR #28 closed-market accounting/liquidation implementation and CI evidence are recorded. The PR is still unmerged.
-- [x] Engine PR #29 durable per-symbol Tick journal/backpressure implementation and final PR CI evidence are recorded. The PR is still unmerged and awaits phase sign-off.
+- [x] Admin/Deputy access audit evidence exists in open Engine PR #22: Admin can perform authorized administrative mutations; Deputy is global read-only. The audit docs now correctly state that ordinary users have no SELECT policy on financial/order/liquidation event tables. PR #22 is rebased onto current main; its SQL audit script is read-only.
+- [x] Engine PR #24 account-version conflict recovery implementation and live PostgREST test evidence are recorded: FIFO replay and exact request IDs are preserved; 158 tests plus live PostgREST integration passed. The PR is still unmerged.
+- [x] Engine PR #25 account snapshot reconciliation implementation and CI evidence are recorded: local floating PnL/margins are preserved while remote balance/version is reconciled; 164 tests passed. The PR is still unmerged.
+- [x] Engine PR #26 incorporates PR #27's per-request-ID concurrency protection: same-ID deliveries serialize, ambiguous registration retries safely, distinct request IDs remain independent. PR #27 was closed as superseded; its concurrent-success regression test is retained downstream.
+- [x] Engine PR #28 closed-market accounting/liquidation implementation and CI evidence are recorded: 172 tests passed. The PR is still unmerged.
+- [x] Engine PR #29 durable per-symbol Tick journal/backpressure implementation and final PR CI evidence are recorded: 202 tests, Ruff, and Mypy passed. It fails closed after disconnect when local Tick/order history exists; a reconnect/latest quote cannot clear recovery. It also rejects new orders of every type while closed and defers pre-accepted requests without consuming attempts. The PR is still unmerged.
+- [x] PR #23 Supabase contract docs now state that successful order, pending-fill, and liquidation syncs also increment `account_version`; status-only financial decisions do not.
+- [ ] PR #10 schema snapshot is blocked as stale: it predates the Admin/Deputy management-read migration and must be regenerated from the approved live project before merge.
 - [x] Order Worker PR #1/#2 code hardening and automated CI evidence are recorded. The PRs are still unmerged and have not been live-configured or deployed by this work.
 
 ## 4. Immediate next phase — reconcile and close the Engine PR stack
 
-**Status: [ ] Open — this is the next work item.**
+**Status: [x] Critical-path implementation and CI review completed on stacked branches; merge approval remains a separate user-controlled gate.**
 
 ### 4.1 Review the stacked implementation
 
 Required dependency order:
-1. [ ] PR #24 — Outbox account-version conflict recovery.
-2. [ ] PR #25 — account snapshot reconciliation, based on #24.
-3. [ ] PR #26 — durable order-intent replay/idempotency, based on #25.
-4. [ ] PR #28 — closed-market margin/liquidation, based on #26.
-5. [ ] PR #29 — durable per-symbol Tick processing, based on #28.
+1. [x] PR #24 — Outbox account-version conflict recovery; 158 tests and live PostgREST recovery evidence.
+2. [x] PR #25 — account snapshot reconciliation; 164 tests.
+3. [x] PR #26 — durable order-intent replay/idempotency plus PR #27 concurrency behavior; 168 tests.
+4. [x] PR #28 — closed-market margin/liquidation; 172 tests; user-approved phase.
+5. [x] PR #29 — durable per-symbol Tick processing and continuity/closed-market gates; 202 tests.
 
 For each PR:
 - [ ] Re-read the complete diff against its intended parent, not only the PR description.
@@ -86,24 +89,23 @@ For each PR:
 
 ### 4.2 Resolve overlapping PR #27
 
-- [ ] Compare PR #27 (independent order-intent replay/concurrency protection) with PR #26.
-- [ ] Identify unique fixes/tests in each branch and whether one branch already contains the other's required behavior.
-- [ ] Keep one coherent implementation or deliberately transplant only missing unique changes.
-- [ ] Avoid merging duplicate implementations or losing PR #27's concurrent same-ID serialization guarantee.
-- [ ] Close/supersede the redundant PR only after its unique coverage is preserved and verified.
+- [x] Compared PR #27 with PR #26 and identified the unique same-ID serialization guarantee.
+- [x] Integrated a per-request-ID lock into PR #26 around receipt creation and Supabase reservation; unrelated request IDs remain independent.
+- [x] Preserved exact replay, ambiguous registration retry, changed-payload 409, distinct intentional IDs, and concurrent-success/failure regression tests in the final stack.
+- [x] Closed PR #27 as superseded without merging duplicate code.
 
 ### 4.3 Reconcile independent Engine PRs
 
-- [ ] PR #22 — review Admin/Deputy global read-only security audit and its evidence; merge only after review/approval.
-- [ ] PR #23 — review live Supabase/Engine contract documentation and update stale documentation; merge only after review/approval.
-- [ ] PR #10 — review automated schema snapshot against current main and the latest verified live catalog; do not merge a stale snapshot.
+- [x] PR #22 — reviewed the read-only Admin/Deputy audit script and corrected event-table visibility documentation; PR rebased onto current main. It remains open/unmerged pending approval.
+- [x] PR #23 — reviewed the live Supabase/Engine contract documentation and corrected `account_version` semantics. It remains open/unmerged pending approval.
+- [x] PR #10 — reviewed and found stale: 7 policy definitions and no management-viewer helper versus the later live audit's 14 policies and helper. A blocking review comment requests regeneration; do not merge current snapshot.
 - [ ] Reconcile `docs/FINAL_ENGINE_AUDIT_PLAN.md`, `docs/PROJECT_ROADMAP.md`, `docs/IMPLEMENTATION_STATUS.md`, `docs/SUPABASE_APPLIED_STATE.md`, and `docs/SUPABASE_CONTRACT.md` so they describe one current architecture and do not preserve obsolete financial-queue or old tick-queue claims as current facts.
 
-**Exit criteria:** one reviewed, non-contradictory Engine mainline containing the approved stack; CI green on the final integrated main commit; PR list and roadmap accurately updated. Do not merge any PR without explicit user approval.
+**Review exit criteria met on feature branches:** the #24→#25→#26→#28→#29 stack is rebased, critical-path tests/CI pass on each reviewed head, PR #27 is superseded, and the roadmap records the remaining gates. The stack is still Draft/open/unmerged. Do not merge any PR without explicit user approval. The next development phase is the Price Worker durable ACK/Replay protocol; it can be developed on its own branch without deploying or merging the Engine stack.
 
 ## 5. Price Worker — durable Tick delivery protocol
 
-**Status: [ ] Not implemented. This is the next major cross-service engineering phase after the Engine stack review.**
+**Status: [ ] Not implemented. Next development phase after Engine-side queue/recovery work.**
 
 Current Worker main has BiQuote SignalR ingestion, market-state polling, feed-status transitions, WebSocket broadcasting, and retained latest-price snapshots. It does not yet prove lossless delivery of every Tick across Worker/Engine disconnects or restarts.
 
@@ -334,4 +336,4 @@ No automatic deployment, merge, or Production switch is implied by completion of
 
 | Date | Update | Evidence | Next step |
 |---|---|---|---|
-| 2026-12-07 | Initial cross-repository Production roadmap created after reviewing the three connected GitHub repositories, their current trees, key docs, and open PRs. | Engine PRs #10, #22–#29; Price Worker main; Order Worker PRs #1–#2. | Review/reconcile Engine PR stack and overlapping PR #27. |
+| 2026-12-07 | Engine critical-path branches reviewed and updated: PR #26 absorbs PR #27; PR #28 and #29 rebased; closed-market pending gate and disconnect continuity guard added. PR #27 closed as superseded. PR #22 event-table docs corrected; PR #23 account-version contract corrected; PR #10 marked stale. | PR #24: 158 tests + live PostgREST run; #25: 164 tests; #26: 168 tests; #28: 172 tests; #29: 202 tests, all relevant Ruff/Mypy checks green. No merge/deploy. | Begin Price Worker durable Tick ID/sequence/epoch, persistence, ACK, replay, and gap-recovery phase. |
