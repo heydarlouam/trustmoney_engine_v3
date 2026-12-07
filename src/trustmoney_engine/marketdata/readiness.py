@@ -34,10 +34,12 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
         }
 
     available = state.snapshot()
+    recovery_required = set(client.recovery_required_symbols)
     open_symbols = {
         symbol for symbol in REQUIRED_SYMBOLS
         if state.market_status(symbol) == "open"
     }
+    tradable_open_symbols = open_symbols.difference(recovery_required)
     closed = sorted(
         symbol for symbol in REQUIRED_SYMBOLS
         if state.market_status(symbol) == "closed"
@@ -46,10 +48,10 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
         symbol for symbol in REQUIRED_SYMBOLS
         if state.market_status(symbol) == "unknown"
     )
-    missing = sorted(open_symbols.difference(available))
+    missing = sorted(tradable_open_symbols.difference(available))
     stale: list[str] = []
     fresh_open_symbols = 0
-    for symbol in sorted(open_symbols.intersection(available)):
+    for symbol in sorted(tradable_open_symbols.intersection(available)):
         try:
             state.get_fresh(symbol)
             fresh_open_symbols += 1
@@ -59,7 +61,8 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
     all_markets_known_closed = len(closed) == len(REQUIRED_SYMBOLS)
     ready = fresh_open_symbols > 0 or all_markets_known_closed
     status = "ready" if ready else (
-        "missing_symbols" if missing
+        "recovery_required" if open_symbols and not tradable_open_symbols
+        else "missing_symbols" if missing
         else "stale_symbols" if stale
         else "unknown_market_states"
     )

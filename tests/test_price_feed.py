@@ -1019,3 +1019,41 @@ def test_replayed_tick_is_not_used_as_live_quote_until_replay_complete() -> None
     assert state.snapshot()["ETHUSD"].received_at == datetime(
         2026, 12, 5, 2, 32, 57, 693000, tzinfo=UTC
     )
+
+
+def test_market_readiness_excludes_recovery_required_symbols_but_keeps_healthy_lanes() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(5)
+    for symbol in ("XAUUSD", "BTCUSD"):
+        state.set_market_state(
+            symbol, "open", checked_at=now - timedelta(seconds=1)
+        )
+        quote = MarketQuote(
+            symbol=symbol,
+            bid=Decimal("100"),
+            ask=Decimal("101"),
+            timestamp=now,
+            received_at=now,
+        )
+        assert state.update(quote, local_received_at=now)
+
+    client = PriceFeedClient("wss://example.invalid/ws", state)
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+    }))
+    client._recovery_required_symbols = {"XAUUSD": "worker_retention_gap"}
+
+    report = market_readiness(state, client)
+    assert report["ready"] is True
+    assert report["recovery_required_symbols"] == ["XAUUSD"]
+
+    client._recovery_required_symbols = {
+        "XAUUSD": "worker_retention_gap",
+        "BTCUSD": "upstream_feed_disconnected",
+    }
+    blocked = market_readiness(state, client)
+    assert blocked["ready"] is False
+    assert blocked["status"] == "recovery_required"
