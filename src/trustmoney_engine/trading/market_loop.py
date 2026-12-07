@@ -236,6 +236,12 @@ class AccountMarketProcessor:
         if sequence is None:
             # Exact source replay: the durable source cursor proves that this
             # event was already appended. Do not create a second local Tick.
+            if self._symbol_states.get(quote.symbol) == "INGESTING":
+                self._symbol_states[quote.symbol] = (
+                    previous_symbol_state
+                    if previous_symbol_state in {"BACKPRESSURED", "REPLAYING"}
+                    else "LIVE"
+                )
             return False
         if self._symbol_states.get(quote.symbol) == "INGESTING":
             self._symbol_states[quote.symbol] = (
