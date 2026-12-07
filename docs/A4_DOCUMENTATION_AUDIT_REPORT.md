@@ -84,8 +84,8 @@ roadmap. This is not a code implementation or live-service change.
 - `docs/FINAL_ENGINE_AUDIT_PLAN.md`
 - `docs/MARKET_STATE_CONTRACT.md`
 
-The root roadmap and this report are being updated as the final A4 bookkeeping
-step after the document corrections.
+The root roadmap has been updated with the A4 findings, remaining gates, and
+CI acceptance condition. This report is the detailed audit record.
 
 ## PR #23 disposition
 
