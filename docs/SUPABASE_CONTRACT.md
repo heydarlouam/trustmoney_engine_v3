@@ -5,18 +5,19 @@ Target project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`).
 ## Engine-only RPCs
 
 - `engine_bootstrap_account_v1(p_user_id)`: cold-start reconciliation. Returns
-  profile, account, open/pending orders, unresolved financial events, and
-  `can_trade` in one statement snapshot.
+  profile, account, open/pending orders, and trading eligibility in one
+  statement snapshot. A legacy `unresolved_financial_events` response field may
+  remain for compatibility; the current Engine deliberately ignores it.
 - `sync_engine_order_result_v1(p_sync_payload)`: placement, pending modification,
   protection modification, cancel, close, and pending rejection synchronization.
 - `sync_engine_pending_fill_v1(p_sync_payload)`: pending-to-open fill synchronization.
 - `sync_engine_liquidation_result_v1(p_sync_payload)`: one atomic account-level
   liquidation result.
-- `engine_claim_financial_events_v1`, `engine_renew_financial_event_v1`,
-  `engine_fail_financial_event_v1`, and
-  `engine_apply_financial_event_v1`: delivery/lease and Supabase-owned atomic
-  financial application. The legacy `engine_complete_financial_event_v1` remains
-  temporarily for rollback compatibility; current Engine code does not call it.
+- Financial mutations are handled by authenticated Supabase RPCs and execute
+  synchronously inside Supabase transactions. Legacy Engine financial claim,
+  renew, fail, complete, and apply RPC definitions may remain for compatibility,
+  but their API-role EXECUTE grants are revoked; the current Engine does not
+  consume `financial_events`.
 
 All Engine RPCs require the server-side `service_role` key. It must never be
 present in Flutter or Cloudflare Worker code.
@@ -144,7 +145,8 @@ Latest verification:
 - Prices: BiQuote → Cloudflare Price Worker → Engine.
 - Supabase is not an order-intake queue and does not calculate trades.
 - `order_events` and `liquidation_events` are completed synchronization receipts.
-- `financial_events` is the current Supabase-to-Engine financial queue.
+- `financial_events` is an internal Supabase financial audit/idempotency/result
+  ledger; it is not polled or consumed by the Engine.
 - SQLite account snapshots persist after RAM Runtime eviction.
 - Closed/cancelled/rejected local order rows are deleted only after matching
   Supabase synchronization acknowledgement; idempotency receipts remain.
