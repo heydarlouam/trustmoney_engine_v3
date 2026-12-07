@@ -1348,3 +1348,65 @@ def test_feed_disconnect_after_processed_tick_history_requires_replay_even_when_
     assert store.market_tick_recovery_required_symbols() == {
         "XAUUSD": "upstream_feed_disconnected_without_replay"
     }
+
+
+def test_protocol_tick_append_persists_source_cursor_and_duplicate_is_noop(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, _state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    quote = replace(_quote(now), engine_received_at=now)
+
+    async def run() -> None:
+        accepted = await processor.notify_quote(
+            quote,
+            source_event_id="worker-event-1",
+            source_sequence=1,
+            source_stream_epoch=1,
+        )
+        duplicate = await processor.notify_quote(
+            quote,
+            source_event_id="worker-event-1",
+            source_sequence=1,
+            source_stream_epoch=1,
+        )
+
+        assert accepted is True
+        assert duplicate is False
+        assert processor.symbol_states["XAUUSD"] == "LIVE"
+        assert store.pending_market_tick_count("XAUUSD") == 1
+        assert store.market_source_cursors()["XAUUSD"] == {
+            "sequence": 1,
+            "streamEpoch": 1,
+        }
+
+    asyncio.run(run())
+
+
+def test_protocol_replay_is_durably_accepted_while_symbol_is_recovery_required(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, _state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    quote = replace(_quote(now), engine_received_at=now)
+
+    async def run() -> None:
+        await processor.notify_market_state("XAUUSD", "unknown")
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+
+        accepted = await processor.notify_quote(
+            quote,
+            source_event_id="worker-prefix-event",
+            source_sequence=1,
+            source_stream_epoch=1,
+        )
+
+        assert accepted is True
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+        assert store.pending_market_tick_count("XAUUSD") == 1
+        assert store.market_source_cursors()["XAUUSD"] == {
+            "sequence": 1,
+            "streamEpoch": 1,
+        }
+
+    asyncio.run(run())
