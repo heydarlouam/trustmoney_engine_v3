@@ -28,7 +28,7 @@
 | برنچ فعال Engine | `production-readiness` |
 | PRهای Engine #24، #25، #26، #28 و #29 | [x] در برنچ فعال ادغام شده‌اند |
 | CI جداگانه Head این PRها | [x] موفق گزارش شده |
-| CI یکپارچه روی HEAD نهایی برنچ | [x] موفق روی SHA `44401bdf62b4c3409c063bfeed09aba3a833bbae` |
+| CI یکپارچه روی HEAD فعلی برنچ | [ ] پس از اصلاحات مستندات A4 باید روی SHA نهایی دوباره اجرا شود |
 | Engine ↔ Price Worker protocol v1 | [ ] پذیرش زنده باقی مانده |
 | Order Worker | [ ] پیکربندی و پذیرش زنده باقی مانده |
 | Flutter integration | [ ] کد Flutter هنوز در این بررسی ممیزی نشده |
@@ -115,20 +115,30 @@
 
 ### بسته A4 — بازبینی مستندات Engine
 
-<badge color="warning">در انتظار CI نهایی</badge>
+<badge color="warning">اصلاحات مستندات انجام شد؛ CI نهایی در انتظار است</badge>
 
-**وضعیت:** اصلاحات مستندات انجام و Commit شده‌اند؛ بستن رسمی A4 به اجرای موفق CI روی آخرین HEAD مستندات وابسته است. PR #23 فقط به‌عنوان منبع بررسی شد و Merge نشد.
+**وضعیت:** بازبینی سراسری اسناد اصلی انجام شد و تناقض‌های معماری/وضعیت اصلاح شدند. A4 تا اجرای موفق CI روی آخرین HEAD مستندات باز می‌ماند.
 
 - [x] مستندات اصلی با کد و وضعیت شاخه `production-readiness` تطبیق داده شدند.
-- [x] ادعاهای منسوخ درباره Worker مالی Engine اصلاح شد؛ `financial_events` دفتر داخلی Audit/Idempotency در Supabase است و Engine آن را Poll نمی‌کند.
-- [x] مستندات Tick Queue با Journal پایدار SQLite و Backpressure فعلی هماهنگ شدند؛ محدودیت‌های ACK/Replay سمت Price Worker همچنان باز و صریح باقی ماندند.
-- [x] PR #23 به‌صورت مرجع بررسی شد؛ باز و Mergeنشده باقی ماند و هیچ تغییری از آن کورکورانه Merge نشد.
+- [x] قرارداد مالی اصلاح شد: عملیات مالی در RPCهای Supabase به‌صورت synchronous انجام می‌شود؛ `financial_events` دفتر Audit/Idempotency/Result است و Engine آن را Poll یا Lease نمی‌کند.
+- [x] RPCهای جاری ثبت و رد Order Intent در قرارداد Engine مستند شدند.
+- [x] `FINAL_ENGINE_AUDIT_PLAN.md` به‌عنوان Audit تاریخی و منسوخ علامت‌گذاری شد؛ رودمپ ریشه مرجع جاری Release است.
+- [x] تست قطع‌و‌وصل محلی Worker/Engine از تست Mixed-market روی Worker مستقر تفکیک شد؛ شواهد هر دو Run در قرارداد Market State ثبت شد.
+- [x] README از ادعاهای قدیمی درباره PR #29 و شمارنده‌های تاریخی جدا شد.
+- [x] Applied State تاریخچه Snapshot قدیمی را حفظ کرد و موجودی ثبت‌شده بعدی را با برچسب «عدم انجام ممیزی زنده جدید» اضافه کرد.
+- [x] مرز Tick Queue دقیق نگه داشته شد: Journal محلی Engine تکمیل است؛ Worker source sequence/event ID/epoch، retention، ACK، Replay/high-watermark و retention-gap recovery همچنان بازند.
+- [x] PR #23 فقط به‌عنوان منبع بررسی شد؛ Merge نشد و هیچ تغییری از آن کورکورانه وارد نشد.
+- [x] هیچ تغییر کد، Migration، داده/Schema Supabase، Worker، Secret، Deploy یا Merge انجام نشد.
 
-**تست/پذیرش بسته:** Run [47769169008](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769169008) روی SHA `9009ff135d4a665ef0ecbd0fe8945cec7c0b4e94` سبز شد؛ اما اجرای CI روی HEAD مستندات `e352fe314684e094f6d7e9812d80ab58b4ab32c1` با Run [47769335355](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769335355) پیش از ایجاد Jobها Cancelled شد. بنابراین بسته تا CI سبز روی آخرین HEAD باز می‌ماند.
+**شواهد Market State:**
+- تست محلی قطع‌و‌وصل: Run [47675679509](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47675679509) موفق؛ Log شامل `ENGINE_FEED_DISCONNECT_INVALIDATION_PASS` و `ENGINE_FEED_RECONNECT_PASS` است.
+- تست زنده Mixed-market: Run [47675679527](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47675679527) موفق؛ اما Disconnect injection در همان Run به‌علت نبودن `PRICE_WORKER_TEST_TOKEN` Skip شد. بنابراین قطع‌و‌وصل کنترل‌شده روی Worker مستقر هنوز Gate باز است.
 
-**خروجی و گزارش:** [گزارش ممیزی مستندات A4](docs/A4_DOCUMENTATION_AUDIT_REPORT.md). فایل‌های اصلاح‌شده: README، SUPABASE_CONTRACT، SUPABASE_APPLIED_STATE، FINAL_ENGINE_AUDIT_PLAN، IMPLEMENTATION_STATUS، MARKET_STATE_CONTRACT و TICK_QUEUE_BACKPRESSURE.
+**تست/پذیرش بسته:** CI نهایی روی آخرین SHA پس از Commit این اصلاحات هنوز اجرا نشده است. تا سبز شدن تمام Jobهای لازم روی همان HEAD، بسته باز می‌ماند.
 
-**محدودیت ثبت‌شده:** شمارنده‌های قدیمی Supabase در سند Applied State به‌عنوان Snapshot تاریخی برچسب خوردند؛ ممیزی زنده و تازه Supabase در بسته مستقل خودش انجام می‌شود.
+**خروجی و گزارش:** [گزارش ممیزی مستندات A4](docs/A4_DOCUMENTATION_AUDIT_REPORT.md). فایل‌های اصلاح‌شده در این Pass: README، SUPABASE_CONTRACT، SUPABASE_APPLIED_STATE، FINAL_ENGINE_AUDIT_PLAN، MARKET_STATE_CONTRACT و A4_DOCUMENTATION_AUDIT_REPORT. `IMPLEMENTATION_STATUS.md` و `TICK_QUEUE_BACKPRESSURE.md` بررسی شدند و در این Pass به اصلاح نیاز نداشتند.
+
+**محدودیت ثبت‌شده:** موجودی ۳۳ Migration ثبت‌شده، ۱۷ منبع SQL ردیابی‌شده و ۱۶ منبع تاریخی مفقود، آخرین موجودی ثبت‌شده در رودمپ است؛ این Pass ممیزی زنده تازه Supabase انجام نداده است.
 
 ## گروه B — صحت محاسبات و Instrumentها
 
