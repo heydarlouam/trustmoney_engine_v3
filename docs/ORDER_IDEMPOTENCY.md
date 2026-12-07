@@ -36,6 +36,8 @@ This makes the API response stable when market state changes after the original 
 - A rejected/failed intent is state 2. A normal client replay returns the original acceptance receipt and does not change remote or local processing state.
 - The explicit failed-intake retry path resets state to 0. That controlled retry may re-register the same request.
 - A changed payload under the same request ID returns HTTP 409 and does not invoke Supabase.
+- A per-request-ID async lock serializes receipt creation and the initial Supabase reservation. It does not serialize unrelated request IDs; the lock entry is removed when its active/waiting callers finish.
+- If a registration attempt fails ambiguously, a concurrent exact retry waits for the first attempt, observes durable state 0, and retries the same Supabase idempotency key. Only one successful registration is allowed to unlock Intake.
 
 ## Verification
 
@@ -60,3 +62,13 @@ Existing live PostgREST integration run 47644175627 verified exact idempotent re
 - No Cloudflare Worker was changed.
 - No deployment or merge was performed.
 - PR #26 is stacked on PR #25, which is stacked on PR #24. Merge order must be #24, then #25, then #26, with separate approval for each.
+
+
+## Concurrent acceptance reconciliation
+
+The API now uses a per-request-ID lock across receipt lookup, first acceptance, and the Supabase reservation state transition. This combines the durable retry behavior with same-ID concurrency protection without globally serializing unrelated orders.
+
+Regression coverage:
+- Eight concurrent deliveries of one request ID: one ambiguous reservation failure, one retry succeeds, remaining replays return the original 202 receipt; exactly one SQLite receipt/intake row and one successful Supabase reservation.
+- Three simultaneous intentional Buy requests with distinct request IDs are independently accepted and reserved.
+- The lock registry tracks active/waiting callers and removes idle entries, avoiding an unbounded in-memory lock map.

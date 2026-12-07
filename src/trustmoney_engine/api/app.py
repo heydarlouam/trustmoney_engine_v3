@@ -59,6 +59,33 @@ class OrderIntent(BaseModel):
         return self
 
 
+
+class _RequestLockRegistry:
+    """Serialize retries of one request ID without blocking unrelated orders."""
+
+    def __init__(self) -> None:
+        self._guard = asyncio.Lock()
+        self._entries: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    @asynccontextmanager
+    async def hold(self, request_id: str) -> AsyncIterator[None]:
+        async with self._guard:
+            current = self._entries.get(request_id)
+            lock = current[0] if current is not None else asyncio.Lock()
+            users = current[1] + 1 if current is not None else 1
+            self._entries[request_id] = (lock, users)
+        try:
+            async with lock:
+                yield
+        finally:
+            async with self._guard:
+                current = self._entries.get(request_id)
+                if current is not None:
+                    if current[1] <= 1:
+                        self._entries.pop(request_id, None)
+                    else:
+                        self._entries[request_id] = (lock, current[1] - 1)
+
 def create_app(
     database_path: Path,
     worker_token: str,
@@ -73,6 +100,7 @@ def create_app(
     if max_concurrent_accounts < 1 or max_concurrent_accounts > 32:
         raise ValueError("max_concurrent_accounts_invalid")
     store = SQLiteStore(database_path)
+    request_locks = _RequestLockRegistry()
     market_state = MarketState(price_staleness_seconds)
     runtimes = RuntimeManager(store)
     order_processor = OrderProcessor(INSTRUMENTS, price_staleness_seconds)
@@ -201,52 +229,63 @@ def create_app(
     ) -> dict[str, str]:
         if x_worker_token is None or not hmac.compare_digest(x_worker_token, worker_token):
             raise HTTPException(status_code=401, detail="unauthorized_worker")
+
         request_id = str(intent.request_id)
         user_id = str(intent.user_id)
         payload = intent.model_dump(mode="json", exclude_unset=True)
-        is_replay = store.has_request_receipt(request_id)
 
-        # A replay returns the original acceptance even if market/readiness state
-        # has changed since the first delivery. accept_request still validates
-        # that the request ID has the same owner, operation, and exact payload.
-        if not is_replay:
-            if intake_worker is None or not intake_worker.is_running:
-                raise HTTPException(status_code=503, detail="order_intake_unavailable")
-            if intent.operation == "place_order" and intent.order_type == "market":
-                status = market_state.market_status(intent.symbol or "")
-                if status == "closed":
-                    raise HTTPException(status_code=409, detail="market_closed")
-                if status != "open":
-                    raise HTTPException(status_code=409, detail="market_state_unavailable")
-            if intent.operation == "close_order":
-                try:
-                    runtime = runtimes.get_or_load(user_id)
-                    raw_order = next(
-                        (item for item in runtime.active_orders
-                         if str(item.get("id")) == str(intent.order_id)),
-                        None,
-                    )
-                except KeyError:
-                    raw_order = None
-                if raw_order is not None:
-                    status = market_state.market_status(str(raw_order.get("symbol", "")))
+        # The lock is scoped to one idempotency key. It covers receipt creation
+        # and the remote reservation so concurrent retries cannot race, while
+        # unrelated users/orders continue independently.
+        async with request_locks.hold(request_id):
+            is_replay = store.has_request_receipt(request_id)
+
+            # A replay returns the original acceptance even if market/readiness
+            # changed after the first delivery. Payload/identity are still checked
+            # transactionally by accept_request below.
+            if not is_replay:
+                if intake_worker is None or not intake_worker.is_running:
+                    raise HTTPException(status_code=503, detail="order_intake_unavailable")
+                if intent.operation == "place_order" and intent.order_type == "market":
+                    status = market_state.market_status(intent.symbol or "")
                     if status == "closed":
-                        raise HTTPException(
-                            status_code=409, detail="market_closed_manual_close_not_allowed"
-                        )
+                        raise HTTPException(status_code=409, detail="market_closed")
                     if status != "open":
                         raise HTTPException(status_code=409, detail="market_state_unavailable")
+                if intent.operation == "close_order":
+                    try:
+                        runtime = runtimes.get_or_load(user_id)
+                        raw_order = next(
+                            (item for item in runtime.active_orders
+                             if str(item.get("id")) == str(intent.order_id)),
+                            None,
+                        )
+                    except KeyError:
+                        raw_order = None
+                    if raw_order is not None:
+                        status = market_state.market_status(str(raw_order.get("symbol", "")))
+                        if status == "closed":
+                            raise HTTPException(
+                                status_code=409,
+                                detail="market_closed_manual_close_not_allowed",
+                            )
+                        if status != "open":
+                            raise HTTPException(
+                                status_code=409, detail="market_state_unavailable"
+                            )
 
-        now = datetime.now(UTC).isoformat()
-        try:
-            result = store.accept_request(
-                request_id=request_id,
-                user_id=user_id,
-                operation=intent.operation,
-                payload=payload,
-                now=now,
-                order_intent_registered=intent.operation != "place_order",
-            )
+            try:
+                result = store.accept_request(
+                    request_id=request_id,
+                    user_id=user_id,
+                    operation=intent.operation,
+                    payload=payload,
+                    now=datetime.now(UTC).isoformat(),
+                    order_intent_registered=intent.operation != "place_order",
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
             if intent.operation == "place_order":
                 registration_state = store.order_intent_registration_state(request_id)
                 if registration_state == 0:
@@ -257,6 +296,8 @@ def create_app(
                     try:
                         reservation = await supabase_client.register_order_intent(payload)
                     except Exception as registration_error:
+                        # Keep state=0. The next exact retry or startup reconciliation
+                        # can safely retry the same Supabase idempotency key.
                         raise HTTPException(
                             status_code=503, detail="order_intent_registration_unavailable"
                         ) from registration_error
@@ -269,10 +310,9 @@ def create_app(
                     raise HTTPException(
                         status_code=409, detail="order_intent_receipt_state_invalid"
                     )
+
             if intake_worker is not None and intake_worker.is_running:
                 intake_worker.notify_new_work()
             return result
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     return app
