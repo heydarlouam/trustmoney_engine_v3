@@ -1464,3 +1464,23 @@ def test_recovery_pending_drains_accepted_tick_before_terminal_marker(
             await processor.stop()
 
     asyncio.run(run())
+
+
+def test_recovery_pending_waits_for_worker_replay_boundary_before_terminal(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, _state, processor = _setup(tmp_path)
+
+    async def run() -> None:
+        await processor.start()
+        try:
+            await processor.mark_external_recovery_pending(
+                "XAUUSD", "upstream_feed_disconnected"
+            )
+            await asyncio.sleep(0.05)
+            assert processor.symbol_states["XAUUSD"] == "RECOVERY_PENDING"
+            assert store.market_tick_recovery_required_symbols() == {}
+        finally:
+            await processor.stop()
+
+    asyncio.run(run())
