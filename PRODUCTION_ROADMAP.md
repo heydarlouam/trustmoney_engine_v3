@@ -115,7 +115,7 @@
 
 ### بسته A4 — بازبینی مستندات Engine
 
-<badge color="warning">اصلاحات مستندات انجام شد؛ CI نهایی در انتظار است</badge>
+<badge color="warning">اصلاحات مستندات انجام شد؛ Gate نهایی CI الزامی است</badge>
 
 **وضعیت:** بازبینی سراسری اسناد اصلی انجام شد و تناقض‌های معماری/وضعیت اصلاح شدند. A4 تا اجرای موفق CI روی آخرین HEAD مستندات باز می‌ماند.
 
@@ -134,7 +134,7 @@
 - تست محلی قطع‌و‌وصل: Run [47675679509](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47675679509) موفق؛ Log شامل `ENGINE_FEED_DISCONNECT_INVALIDATION_PASS` و `ENGINE_FEED_RECONNECT_PASS` است.
 - تست زنده Mixed-market: Run [47675679527](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47675679527) موفق؛ اما Disconnect injection در همان Run به‌علت نبودن `PRICE_WORKER_TEST_TOKEN` Skip شد. بنابراین قطع‌و‌وصل کنترل‌شده روی Worker مستقر هنوز Gate باز است.
 
-**تست/پذیرش بسته:** CI نهایی روی آخرین SHA پس از Commit این اصلاحات هنوز اجرا نشده است. تا سبز شدن تمام Jobهای لازم روی همان HEAD، بسته باز می‌ماند.
+**تست/پذیرش بسته:** آخرین Push این مستندات باید Workflow اصلی Engine CI را روی همان SHA اجرا کند. فقط وقتی هر سه Job کیفیت Python 3.11/3.12/3.13 و Job اسکن وابستگی‌ها همگی `success` شوند بسته بسته می‌شود؛ وضعیت `queued`، `cancelled`، `skipped` یا `failure` پذیرش نیست. SHA و Run دقیق باید از GitHub Actions روی HEAD نهایی خوانده شوند.
 
 **خروجی و گزارش:** [گزارش ممیزی مستندات A4](docs/A4_DOCUMENTATION_AUDIT_REPORT.md). فایل‌های اصلاح‌شده در این Pass: README، SUPABASE_CONTRACT، SUPABASE_APPLIED_STATE، FINAL_ENGINE_AUDIT_PLAN، MARKET_STATE_CONTRACT و A4_DOCUMENTATION_AUDIT_REPORT. `IMPLEMENTATION_STATUS.md` و `TICK_QUEUE_BACKPRESSURE.md` بررسی شدند و در این Pass به اصلاح نیاز نداشتند.
 
