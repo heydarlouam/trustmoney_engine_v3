@@ -233,7 +233,7 @@ class AccountMarketProcessor:
                 requires_replay = await asyncio.to_thread(
                     self.store.market_symbol_requires_replay, symbol
                 )
-            except Exception as exc:
+            except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
                 await self._mark_symbol_recovery_required(
                     symbol,
                     f"feed_continuity_state_unavailable:{type(exc).__name__}",
