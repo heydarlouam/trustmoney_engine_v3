@@ -1,0 +1,337 @@
+# TrustMoney — Master Production Roadmap
+
+Last reviewed: 2026-12-07  
+Roadmap owner: TrustMoney project  
+Primary tracking repository: `heydarlouam/trustmoney_engine_v3`  
+Related repositories:
+- Engine: `heydarlouam/trustmoney_engine_v3`
+- Price distribution: `heydarlouam/trustmoney-price-feed`
+- Order gateway: `heydarlouam/trustmoney-order-worker`
+
+> This is the cross-repository release checklist. Update this file after every completed phase with its PR/commit, test evidence, deployment evidence (if applicable), remaining blockers, and the next step. A green unit-test run alone does not close an integration or Production gate.
+
+## Status legend
+
+- [x] Verified complete for the stated scope.
+- [ ] Not complete, awaiting review, integration, evidence, or approval.
+- A feature implemented on an open PR is not considered merged or Production-ready.
+- No merge, live database mutation, secret change, or deployment is authorized by this roadmap alone. Obtain explicit user approval for those release actions.
+
+## 1. Product and architecture boundaries
+
+- One active Python Engine process with one durable SQLite database for the first Production release.
+- Engine owns trading calculations, order lifecycle decisions, market execution, margin/PnL, and account-level liquidation.
+- Supabase is authoritative for identities, profiles, accounts, instruments, financial mutations, balance history, and synchronized order history.
+- Market data path: BiQuote → Cloudflare Price Worker / Durable Object → Engine. Do not store live prices in Supabase.
+- Flutter sends trading order intents through the Cloudflare Order Worker; the Engine remains the trading authority.
+- Flutter financial requests use Supabase directly. Deposits, withdrawals, and Admin balance changes must not depend on Engine availability.
+- Engine SQLite is the durable operational store for account snapshots, active orders, order intake/idempotency, market Tick journal, and synchronization Outbox.
+- Closed/unknown market behavior, Decimal-only arithmetic, account-wide atomic liquidation, and at-least-once/idempotent delivery are release invariants.
+- No new Supabase tables/migrations without demonstrated need and explicit approval.
+- Multi-Engine/horizontal scaling, distributed multi-host fencing, and Partial Close are deferred; they are not current release blockers.
+
+## 2. Current project dashboard
+
+| Workstream | Current state | Evidence / open item |
+|---|---|---|
+| Engine core trading | Implemented and automated-tested | Current feature branches add further hardening; final integrated acceptance remains |
+| Supabase financial ownership | Implemented and merged | Engine PR #12 merged; financial RPCs are Supabase-owned; Flutter response contract and runtime cutover still need confirmation |
+| Market open/closed protocol | Implemented and merged | Price Worker market-state/feed-status work and Engine PR #21 merged; live mixed-market and controlled reconnect evidence recorded |
+| Engine account-version recovery | Implemented on stacked PR | PR #24, CI and a live PostgREST recovery run passed; PR is still Draft/open |
+| Account snapshot reconciliation | Implemented on stacked PR | PR #25, CI passed; PR is still Draft/open |
+| Order-intent replay/idempotency | Two overlapping implementations need reconciliation | PR #26 (stacked) and PR #27 (independent); do not merge both blindly |
+| Closed-market margin/liquidation | Implemented on stacked PR | PR #28; PR body records user approval on 2026-12-07; still Draft/open/unmerged |
+| Engine Tick journal/backpressure | Implemented on stacked PR | PR #29; 197 tests, Ruff and Mypy passed on final PR head; awaiting phase sign-off; not merged |
+| Price Worker durable Tick delivery | Not implemented | Current Worker keeps latest-price snapshots and market state, but no durable per-Tick source sequence/ACK/replay protocol |
+| Order Worker hardening | Implemented on two open PRs | PR #1 and stacked PR #2; latest PR reports 34 tests and CI green; both remain Draft/open |
+| Engine deployment | Not deployed / not verified | No Production Engine HTTPS endpoint or persistent runtime acceptance evidence |
+| Flutter integration | Not verified from an accessible Flutter repository | Flutter source repository was not present in the connected GitHub repositories available for this review |
+| Supabase reproducibility / backup | Open | 33 registered migrations, 17 tracked applied SQL sources, 16 original historical SQL sources missing; backup restore drill not completed |
+| Production end-to-end | Not started / not passed | Requires all gates below |
+
+## 3. Completed milestones (historical, verified scope only)
+
+- [x] Engine V3 repository foundation and core runtime structure established.
+- [x] Decimal-based trading calculations, account metrics, market/pending order lifecycle, SL/TP, manual close/cancel, and order synchronization implemented with automated coverage.
+- [x] Durable SQLite account/order state, intake, idempotency receipts, Outbox, and single-process locking implemented with crash-recovery coverage.
+- [x] Supabase financial ownership cutover merged in Engine PR #12. Current Engine does not run a financial-event worker; `financial_events` is an internal audit/idempotency/result ledger, not an Engine-polled queue.
+- [x] Engine market-state integration merged in PR #21. Feed loss invalidates session market-state assertions; mixed open/closed symbols are isolated; stale/unknown quotes are valuation-only; liquidation remains account-wide atomic.
+- [x] Price Worker market-state/feed-status protocol is present on Worker main. BiQuote REST is authoritative for open/closed state; live SignalR ticks are accepted only for confirmed-open symbols.
+- [x] Admin/Deputy access audit evidence exists in open Engine PR #22: Admin can perform authorized administrative mutations; Deputy is global read-only; ordinary users remain own-row scoped. Live RLS/PostgREST tests are recorded in the PR.
+- [x] Engine PR #24 account-version conflict recovery implementation and live PostgREST test evidence are recorded. The PR is still unmerged.
+- [x] Engine PR #25 account snapshot reconciliation implementation and CI evidence are recorded. The PR is still unmerged.
+- [x] Engine PR #28 closed-market accounting/liquidation implementation and CI evidence are recorded. The PR is still unmerged.
+- [x] Engine PR #29 durable per-symbol Tick journal/backpressure implementation and final PR CI evidence are recorded. The PR is still unmerged and awaits phase sign-off.
+- [x] Order Worker PR #1/#2 code hardening and automated CI evidence are recorded. The PRs are still unmerged and have not been live-configured or deployed by this work.
+
+## 4. Immediate next phase — reconcile and close the Engine PR stack
+
+**Status: [ ] Open — this is the next work item.**
+
+### 4.1 Review the stacked implementation
+
+Required dependency order:
+1. [ ] PR #24 — Outbox account-version conflict recovery.
+2. [ ] PR #25 — account snapshot reconciliation, based on #24.
+3. [ ] PR #26 — durable order-intent replay/idempotency, based on #25.
+4. [ ] PR #28 — closed-market margin/liquidation, based on #26.
+5. [ ] PR #29 — durable per-symbol Tick processing, based on #28.
+
+For each PR:
+- [ ] Re-read the complete diff against its intended parent, not only the PR description.
+- [ ] Check that tests cover the stated behavior and that CI evidence belongs to the exact final head.
+- [ ] Check docs and dependency/base branches.
+- [ ] Confirm no accidental Supabase schema, Worker, deployment, or out-of-scope changes.
+- [ ] Record review outcome and exact SHA here.
+
+### 4.2 Resolve overlapping PR #27
+
+- [ ] Compare PR #27 (independent order-intent replay/concurrency protection) with PR #26.
+- [ ] Identify unique fixes/tests in each branch and whether one branch already contains the other's required behavior.
+- [ ] Keep one coherent implementation or deliberately transplant only missing unique changes.
+- [ ] Avoid merging duplicate implementations or losing PR #27's concurrent same-ID serialization guarantee.
+- [ ] Close/supersede the redundant PR only after its unique coverage is preserved and verified.
+
+### 4.3 Reconcile independent Engine PRs
+
+- [ ] PR #22 — review Admin/Deputy global read-only security audit and its evidence; merge only after review/approval.
+- [ ] PR #23 — review live Supabase/Engine contract documentation and update stale documentation; merge only after review/approval.
+- [ ] PR #10 — review automated schema snapshot against current main and the latest verified live catalog; do not merge a stale snapshot.
+- [ ] Reconcile `docs/FINAL_ENGINE_AUDIT_PLAN.md`, `docs/PROJECT_ROADMAP.md`, `docs/IMPLEMENTATION_STATUS.md`, `docs/SUPABASE_APPLIED_STATE.md`, and `docs/SUPABASE_CONTRACT.md` so they describe one current architecture and do not preserve obsolete financial-queue or old tick-queue claims as current facts.
+
+**Exit criteria:** one reviewed, non-contradictory Engine mainline containing the approved stack; CI green on the final integrated main commit; PR list and roadmap accurately updated. Do not merge any PR without explicit user approval.
+
+## 5. Price Worker — durable Tick delivery protocol
+
+**Status: [ ] Not implemented. This is the next major cross-service engineering phase after the Engine stack review.**
+
+Current Worker main has BiQuote SignalR ingestion, market-state polling, feed-status transitions, WebSocket broadcasting, and retained latest-price snapshots. It does not yet prove lossless delivery of every Tick across Worker/Engine disconnects or restarts.
+
+Implement and verify:
+
+- [ ] Assign a stable source event ID to each accepted Tick.
+- [ ] Maintain a monotonically increasing sequence per symbol.
+- [ ] Assign a stream/session epoch so sequence resets or stream replacement are detectable.
+- [ ] Persist each Tick durably in the Durable Object before broadcasting it.
+- [ ] Define retention limits and deterministic behavior when storage/retention is exhausted.
+- [ ] Engine acknowledges a Tick only after its SQLite journal append is committed.
+- [ ] ACKs are contiguous and independent per symbol; never ACK past a missing event.
+- [ ] Worker retains and replays unacknowledged events after Engine disconnect/restart.
+- [ ] Define reconnect resume cursors and a high-watermark handoff from replay to live delivery without gaps.
+- [ ] Make duplicate delivery safe through source-ID/epoch/sequence idempotency.
+- [ ] If the required sequence is outside retention, or continuity cannot be proven, mark only that symbol `RECOVERY_REQUIRED`; a latest quote or reconnect alone must not resume execution.
+- [ ] Storage-full and persistence failures fail closed for the affected symbol and are observable.
+- [ ] A backlog on one symbol must not stop healthy symbols.
+- [ ] Document protocol versioning, retention, ACK rules, recovery procedure, metrics, and operator actions.
+
+Required tests:
+- [ ] Worker restart with unacknowledged events.
+- [ ] Engine restart after durable append but before ACK.
+- [ ] Duplicate replay and duplicate ACK.
+- [ ] Missing sequence / retention gap.
+- [ ] Storage full and durable-write failure.
+- [ ] Replay-to-live high-watermark race.
+- [ ] Independent symbol lanes and per-symbol contiguous ACK.
+- [ ] Disconnect/reconnect and prolonged outage.
+- [ ] At-least-once delivery with idempotent Engine processing.
+
+**Exit criteria:** end-to-end evidence that every retained accepted Tick is durably journaled by Engine before ACK, replay is gap-free, duplicates are harmless, and an unprovable gap blocks only the affected symbol.
+
+## 6. Engine — integrate and accept the durable feed
+
+**Status: [ ] Pending Price Worker protocol.**
+
+- [ ] Add/verify Engine handling for source event ID, stream epoch, and per-symbol source sequence.
+- [ ] Persist upstream identity and continuity state atomically with the local Tick journal.
+- [ ] ACK only after the SQLite transaction commits.
+- [ ] Deduplicate replayed events without reapplying trading/account effects.
+- [ ] Resume from durable cursors after Engine restart.
+- [ ] Detect sequence gaps, epoch changes, stale replay, and Worker retention gaps.
+- [ ] Keep symbol-level `RECOVERY_REQUIRED` until the missing range is proven/recovered.
+- [ ] Preserve the existing seven independent consumers and same-symbol Intake ordering.
+- [ ] Verify coherent quote cuts before account-wide liquidation; defer liquidation if any required open-symbol lane is not coherent.
+- [ ] Verify closed-market retained-quote valuation/liquidation provenance remains correct after replay.
+- [ ] Run a live/pre-production seven-symbol test with all required symbols fresh simultaneously for at least 30 continuous seconds on a working market day.
+- [ ] Run controlled Worker/Engine disconnect and restart acceptance using a dedicated test secret; do not interrupt the live Production feed for testing.
+
+**Exit criteria:** Engine and Worker protocol tests pass together; recovery semantics are documented; seven-symbol readiness and market-state behavior are verified end-to-end.
+
+## 7. Engine — final trading correctness and resilience acceptance
+
+**Status: [ ] Partially covered; remaining release tests are open.**
+
+### Trading correctness
+- [ ] Complete instrument-specific min/max/step/precision decision tables for all seven instruments.
+- [ ] Complete malformed and boundary payload tests at API, Engine, and Supabase contract boundaries.
+- [ ] Add deterministic pending-fill versus SL/TP modification race tests.
+- [ ] Verify Supabase constraints/RPC guards and Engine validation reject the same invalid terms.
+- [ ] Add/verify a comparison test preventing drift between the seven Supabase instrument definitions and Engine static definitions.
+- [ ] Verify all order types, retries, rejection, cancellation, modification, close, SL/TP, pending fill, and liquidation against the approved rules.
+- [ ] Verify order history remains in Supabase and local terminal operational rows are removed only after confirmed synchronization.
+
+### Failure and recovery
+- [ ] Inject Supabase timeout, disconnect, latency, rate limit, 5xx, and recovery while Intake and Outbox work are pending.
+- [ ] Test ambiguous HTTP outcomes without changing request IDs or payloads.
+- [ ] Test account balance/version changes racing queued order synchronization and liquidation.
+- [ ] Test Engine process crash at each durable boundary: Intake commit, account commit, Outbox commit, remote ACK, Tick journal commit, processed cursor advance.
+- [ ] Test SQLite integrity, WAL recovery, backup, restore to a separate environment, and reconciliation against Supabase.
+- [ ] Verify single-process lock prevents two Engine processes from opening the same operational database.
+- [ ] Run sustained mixed-load/soak with concurrent accounts, orders, market Ticks, Outbox sync, and external financial balance changes.
+- [ ] Perform near-Production capacity testing only after correctness and durable replay gates close; do not invent a safe capacity number before measurement.
+
+### Observability and operations
+- [ ] Define metrics for per-symbol Tick lag, journal depth/age, replay, ACK cursor, retries, backpressure, recovery-required state, Intake/Outbox depth, and account reconciliation.
+- [ ] Add structured logs with correlation IDs and strict secret/credential/user-data redaction.
+- [ ] Define alerts and operator runbooks for feed loss, sequence gaps, storage pressure, Outbox stalls, account reconciliation failure, and liquidation deferral.
+- [ ] Complete final security review of API authentication, worker token, Supabase RPC privileges, SQLite file permissions, and secret handling.
+
+## 8. Engine deployment — one durable instance
+
+**Status: [ ] Not deployed / not verified.**
+
+- [ ] Select and provision the single Engine runtime host.
+- [ ] Provide persistent disk for SQLite; validate WAL and synchronous durability settings on the actual filesystem.
+- [ ] Configure process supervision, automatic restart, graceful shutdown, and startup recovery.
+- [ ] Configure HTTPS and a private/restricted origin for Worker-to-Engine traffic.
+- [ ] Enforce Cloudflare Access or mTLS at Engine ingress; `X-Worker-Token` alone is application authentication, not network isolation.
+- [ ] Configure a strong Engine worker token (minimum 32 characters) using secrets only; never commit it.
+- [ ] Configure environment variables, database path, health/readiness endpoints, and safe production defaults.
+- [ ] Verify exactly one Engine process is active for the SQLite database.
+- [ ] Verify disk capacity, permissions, backup cadence, restore procedure, and alerting.
+- [ ] Run deployment smoke, restart, disk persistence, HTTPS, ingress-denial, and health/readiness tests.
+- [ ] Confirm the old Engine runtime is stopped and cannot concurrently process the same accounts/orders.
+
+**Exit criteria:** one supervised Engine is reachable only through the approved private gateway, has durable storage and tested recovery, and reports ready only when its required dependencies and market-data state are ready.
+
+## 9. Cloudflare Order Worker — finish and live-verify
+
+**Status: [ ] Code hardening is on open Draft PRs; no merge/deployment/live acceptance is complete.**
+
+Repositories/PRs:
+- Order Worker PR #1: `preproduction-hardening` → `main`.
+- Order Worker PR #2: `operational-security-hardening` → PR #1 branch.
+- PR #2 records 34 passing tests, TypeScript, Wrangler dry-run/DO migration validation, and dependency audit; both PRs remain open/Draft.
+
+Tasks:
+- [ ] Review PR #1 and PR #2 diffs, dependency chain, tests, and current README/configuration for stale descriptions.
+- [ ] Confirm the Worker accepts only `place_order`, `modify_order`, `cancel_order`, and `close_order`; it must never handle deposits/withdrawals.
+- [ ] Confirm Supabase JWT verification uses the current ES256/JWKS contract, with correct issuer/audience/expiry and bounded JWKS behavior.
+- [ ] Confirm identity is derived only from JWT `sub`; Worker does not own account state or trading decisions.
+- [ ] Confirm per-user atomic Durable Object rate limiting is mandatory and fail-closed in Production.
+- [ ] Confirm request-body and upstream response limits, redirect rejection, HTTPS config, mandatory `APP_ENV`, minimum worker-token length, and safe structured logging.
+- [ ] Merge only after explicit review/approval and green CI on the final branch.
+- [ ] Configure real `ENGINE_BASE_URL`, `SUPABASE_URL`, exact allowed origins, and Production `APP_ENV`.
+- [ ] Configure `ENGINE_WORKER_TOKEN` securely in Cloudflare and Engine; verify rotation procedure.
+- [ ] Verify the actual Durable Object binding and namespace migration in the Cloudflare account.
+- [ ] Verify Engine ingress is private and Cloudflare Access/mTLS is enforced.
+- [ ] Live-test rate limit: 20 allowed requests per user per 10-second window, the next request receives 429, the window resets, and users are isolated.
+- [ ] Live-test valid/invalid JWT, CORS, payload bounds, timeout, redirect, Engine unavailable, and safe unknown-outcome behavior.
+- [ ] Run real place/modify/cancel/close flows against the deployed pre-production Engine.
+- [ ] Add/verify operational logging, alerts, secret rotation, and incident runbook.
+
+**Boundary:** this Worker is an order-intent gateway only. It is not the deposits/withdrawals gateway and does not perform trading calculations.
+
+## 10. Flutter integration acceptance
+
+**Status: [ ] Not verified from source in the connected GitHub repositories.**
+
+The Flutter repository was not among the three repositories accessible during this review. These are required integration checks and must be verified against the actual Flutter source before release:
+
+- [ ] All trading order intents use Order Worker; Flutter never calls the Engine internal API directly.
+- [ ] Each intentional new order/action receives a unique `request_id`.
+- [ ] A network retry reuses the same `request_id` and exact payload; a genuinely new identical order uses a new ID.
+- [ ] Flutter interprets HTTP 202 as accepted for processing, not as filled/executed.
+- [ ] Flutter handles 401/403/409/422/429/5xx and uncertain outcomes without creating accidental duplicate orders.
+- [ ] Flutter refreshes order state/history from the agreed Supabase read path and does not treat Worker acceptance as final order state.
+- [ ] Deposit/withdrawal and Admin financial operations call Supabase RPCs directly.
+- [ ] Flutter consumes synchronous financial RPC response fields and does not wait for an Engine financial-event worker.
+- [ ] Verify user-facing behavior for a market-closed symbol, feed unavailable, backpressure, and recovery-required response.
+- [ ] Run mobile/web integration tests against the final pre-production Worker, Engine, and Supabase contracts.
+
+## 11. Supabase — contract, security, reproducibility, backup
+
+**Status: [ ] Documentation/security/backup release gates remain. No schema change is authorized by this checklist.**
+
+### Contract and open PRs
+- [ ] Review and reconcile Engine PR #23 (live Supabase/Engine contract audit) before merge.
+- [ ] Review PR #22 Admin/Deputy read-only audit before merge.
+- [ ] Review PR #10 schema snapshot against the latest live inventory; do not merge a stale snapshot.
+- [ ] Confirm financial ownership remains Supabase-side and that Engine has no financial-event worker.
+- [ ] Confirm the current Engine service-role RPC surface and role restrictions match the live contract.
+- [ ] Keep `financial_events` as audit/idempotency/result ledger unless a separately approved architecture change says otherwise.
+- [ ] Preserve Admin mutation permissions and Deputy global read-only scope.
+
+### Migration reproducibility
+- [ ] Reconcile the live migration inventory with the repository. The latest documented live audit reports 33 registered migrations, 17 tracked applied SQL sources, and 16 original historical SQL sources missing.
+- [ ] Recover the 16 missing historical SQL files verbatim from an authoritative source, if available; do not reconstruct or invent migration SQL.
+- [ ] If exact recovery is impossible, propose a clearly labelled canonical schema baseline and prove a clean isolated rebuild from it before adopting it.
+- [ ] Verify schema snapshot, migration history, functions, triggers, constraints, indexes, policies, and grants agree.
+- [ ] Do not reset Production data or rewrite migration history as a shortcut.
+
+### Security
+- [ ] Re-run the read-only RLS/ACL audit and JWT/PostgREST tests after final approved changes.
+- [ ] Recheck the four documented multiple-permissive-SELECT-policy performance warnings on profiles, trading_accounts, orders, and balance_history; do not change policies unless effective row scopes remain identical.
+- [ ] Verify Auth Leaked Password Protection setting and enable it if still disabled.
+- [ ] Verify service-role and database credentials are never exposed to Flutter, Worker responses, logs, or repository files.
+
+### Backup and restore
+- [ ] Configure GitHub Actions secret `SUPABASE_DB_URL` for the approved project only.
+- [ ] Configure `BACKUP_ENCRYPTION_PASSPHRASE` with a strong unique secret (at least 32 random bytes), stored separately and never committed.
+- [ ] Run the manual encrypted backup workflow and retain the encrypted artifact plus checksum securely.
+- [ ] Perform a real restore drill into a separate disposable PostgreSQL/Supabase environment.
+- [ ] Verify restored schema, functions, triggers, policies, grants, and representative consistency checks.
+- [ ] Document recovery time, operator steps, and secure passphrase custody.
+
+**Safety restriction:** do not use the unrelated `tmtrustmoney_db` project. Any live database action must target only the explicitly approved `trustmoney_tm` project and must be separately authorized.
+
+## 12. Full pre-production end-to-end release gate
+
+**Status: [ ] Not passed.**
+
+Run only after the relevant component gates above are closed:
+
+- [ ] Provision isolated pre-production configuration and credentials.
+- [ ] Confirm seven-symbol market-state and fresh-quote readiness for at least 30 continuous seconds on a working market day.
+- [ ] Exercise market and pending orders, modification, cancel, close, SL/TP, insufficient margin, and liquidation.
+- [ ] Exercise mixed open/closed/unknown symbols and first-fresh-price reopen behavior.
+- [ ] Exercise Tick replay, Worker/Engine restarts, duplicate events, retention gaps, and per-symbol recovery.
+- [ ] Exercise Supabase financial operations while Engine is offline; verify trading account reconciliation after balance/version changes.
+- [ ] Exercise Outbox account-version conflicts and safe recovery under external balance mutations.
+- [ ] Exercise Order Worker authentication, rate limiting, origin isolation, request IDs, and all four order operations.
+- [ ] Exercise Flutter response handling and order/financial history refresh.
+- [ ] Exercise Engine disk restart, SQLite restore, backup verification, and single-process fencing.
+- [ ] Run sustained mixed-load and near-Production capacity tests; record measured throughput, latency, queue age, recovery time, and resource headroom.
+- [ ] Verify alerts, dashboards, runbooks, secret rotation, and incident response.
+- [ ] Confirm no unresolved Critical/High security or correctness findings.
+- [ ] Publish a signed-off pre-production report with exact commits, CI runs, test evidence, and known limitations.
+
+## 13. Production go/no-go
+
+**Status: [ ] Not authorized / not ready.**
+
+Production release may proceed only when:
+- [ ] All required Engine PRs are reviewed and integrated.
+- [ ] Price Worker ↔ Engine durable ACK/replay/recovery protocol is proven.
+- [ ] Engine correctness, failure recovery, backup/restore, and measured capacity gates pass.
+- [ ] Engine is deployed as one durable, supervised, private HTTPS service.
+- [ ] Order Worker is merged, securely configured, live-tested, and connected to the Engine.
+- [ ] Flutter order and financial contracts are verified against actual app code.
+- [ ] Supabase contract, RLS, migration reproducibility, leaked-password protection, and encrypted backup/restore gates pass.
+- [ ] Full pre-production E2E report is accepted.
+- [ ] User explicitly approves Production deployment.
+
+No automatic deployment, merge, or Production switch is implied by completion of this checklist.
+
+## 14. Explicitly deferred
+
+- [ ] Multi-Engine routing, horizontal scaling, and load-aware Worker fan-out.
+- [ ] Multi-host distributed fencing.
+- [ ] Partial Close.
+- [ ] Any new Supabase table or migration without proven need and explicit approval.
+- [ ] Production rollout before all release gates and explicit approval.
+
+## 15. Update log
+
+| Date | Update | Evidence | Next step |
+|---|---|---|---|
+| 2026-12-07 | Initial cross-repository Production roadmap created after reviewing the three connected GitHub repositories, their current trees, key docs, and open PRs. | Engine PRs #10, #22–#29; Price Worker main; Order Worker PRs #1–#2. | Review/reconcile Engine PR stack and overlapping PR #27. |
