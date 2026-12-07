@@ -54,7 +54,18 @@ the sync RPC persists the changed size and recalculates its margin reservation;
 the local-first transition trigger still prevents size changes on open orders,
 fills, cancels, rejects, and closes.
 
-Migrations 26–28 add/harden only the service_role-only `engine_apply_financial_event_v1` RPC. It atomically calculates and applies financial balance changes, rejects missing transaction links, and validates payload amounts against the authoritative transaction row; no tables or columns were added.
+Migrations 26–28 originally added and hardened
+`engine_apply_financial_event_v1`. Their original state is historical: the
+later cutover migration `20261206112321_supabase_direct_financial_and_order_intents`
+revokes EXECUTE from `PUBLIC`, `anon`, `authenticated`, and `service_role`
+for the legacy Engine-facing financial RPCs, including
+`engine_apply_financial_event_v1`. A private Supabase SECURITY DEFINER helper
+invokes the internal apply implementation synchronously inside authenticated
+financial RPC transactions. The Engine does not claim or consume financial
+events. The follow-up migration
+`20261206112802_fix_order_intent_client_request_type` fixes the text/UUID
+comparison in order-intent synchronization. Neither cutover migration adds a
+table or column.
 
 ## Current contract
 
@@ -96,6 +107,31 @@ Migrations 26–28 add/harden only the service_role-only `engine_apply_financial
   one warning: Auth leaked-password protection is disabled
   (`auth_leaked_password_protection`). Security, performance, and health checks
   are complete. No Auth configuration was changed.
+
+## Later recorded inventory and post-cutover state — 2026-12-07
+
+The root roadmap records a later repository inventory of **33 registered
+migrations**, **17 tracked SQL migration sources**, and **16 original
+historical sources still missing**. These are the latest recorded project
+counts, not a fresh live Supabase catalog query performed by this document
+update. The 2026-12-06 list above remains a historical snapshot and must not be
+used as the current migration count.
+
+Five additional SQL sources were added after the 12-file snapshot above:
+
+13. `20261206083008_admin_deputy_read_only_access.sql`
+14. `20261206083221_deputy_read_only_request_guard.sql`
+15. `20261206112321_supabase_direct_financial_and_order_intents.sql`
+16. `20261206112802_fix_order_intent_client_request_type.sql`
+17. `20261206143317_admin_deputy_management_read_access.sql`
+
+The financial cutover is documented in
+[`SUPABASE_CONTRACT.md`](SUPABASE_CONTRACT.md): financial RPCs execute
+synchronously within Supabase; `financial_events` is an audit/idempotency/
+result ledger, not an Engine-consumed queue. The migration history still
+contains the earlier financial delivery and apply migrations because their
+definitions are retained for history/controlled rollback, but their legacy
+Engine-facing API execution grants are revoked by the cutover.
 
 ## Migration source reproducibility gap
 
