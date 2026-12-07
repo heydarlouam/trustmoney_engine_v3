@@ -482,6 +482,8 @@ class SQLiteStore:
                     raise ValueError("market_source_event_identity_conflict")
                 if source_sequence != previous_sequence + 1:
                     raise ValueError("market_source_sequence_gap")
+                if source_stream_epoch is None:
+                    raise ValueError("market_source_event_identity_invalid")
                 if source_stream_epoch < previous_epoch:
                     raise ValueError("market_source_stream_epoch_regression")
                 if source_cursor is None and source_sequence != 1:
