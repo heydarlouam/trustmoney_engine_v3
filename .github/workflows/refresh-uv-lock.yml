@@ -50,3 +50,4 @@ jobs:
           fi
           git commit -m "build(deps): refresh uv lockfile"
           git push origin HEAD:production-readiness
+          gh workflow run ci.yml --ref production-readiness
