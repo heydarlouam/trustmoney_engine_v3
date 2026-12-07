@@ -297,3 +297,28 @@ def test_worker_source_cursor_rejects_reused_sequence_with_different_event_id(
         store.append_market_tick(
             _quote("ETHUSD", now), now.isoformat(), "open", "eth-substitute", 1, 1
         )
+
+
+def test_same_worker_event_id_with_changed_payload_fails_closed(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC)
+    store.append_market_tick(
+        _quote("XAUUSD", now, "2000.01"),
+        now.isoformat(),
+        "open",
+        "immutable-worker-event",
+        1,
+        1,
+    )
+
+    with pytest.raises(
+        ValueError, match="market_source_event_identity_conflict"
+    ):
+        store.append_market_tick(
+            _quote("XAUUSD", now, "2001.01"),
+            now.isoformat(),
+            "open",
+            "immutable-worker-event",
+            1,
+            1,
+        )
