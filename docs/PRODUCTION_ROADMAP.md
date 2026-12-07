@@ -37,7 +37,7 @@ Related repositories:
 | Engine core trading | Implemented and automated-tested | Current feature branches add further hardening; final integrated acceptance remains |
 | Supabase financial ownership | Implemented and merged | Engine PR #12 merged; financial RPCs are Supabase-owned; Flutter response contract and runtime cutover still need confirmation |
 | Market open/closed protocol | Implemented and merged | Price Worker market-state/feed-status work and Engine PR #21 merged; live mixed-market and controlled reconnect evidence recorded |
-| Engine account-version recovery | Implemented on stacked PR | PR #24: 158 tests, Ruff, Mypy, and live PostgREST recovery run passed; Draft/open/unmerged |
+| Engine account-version recovery | Implemented and hardened on stacked PR | PR #24 final head `7b56e9e0efc52a96d60b0a0431ecf180feedfc48`: 165 tests, Ruff, Mypy, and live PostgREST recovery run passed; complete persisted Order-field comparison now fails closed; Draft/open/unmerged |
 | Account snapshot reconciliation | Implemented on stacked PR | PR #25: 164 tests, Ruff, Mypy passed; Draft/open/unmerged |
 | Order-intent replay/idempotency | Reconciled on PR #26 | PR #26 includes per-request-ID serialization and durable ambiguous-retry behavior; 168 tests/Ruff/Mypy passed. PR #27 closed as superseded; its concurrent-success test is retained in PR #29 |
 | Closed-market margin/liquidation | Implemented and CI-verified on stacked PR | PR #28 rebased onto updated PR #26; 172 tests/Ruff/Mypy passed; user approved phase on 2026-12-07; Draft/open/unmerged |
@@ -58,7 +58,7 @@ Related repositories:
 - [x] Engine market-state integration merged in PR #21. Feed loss invalidates session market-state assertions; mixed open/closed symbols are isolated; stale/unknown quotes are valuation-only; liquidation remains account-wide atomic.
 - [x] Price Worker market-state/feed-status protocol is present on Worker main. BiQuote REST is authoritative for open/closed state; live SignalR ticks are accepted only for confirmed-open symbols.
 - [x] Admin/Deputy access audit evidence exists in open Engine PR #22: Admin can perform authorized administrative mutations; Deputy is global read-only. The audit docs now correctly state that ordinary users have no SELECT policy on financial/order/liquidation event tables. PR #22 is rebased onto current main; its SQL audit script is read-only.
-- [x] Engine PR #24 account-version conflict recovery implementation and live PostgREST test evidence are recorded: FIFO replay and exact request IDs are preserved; 158 tests plus live PostgREST integration passed. The PR is still unmerged.
+- [x] Engine PR #24 account-version conflict recovery implementation and live PostgREST test evidence are recorded: FIFO replay and exact request IDs are preserved; final replay validation compares every persisted Order field (including PnL, exit price, reasons, and timestamps); 165 tests, Ruff, Mypy, and live PostgREST integration passed. Final head `7b56e9e0efc52a96d60b0a0431ecf180feedfc48`; CI runs `47736121049` and `47736118172`. The PR is still unmerged.
 - [x] Engine PR #25 account snapshot reconciliation implementation and CI evidence are recorded: local floating PnL/margins are preserved while remote balance/version is reconciled; 164 tests passed. The PR is still unmerged.
 - [x] Engine PR #26 incorporates PR #27's per-request-ID concurrency protection: same-ID deliveries serialize, ambiguous registration retries safely, distinct request IDs remain independent. PR #27 was closed as superseded; its concurrent-success regression test is retained downstream.
 - [x] Engine PR #28 closed-market accounting/liquidation implementation and CI evidence are recorded: 172 tests passed. The PR is still unmerged.
@@ -74,7 +74,7 @@ Related repositories:
 ### 4.1 Review the stacked implementation
 
 Required dependency order:
-1. [x] PR #24 — Outbox account-version conflict recovery; 158 tests and live PostgREST recovery evidence.
+1. [x] PR #24 — Outbox account-version conflict recovery; complete persisted-order-state comparison hardened; 165 tests and live PostgREST recovery evidence.
 2. [x] PR #25 — account snapshot reconciliation; 164 tests.
 3. [x] PR #26 — durable order-intent replay/idempotency plus PR #27 concurrency behavior; 168 tests.
 4. [x] PR #28 — closed-market margin/liquidation; 172 tests; user-approved phase.
@@ -336,4 +336,4 @@ No automatic deployment, merge, or Production switch is implied by completion of
 
 | Date | Update | Evidence | Next step |
 |---|---|---|---|
-| 2026-12-07 | Engine critical-path branches reviewed and updated: PR #26 absorbs PR #27; PR #28 and #29 rebased; closed-market pending gate and disconnect continuity guard added. PR #27 closed as superseded. PR #22 event-table docs corrected; PR #23 account-version contract corrected; PR #10 marked stale. | PR #24: 158 tests + live PostgREST run; #25: 164 tests; #26: 168 tests; #28: 172 tests; #29: 202 tests, all relevant Ruff/Mypy checks green. No merge/deploy. | Begin Price Worker durable Tick ID/sequence/epoch, persistence, ACK, replay, and gap-recovery phase. |
+| 2026-12-07 | Engine critical-path branches reviewed and updated: PR #26 absorbs PR #27; PR #28 and #29 rebased; closed-market pending gate and disconnect continuity guard added. PR #27 closed as superseded. PR #22 event-table docs corrected; PR #23 account-version contract corrected; PR #10 marked stale. PR #24 recovery comparator hardened to validate every persisted Order field. | PR #24 final head `7b56e9e0efc52a96d60b0a0431ecf180feedfc48`: 165 tests, Ruff, Mypy, live PostgREST recovery; #25: 164 tests; #26: 168 tests; #28: 172 tests; #29: 202 tests. No merge/deploy. | Begin Price Worker durable Tick ID/sequence/epoch, persistence, ACK, replay, and gap-recovery phase. |
