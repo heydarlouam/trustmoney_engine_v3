@@ -59,33 +59,6 @@ class OrderIntent(BaseModel):
         return self
 
 
-
-class _RequestLockRegistry:
-    """Serialize retries of one request ID without blocking unrelated orders."""
-
-    def __init__(self) -> None:
-        self._guard = asyncio.Lock()
-        self._entries: dict[str, tuple[asyncio.Lock, int]] = {}
-
-    @asynccontextmanager
-    async def hold(self, request_id: str) -> AsyncIterator[None]:
-        async with self._guard:
-            current = self._entries.get(request_id)
-            lock = current[0] if current is not None else asyncio.Lock()
-            users = current[1] + 1 if current is not None else 1
-            self._entries[request_id] = (lock, users)
-        try:
-            async with lock:
-                yield
-        finally:
-            async with self._guard:
-                current = self._entries.get(request_id)
-                if current is not None:
-                    if current[1] <= 1:
-                        self._entries.pop(request_id, None)
-                    else:
-                        self._entries[request_id] = (lock, current[1] - 1)
-
 def create_app(
     database_path: Path,
     worker_token: str,
@@ -100,7 +73,6 @@ def create_app(
     if max_concurrent_accounts < 1 or max_concurrent_accounts > 32:
         raise ValueError("max_concurrent_accounts_invalid")
     store = SQLiteStore(database_path)
-    request_locks = _RequestLockRegistry()
     market_state = MarketState(price_staleness_seconds)
     runtimes = RuntimeManager(store)
     order_processor = OrderProcessor(INSTRUMENTS, price_staleness_seconds)
@@ -119,7 +91,12 @@ def create_app(
         else None
     )
     price_client = (
-        PriceFeedClient(price_feed_url, market_state, on_quote=market_processor.notify_quote)
+        PriceFeedClient(
+            price_feed_url,
+            market_state,
+            on_quote=market_processor.notify_quote,
+            on_market_state=market_processor.notify_market_state,
+        )
         if price_feed_url.strip()
         else None
     )
@@ -138,6 +115,10 @@ def create_app(
                 and price_client.is_handshaken
             ),
             max_concurrency=max_concurrent_accounts,
+            symbol_processing_state=lambda symbol: market_processor.symbol_states.get(
+                symbol, "RECOVERY_REQUIRED"
+            ),
+            symbol_pending_ticks=store.pending_market_tick_count,
         )
         if bootstrap is not None
         else None
@@ -214,6 +195,9 @@ def create_app(
     @app.get("/ready")
     def readiness(response: Response) -> dict[str, object]:
         report = market_readiness(market_state, price_client)
+        report["tick_processing"] = market_processor.metrics
+        report["symbol_processing_states"] = market_processor.symbol_states
+        report["symbol_tick_metrics"] = market_processor.symbol_metrics
         if market_processor.fatal_error is not None:
             report["ready"] = False
             report["status"] = "processing_degraded"
@@ -246,6 +230,14 @@ def create_app(
             if not is_replay:
                 if intake_worker is None or not intake_worker.is_running:
                     raise HTTPException(status_code=503, detail="order_intake_unavailable")
+                if intent.operation == "place_order":
+                    symbol_state = market_processor.symbol_states.get(
+                        intent.symbol or "", "RECOVERY_REQUIRED"
+                    )
+                    if symbol_state == "RECOVERY_REQUIRED":
+                        raise HTTPException(
+                            status_code=409, detail="market_tick_recovery_required"
+                        )
                 if intent.operation == "place_order" and intent.order_type == "market":
                     status = market_state.market_status(intent.symbol or "")
                     if status == "closed":
@@ -263,7 +255,15 @@ def create_app(
                     except KeyError:
                         raw_order = None
                     if raw_order is not None:
-                        status = market_state.market_status(str(raw_order.get("symbol", "")))
+                        order_symbol = str(raw_order.get("symbol", ""))
+                        if market_processor.symbol_states.get(
+                            order_symbol, "RECOVERY_REQUIRED"
+                        ) == "RECOVERY_REQUIRED":
+                            raise HTTPException(
+                                status_code=409,
+                                detail="market_tick_processing_unavailable_order_mutation_not_allowed",
+                            )
+                        status = market_state.market_status(order_symbol)
                         if status == "closed":
                             detail = (
                                 "market_closed_manual_close_not_allowed"

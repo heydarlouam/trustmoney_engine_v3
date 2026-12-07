@@ -19,10 +19,12 @@ new live ticks arrived only for open symbols. This uses a local test token and
 does not interrupt the production Worker.
 
 Engine-side feed-status consumption, mixed-market readiness, durable valuation
-marks, atomic liquidation gates, and first-live-price execution tests are
-under review on PR #21. Engine CI passed 149 tests, Ruff, and Mypy (run
-`47675679534`); Supabase PostgREST bootstrap/order/financial integration
-passed (run `47675684507`).
+marks, atomic liquidation gates, and first-live-price execution behavior are
+implemented in the current review chain. The later Tick Queue Backpressure
+Engine implementation is on Draft PR #29; see
+[`TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md) for its journal,
+per-symbol processing, recovery, and Worker integration boundary. PR #29 CI
+run `47730611352` passed 197 tests, Ruff, and Mypy (26 source files).
 
 ## 1. Price path and symbols
 
@@ -201,5 +203,31 @@ Final validation: 170 tests, Ruff, Mypy (26 source files), Push CI
 `47712364401`, and PR CI `47712368697` passed. PR #28 remains Draft and
 unmerged; no Production, Supabase, or Worker changes were made.
 
-Next planned work is Tick Queue Backpressure, beginning with a read-only audit
-of the unbounded tick queue and all producer/consumer and freshness semantics.
+Tick Queue Backpressure — Engine implementation is complete and CI-verified
+on Draft PR #29. The separate Price Worker durable ACK/Replay protocol remains
+open; see [`TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
+
+
+## Tick queue durability and processing — Engine PR #29
+
+Status: implemented on `fix/tick-queue-backpressure-engine` and verified by CI. Draft PR #29 remains open, unmerged, and undeployed.
+
+- Each accepted live Tick is committed to the Engine-local SQLite journal before its symbol consumer is woken. The journal stores a local monotonically increasing per-symbol sequence, the Decimal quote, the Engine receive time, and the market state observed when the Tick entered the journal.
+- Seven independent sequential symbol consumers process their own journals. The in-memory wake-up events do not hold Tick payloads or full market snapshots. SQLite journal rows and ingested/processed cursors survive restart.
+- A Tick received while its market was open remains an open-market event even if a later close/disconnect update arrives before the consumer reaches it. The consumer evaluates that pre-close Tick in order; the later market state does not retroactively invalidate it.
+- A normal pending journal is not automatically classified as `BACKPRESSURED`. The symbol is briefly `INGESTING` while a Tick is durably appended. Same-symbol order Intake waits for earlier journaled Ticks to drain without consuming retry attempts. A real processing/storage failure can set `BACKPRESSURED`; an unprovable journal gap or failed durable ingest sets `RECOVERY_REQUIRED`; a feed disconnect sets `RECOVERY_REQUIRED` when that symbol has prior local Tick history or any active/pending order; reconnect and a latest quote do not clear it. `FEED_UNAVAILABLE` is reserved for a first-use symbol with no local Tick history and no active order.
+- Account-wide liquidation is evaluated only by the coherent quote-cut coordinator. If an open symbol has unprocessed journal events or an unavailable/stale quote, the account-wide liquidation decision is deferred. Healthy symbol lanes continue processing their own SL/TP events. Closed markets retain the existing explicit last-valid-quote valuation/liquidation provenance rule.
+- Shutdown leaves unprocessed journal rows intact. Startup resumes those rows in per-symbol sequence order. Failed account processing does not advance the symbol's processed cursor.
+- The configured backlog warning remains observability only; it is not a hard capacity limit. Production-like sustained capacity testing is intentionally deferred until the near-Production acceptance phase, as agreed.
+
+**Important boundary:** these sequences are Engine-local. The current Price Worker protocol does not yet supply upstream event IDs, stream epochs, source sequences, durable acknowledgements, or replay batches. Therefore this Engine phase does not claim end-to-end Worker-to-Engine continuity or exactly-once delivery. The next Worker phase must implement durable retention, contiguous ACK cursors, replay/high-watermark handoff, and explicit `RECOVERY_REQUIRED` behavior for retention gaps before Production use.
+
+Verification on final implementation head `b1fefa117e5ad2a7ccc8e05fa30b257ddc8ebfc0`:
+- PR CI run `47730611352`: **197 tests passed**, Ruff passed, Mypy passed for 26 source files.
+- One non-blocking Starlette/httpx TestClient deprecation warning remains.
+- No Supabase schema/data, Cloudflare Worker, Production, merge, or deployment change was made in this Engine phase.
+
+
+### Feed interruption continuity gate
+
+If an upstream disconnect/unknown state occurs for a symbol with prior Engine-local Tick history or an active/pending order, the Engine persists `RECOVERY_REQUIRED` for that symbol. A reconnect, refreshed open market state, or latest quote cannot resume processing. The symbol resumes only after the Price Worker Replay/continuity protocol proves the missing range and the explicit Engine recovery handoff is invoked. A first-use symbol with no local Tick history and no active orders remains `FEED_UNAVAILABLE` until a first durable live Tick establishes its baseline. Other symbol lanes remain independent.

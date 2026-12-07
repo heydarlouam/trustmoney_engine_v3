@@ -77,6 +77,28 @@ CREATE TABLE IF NOT EXISTS market_valuations (
     quote_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS market_tick_cursors (
+    symbol TEXT PRIMARY KEY,
+    ingested_sequence INTEGER NOT NULL DEFAULT 0 CHECK(ingested_sequence >= 0),
+    processed_sequence INTEGER NOT NULL DEFAULT 0 CHECK(processed_sequence >= 0),
+    CHECK(processed_sequence <= ingested_sequence)
+);
+CREATE TABLE IF NOT EXISTS market_tick_events (
+    symbol TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK(sequence > 0),
+    quote_json TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(symbol, sequence),
+    FOREIGN KEY(symbol) REFERENCES market_tick_cursors(symbol) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS market_tick_events_pending_idx
+    ON market_tick_events(symbol, sequence);
+CREATE TABLE IF NOT EXISTS market_tick_recovery (
+    symbol TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    occurred_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS engine_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -333,6 +355,284 @@ class SQLiteStore:
                 (quote.symbol, encoded, now),
             )
             return True
+
+    def append_market_tick(
+        self, quote: MarketQuote, now: str, market_state: str = "open"
+    ) -> int:
+        """Durably append one accepted live tick with its arrival-time market state."""
+        if quote.engine_received_at is None:
+            raise ValueError("market_tick_requires_engine_receive_timestamp")
+        if market_state != "open":
+            raise ValueError("market_tick_requires_open_market_state")
+        encoded = _json_dumps({
+            "symbol": quote.symbol,
+            "bid": quote.bid,
+            "ask": quote.ask,
+            "mid": quote.mid,
+            "timestamp": quote.timestamp.isoformat(),
+            "received_at": quote.received_at.isoformat(),
+            "source": quote.source,
+            "engine_received_at": quote.engine_received_at.isoformat(),
+            "market_state": market_state,
+        })
+        with self.transaction() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO market_tick_cursors(symbol) VALUES(?)",
+                (quote.symbol,),
+            )
+            cursor = db.execute(
+                "SELECT ingested_sequence FROM market_tick_cursors WHERE symbol=?",
+                (quote.symbol,),
+            ).fetchone()
+            if cursor is None:
+                raise RuntimeError("market_tick_cursor_missing")
+            sequence = int(cursor["ingested_sequence"]) + 1
+            db.execute(
+                """INSERT INTO market_tick_events(
+                       symbol,sequence,quote_json,received_at,created_at
+                   ) VALUES(?,?,?,?,?)""",
+                (quote.symbol, sequence, encoded, quote.received_at.isoformat(), now),
+            )
+            db.execute(
+                "UPDATE market_tick_cursors SET ingested_sequence=? WHERE symbol=?",
+                (sequence, quote.symbol),
+            )
+            previous = db.execute(
+                "SELECT quote_json FROM market_valuations WHERE symbol=?",
+                (quote.symbol,),
+            ).fetchone()
+            should_update_mark = True
+            if previous is not None:
+                old = _load_json_object(str(previous["quote_json"]))
+                old_received = datetime.fromisoformat(str(old["received_at"]))
+                should_update_mark = quote.received_at > old_received
+            if should_update_mark:
+                db.execute(
+                    """INSERT INTO market_valuations(symbol,quote_json,updated_at)
+                       VALUES(?,?,?) ON CONFLICT(symbol) DO UPDATE SET
+                       quote_json=excluded.quote_json,updated_at=excluded.updated_at""",
+                    (quote.symbol, encoded, now),
+                )
+            return sequence
+
+    def next_market_tick_event(self, symbol: str) -> tuple[int, MarketQuote, str] | None:
+        """Read only the next contiguous unprocessed tick for one symbol."""
+        with self.reader() as db:
+            cursor = db.execute(
+                """SELECT processed_sequence,ingested_sequence
+                   FROM market_tick_cursors WHERE symbol=?""",
+                (symbol,),
+            ).fetchone()
+            if cursor is None:
+                return None
+            expected = int(cursor["processed_sequence"]) + 1
+            if int(cursor["ingested_sequence"]) < expected:
+                return None
+            row = db.execute(
+                """SELECT sequence,quote_json FROM market_tick_events
+                   WHERE symbol=? AND sequence=?""",
+                (symbol, expected),
+            ).fetchone()
+        if row is None:
+            raise ValueError("market_tick_journal_sequence_gap")
+        item = _load_json_object(str(row["quote_json"]))
+        engine_received = item.get("engine_received_at")
+        quote = MarketQuote(
+            symbol=str(item["symbol"]),
+            bid=Decimal(str(item["bid"])),
+            ask=Decimal(str(item["ask"])),
+            timestamp=datetime.fromisoformat(str(item["timestamp"])),
+            received_at=datetime.fromisoformat(str(item["received_at"])),
+            mid=Decimal(str(item["mid"])) if item.get("mid") is not None else None,
+            source=str(item["source"]),
+            engine_received_at=(
+                datetime.fromisoformat(str(engine_received))
+                if engine_received is not None else None
+            ),
+        )
+        market_state = str(item.get("market_state", "open"))
+        if market_state != "open":
+            raise ValueError("market_tick_event_market_state_invalid")
+        return int(row["sequence"]), quote, market_state
+
+    def mark_market_tick_processed(self, symbol: str, sequence: int) -> None:
+        """Advance a per-symbol cursor and remove its event in one transaction."""
+        with self.transaction() as db:
+            recovery = db.execute(
+                "SELECT 1 FROM market_tick_recovery WHERE symbol=?",
+                (symbol,),
+            ).fetchone()
+            if recovery is not None:
+                raise ValueError("market_tick_recovery_required")
+            cursor = db.execute(
+                "SELECT processed_sequence,ingested_sequence FROM market_tick_cursors WHERE symbol=?",
+                (symbol,),
+            ).fetchone()
+            if cursor is None or sequence != int(cursor["processed_sequence"]) + 1:
+                raise ValueError("market_tick_processing_sequence_invalid")
+            if sequence > int(cursor["ingested_sequence"]):
+                raise ValueError("market_tick_processing_ahead_of_ingestion")
+            deleted = db.execute(
+                "DELETE FROM market_tick_events WHERE symbol=? AND sequence=?",
+                (symbol, sequence),
+            ).rowcount
+            if deleted != 1:
+                raise ValueError("market_tick_event_missing")
+            db.execute(
+                "UPDATE market_tick_cursors SET processed_sequence=? WHERE symbol=?",
+                (sequence, symbol),
+            )
+
+    def pending_market_tick_count(self, symbol: str | None = None) -> int:
+        with self.reader() as db:
+            if symbol is None:
+                row = db.execute(
+                    """SELECT COALESCE(sum(ingested_sequence-processed_sequence),0) AS total
+                       FROM market_tick_cursors"""
+                ).fetchone()
+            else:
+                row = db.execute(
+                    """SELECT COALESCE(sum(ingested_sequence-processed_sequence),0) AS total
+                       FROM market_tick_cursors WHERE symbol=?""",
+                    (symbol,),
+                ).fetchone()
+            return int(row["total"]) if row is not None else 0
+
+    def market_tick_backlog(
+        self, now: datetime | None = None
+    ) -> dict[str, dict[str, int | float]]:
+        """Report durable backlog depth, age and journal gaps per symbol."""
+        current_time = now or datetime.now(UTC)
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT c.symbol,
+                          c.ingested_sequence-c.processed_sequence AS pending_ticks,
+                          min(e.created_at) AS oldest_created_at,
+                          count(e.sequence) AS stored_events
+                   FROM market_tick_cursors AS c
+                   LEFT JOIN market_tick_events AS e ON e.symbol=c.symbol
+                     AND e.sequence>c.processed_sequence
+                   WHERE c.ingested_sequence>c.processed_sequence
+                   GROUP BY c.symbol,c.ingested_sequence,c.processed_sequence
+                   ORDER BY c.symbol"""
+            ).fetchall()
+        result: dict[str, dict[str, int | float]] = {}
+        for row in rows:
+            oldest_value = row["oldest_created_at"]
+            age = (
+                max(
+                    0.0,
+                    (current_time - datetime.fromisoformat(str(oldest_value))).total_seconds(),
+                )
+                if oldest_value is not None else 0.0
+            )
+            result[str(row["symbol"])] = {
+                "pending_ticks": int(row["pending_ticks"]),
+                "oldest_age_seconds": age,
+                "journal_gap": int(
+                    int(row["pending_ticks"]) > int(row["stored_events"])
+                ),
+            }
+        return result
+
+    def pending_market_tick_symbols(self) -> list[str]:
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT symbol FROM market_tick_cursors
+                   WHERE ingested_sequence>processed_sequence ORDER BY symbol"""
+            ).fetchall()
+            return [str(row["symbol"]) for row in rows]
+
+    def mark_market_tick_recovery_required(
+        self, symbol: str, reason: str, occurred_at: str
+    ) -> None:
+        """Persist a fail-closed symbol state after an unpreserved live tick."""
+        if not symbol or not reason:
+            raise ValueError("market_tick_recovery_marker_invalid")
+        with self.transaction() as db:
+            db.execute(
+                """INSERT INTO market_tick_recovery(symbol,reason,occurred_at)
+                   VALUES(?,?,?) ON CONFLICT(symbol) DO UPDATE SET
+                   reason=excluded.reason,occurred_at=excluded.occurred_at""",
+                (symbol, reason[:256], occurred_at),
+            )
+
+    def clear_market_tick_recovery(self, symbol: str) -> None:
+        """Clear recovery only after an external continuity check succeeds."""
+        with self.transaction() as db:
+            db.execute(
+                "DELETE FROM market_tick_recovery WHERE symbol=?",
+                (symbol,),
+            )
+
+    def market_tick_recovery_required_symbols(self) -> dict[str, str]:
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT symbol,reason FROM market_tick_recovery ORDER BY symbol"
+            ).fetchall()
+            return {str(row["symbol"]): str(row["reason"]) for row in rows}
+
+    def market_symbol_requires_replay(self, symbol: str) -> bool:
+        """Return whether a feed interruption can have skipped work for this symbol."""
+        with self.reader() as db:
+            cursor = db.execute(
+                "SELECT ingested_sequence FROM market_tick_cursors WHERE symbol=?",
+                (symbol,),
+            ).fetchone()
+            if cursor is not None and int(cursor["ingested_sequence"]) > 0:
+                return True
+            active_order = db.execute(
+                """SELECT 1 FROM orders
+                   WHERE symbol=? AND status IN ('open','pending') LIMIT 1""",
+                (symbol,),
+            ).fetchone()
+            return active_order is not None
+
+    def market_tick_cursors(self) -> dict[str, tuple[int, int]]:
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT symbol,ingested_sequence,processed_sequence FROM market_tick_cursors ORDER BY symbol"
+            ).fetchall()
+            return {
+                str(row["symbol"]): (
+                    int(row["ingested_sequence"]), int(row["processed_sequence"])
+                )
+                for row in rows
+            }
+
+    def load_coherent_market_valuations(
+        self,
+    ) -> tuple[dict[str, MarketQuote], set[str]]:
+        """Read a quote cut and its per-symbol backlog state atomically."""
+        with self.reader() as db:
+            db.execute("BEGIN")
+            backlog_rows = db.execute(
+                """SELECT symbol FROM market_tick_cursors
+                   WHERE ingested_sequence > processed_sequence ORDER BY symbol"""
+            ).fetchall()
+            rows = db.execute(
+                "SELECT quote_json FROM market_valuations ORDER BY symbol"
+            ).fetchall()
+        result: dict[str, MarketQuote] = {}
+        for row in rows:
+            item = _load_json_object(str(row["quote_json"]))
+            engine_received = item.get("engine_received_at")
+            quote = MarketQuote(
+                symbol=str(item["symbol"]),
+                bid=Decimal(str(item["bid"])),
+                ask=Decimal(str(item["ask"])),
+                timestamp=datetime.fromisoformat(str(item["timestamp"])),
+                received_at=datetime.fromisoformat(str(item["received_at"])),
+                mid=Decimal(str(item["mid"])) if item.get("mid") is not None else None,
+                source=str(item["source"]),
+                engine_received_at=(
+                    datetime.fromisoformat(str(engine_received))
+                    if engine_received is not None else None
+                ),
+            )
+            result[quote.symbol] = quote
+        backlogged_symbols = {str(row["symbol"]) for row in backlog_rows}
+        return result, backlogged_symbols
 
     def load_market_valuations(self) -> dict[str, MarketQuote]:
         """Return last-known marks for accounting only; callers must gate execution separately."""

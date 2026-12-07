@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
@@ -163,7 +164,11 @@ def test_stop_loss_transition_and_snapshot_are_committed_with_outbox_atomically(
     quote = _quote(now, "1989", "1989.5")
     state.update(quote, local_received_at=now)
 
-    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now, processing_symbol="XAUUSD"
+        )
+    )
 
     assert result == {
         "committed_accounts": 1,
@@ -206,7 +211,11 @@ def test_pending_fill_transition_uses_pending_fill_sync_receipt(tmp_path: Path) 
     now = datetime.now(UTC)
     state.update(_quote(now, "2000", "2000.5"), local_received_at=now)
 
-    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now, processing_symbol="XAUUSD"
+        )
+    )
 
     assert result["committed_transitions"] == 1
     saved = store.list_active_orders("u1")
@@ -222,27 +231,42 @@ def test_pending_fill_transition_uses_pending_fill_sync_receipt(tmp_path: Path) 
     assert '"reason":"pending_filled"' in event["payload_json"]
 
 
-def test_market_tick_backlog_never_latches_a_fatal_stop(tmp_path: Path) -> None:
+def test_market_tick_backlog_is_durable_and_does_not_latch_a_fatal_stop(
+    tmp_path: Path,
+) -> None:
     store, runtimes, state, _ = _setup(tmp_path)
     instrument = Instrument("XAUUSD", D(100), D("0.01"), D("1.00"), D("0.01"), 2)
     processor = AccountMarketProcessor(
-        store, runtimes, state, OrderProcessor({"XAUUSD": instrument}), max_queue_size=1
+        store, runtimes, state, OrderProcessor({"XAUUSD": instrument}), backlog_warning_threshold=1
     )
     now = datetime.now(UTC)
     quote = _quote(now)
-    state.update(quote, local_received_at=now)
-    processor.notify_quote(quote)
-    processor.notify_quote(quote)
+    assert state.update(quote, local_received_at=now)
+    stored_quote = state.snapshot()["XAUUSD"]
+
+    async def run() -> None:
+        await processor.notify_quote(stored_quote)
+        await processor.notify_quote(stored_quote)
+
+    asyncio.run(run())
 
     assert processor.queue_depth == 2
+    assert store.pending_market_tick_count("XAUUSD") == 2
+    assert processor.symbol_states["XAUUSD"] == "LIVE"
+    assert processor.symbol_states["BTCUSD"] == "LIVE"
     assert processor.fatal_error is None
     assert processor.last_error is None
 
 
-def test_market_loop_continues_after_one_snapshot_raises(
+def test_market_loop_retries_the_same_durable_tick_after_processing_failure(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    _store, _runtimes, _state, processor = _setup(tmp_path)
+    store, _runtimes, state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    quote = _quote(now)
+    stored_quote = replace(quote, engine_received_at=now)
+    state.set_market_state("XAUUSD", "open", checked_at=now)
+    store.append_market_tick(stored_quote, now.isoformat())
     calls = 0
     recovered = asyncio.Event()
 
@@ -251,27 +275,31 @@ def test_market_loop_continues_after_one_snapshot_raises(
         calls += 1
         if calls == 1:
             raise RuntimeError("single_snapshot_failure")
+        processor._stopping = True
         recovered.set()
         return {"committed_accounts": 0, "skipped_accounts": 0, "committed_transitions": 0}
 
+    async def coherent_snapshot() -> None:
+        return None
+
     monkeypatch.setattr(processor, "process_snapshot", process_snapshot)
+    monkeypatch.setattr(processor, "_process_coherent_snapshot", coherent_snapshot)
 
     async def run() -> None:
-        task = asyncio.create_task(processor._run())
-        processor._queue.put_nowait(({}, {}))
-        processor._queue.put_nowait(({}, {}))
+        processor._pending_ticks = 1
+        await processor._run_symbol("XAUUSD")
         await asyncio.wait_for(recovered.wait(), timeout=1)
-        processor._stopping = True
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
 
     asyncio.run(run())
     assert calls == 2
+    assert store.pending_market_tick_count("XAUUSD") == 0
+    assert store.market_tick_cursors()["XAUUSD"] == (1, 1)
     assert processor.last_error is None
     assert processor.fatal_error is None
+    metrics = processor.symbol_metrics["XAUUSD"]
+    assert metrics["processed_ticks"] == 1
+    assert metrics["failed_attempts"] == 1
+    assert metrics["pending_ticks"] == 0
 
 
 def test_one_account_failure_does_not_cancel_other_accounts(
@@ -285,6 +313,8 @@ def test_one_account_failure_does_not_cancel_other_accounts(
         quotes: dict[str, MarketQuote],
         market_states: dict[str, str],
         current_time: datetime,
+        _processing_symbol: str | None = None,
+        _backlogged_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> dict[str, int]:
         if user_id == "bad":
             raise RuntimeError("isolated_account_failure")
@@ -318,7 +348,11 @@ def test_multiple_order_transitions_share_one_atomic_tick_and_chain_sync_version
     now = datetime.now(UTC)
     state.update(_quote(now, "1989", "1989.5"), local_received_at=now)
 
-    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now, processing_symbol="XAUUSD"
+        )
+    )
 
     assert result["committed_transitions"] == 2
     assert store.account_versions("u1") == (1, 3)
@@ -345,7 +379,11 @@ def test_tick_sync_version_follows_existing_unresolved_outbox(tmp_path: Path) ->
     current = datetime.now(UTC)
     state.update(_quote(current, "1989", "1989.5"), local_received_at=current)
 
-    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=current))
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=current, processing_symbol="XAUUSD"
+        )
+    )
 
     assert result["committed_transitions"] == 1
     with store.reader() as db:
@@ -436,7 +474,7 @@ def test_equity_non_positive_liquidates_entire_account_in_one_outbox_event(
         ).fetchone()["status"] == "delivered"
 
 
-def test_liquidation_waits_for_a_quote_for_every_open_position_symbol(
+def test_stale_open_symbol_defers_liquidation_but_healthy_symbol_sl_tp_continues(
     tmp_path: Path,
 ) -> None:
     account = _snapshot()
@@ -447,7 +485,10 @@ def test_liquidation_waits_for_a_quote_for_every_open_position_symbol(
         "free_margin": "18.66666666",
         "margin_level": "122.95081967",
     })
-    store, runtimes, state, market_processor = _setup(tmp_path, snapshot=account)
+    xau = _open_order(stop_loss="1990")
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=xau, snapshot=account
+    )
     btc = _open_order(
         id="o2", symbol="BTCUSD", entry_price="44000", margin="14.66666667"
     )
@@ -464,15 +505,22 @@ def test_liquidation_waits_for_a_quote_for_every_open_position_symbol(
     )
     assert store.save_market_valuation(stale_btc_mark, previous.isoformat())
     state.update(_quote(now, "1989", "1989.5"), local_received_at=now)
+    market_processor._symbol_states["BTCUSD"] = "BACKPRESSURED"
 
-    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now, processing_symbol="XAUUSD"
+        )
+    )
 
-    assert result["committed_accounts"] == 0
-    assert result["skipped_accounts"] == 1
-    assert store.load_account("u1") == account
-    assert {item["id"] for item in store.list_active_orders("u1")} == {"o1", "o2"}
+    assert result["committed_accounts"] == 1
+    assert result["skipped_accounts"] == 0
+    assert store.load_account("u1")["balance"] == "-10.00000000"
+    active = {item["id"]: item for item in store.list_active_orders("u1")}
+    assert set(active) == {"o2"}
+    assert active["o2"]["status"] == "open"
     with store.reader() as db:
-        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 1
 
 
 def test_pending_fill_insufficient_margin_syncs_rejection_without_rewriting_order_terms(
@@ -497,7 +545,11 @@ def test_pending_fill_insufficient_margin_syncs_rejection_without_rewriting_orde
     now = datetime.now(UTC)
     state.update(_quote(now, "2000", "2000.5"), local_received_at=now)
 
-    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now, processing_symbol="XAUUSD"
+        )
+    )
 
     assert result["committed_transitions"] == 1
     saved = store.list_active_orders("u1")
@@ -534,6 +586,8 @@ def test_market_tick_processes_independent_accounts_in_parallel_threads(
         quotes: dict[str, MarketQuote],
         market_states: dict[str, str],
         current_time: datetime,
+        _processing_symbol: str | None = None,
+        _backlogged_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> dict[str, int]:
         thread_ids.add(threading.get_ident())
         barrier.wait(timeout=2)
@@ -569,6 +623,8 @@ def test_market_shutdown_waits_for_inflight_account_thread(
         quotes: dict[str, MarketQuote],
         market_states: dict[str, str],
         current_time: datetime,
+        _processing_symbol: str | None = None,
+        _backlogged_symbols: set[str] | frozenset[str] = frozenset(),
     ) -> dict[str, int]:
         started.set()
         if not release.wait(timeout=2):
@@ -765,7 +821,9 @@ def test_market_reopen_executes_pending_and_sl_tp_on_first_fresh_quote(tmp_path:
 
     result = asyncio.run(
         market_processor.process_snapshot(
-            state.snapshot(), now=live_at + timedelta(milliseconds=1)
+            state.snapshot(),
+            now=live_at + timedelta(milliseconds=1),
+            processing_symbol="XAUUSD",
         )
     )
 
@@ -809,7 +867,11 @@ def test_fresh_symbol_transition_continues_using_persisted_mark_for_missing_symb
     live_xau = _quote(now, "1989", "1989.5")
     assert state.update(live_xau, local_received_at=now)
 
-    result = asyncio.run(market_processor.process_snapshot(state.snapshot(), now=now))
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(), now=now, processing_symbol="XAUUSD"
+        )
+    )
 
     assert result["committed_accounts"] == 1
     assert result["skipped_accounts"] == 0
@@ -883,3 +945,406 @@ def test_market_valuation_quotes_survive_sqlite_reopen(tmp_path: Path) -> None:
     assert restored.ask == D(44001)
     assert restored.source == "BiQuote"
     assert restored.received_at == now
+
+def test_symbol_lane_executes_its_own_sl_tp_without_processing_other_symbol_orders(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account["used_margin"] = "133.33333334"
+    account["free_margin"] = "866.66666666"
+    xau = _open_order(stop_loss="1990")
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=xau, snapshot=account
+    )
+    btc = _open_order(
+        id="btc-order",
+        symbol="BTCUSD",
+        entry_price="44000",
+        margin="66.66666667",
+    )
+    store.save_order(
+        "btc-order", "u1", "a1", "open", 1, btc, datetime.now(UTC).isoformat()
+    )
+    market_processor.processor.instruments["BTCUSD"] = Instrument(
+        "BTCUSD", D(1), D("0.01"), D("1.00"), D("0.01"), 2
+    )
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    xau_quote = _quote(now, "1989", "1989.5")
+    btc_quote = MarketQuote(
+        "BTCUSD", D(44000), D(44001), now, now,
+        mid=D("44000.5"), source="BiQuote",
+    )
+    assert state.update(xau_quote, local_received_at=now)
+    assert state.update(btc_quote, local_received_at=now)
+    market_processor._symbol_states["BTCUSD"] = "BACKPRESSURED"
+
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(),
+            now=now,
+            market_states={"XAUUSD": "open", "BTCUSD": "open"},
+            processing_symbol="XAUUSD",
+        )
+    )
+
+    assert result["committed_transitions"] == 1
+    active = {item["id"]: item for item in store.list_active_orders("u1")}
+    assert set(active) == {"btc-order"}
+    assert active["btc-order"]["status"] == "open"
+    with store.reader() as db:
+        xau_status = db.execute(
+            "SELECT status FROM orders WHERE order_id='o1'"
+        ).fetchone()["status"]
+    assert xau_status == "closed"
+
+
+def test_incoherent_account_defers_liquidation_and_pending_fill_but_processes_healthy_sl(
+    tmp_path: Path,
+) -> None:
+    account = _snapshot()
+    account.update({
+        "balance": "100.00000000",
+        "equity": "100.00000000",
+        "used_margin": "133.33333334",
+        "free_margin": "-100.00000001",
+        "pending_margin": "66.66666667",
+        "margin_level": "75.00000000",
+    })
+    xau = _open_order(stop_loss="1990")
+    store, runtimes, state, market_processor = _setup(
+        tmp_path, order=xau, snapshot=account
+    )
+    btc = _open_order(
+        id="btc-order",
+        symbol="BTCUSD",
+        entry_price="44000",
+        margin="66.66666667",
+    )
+    pending = _open_order(
+        id="pending-xau",
+        status="pending",
+        order_type="limit",
+        margin="66.66666667",
+        commission="0",
+        pending_price="2000",
+        entry_price=None,
+    )
+    store.save_order(
+        "btc-order", "u1", "a1", "open", 1, btc, datetime.now(UTC).isoformat()
+    )
+    store.save_order(
+        "pending-xau", "u1", "a1", "pending", 1, pending,
+        datetime.now(UTC).isoformat(),
+    )
+    market_processor.processor.instruments["BTCUSD"] = Instrument(
+        "BTCUSD", D(1), D("0.01"), D("1.00"), D("0.01"), 2
+    )
+    runtimes.refresh("u1")
+    now = datetime.now(UTC)
+    xau_quote = _quote(now, "1989", "1989.5")
+    btc_quote = MarketQuote(
+        "BTCUSD", D(44000), D(44001), now, now,
+        mid=D("44000.5"), source="BiQuote",
+    )
+    assert state.update(xau_quote, local_received_at=now)
+    assert state.update(btc_quote, local_received_at=now)
+
+    result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(),
+            now=now,
+            market_states={"XAUUSD": "open", "BTCUSD": "open"},
+            processing_symbol="XAUUSD",
+        )
+    )
+
+    assert result["committed_transitions"] == 1
+    active = {item["id"]: item for item in store.list_active_orders("u1")}
+    assert set(active) == {"btc-order", "pending-xau"}
+    assert active["btc-order"]["status"] == "open"
+    assert active["pending-xau"]["status"] == "pending"
+    updated = store.load_account("u1")
+    assert updated is not None
+    assert updated["liquidation_status"] == "active"
+    assert updated["balance"] == "-10.00000000"
+
+def test_symbol_worker_replays_durable_ticks_in_exact_per_symbol_order(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    store, _runtimes, state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    state.set_market_state("XAUUSD", "open", checked_at=now)
+    first = replace(_quote(now, "2001", "2001.5"), engine_received_at=now)
+    second_at = now + timedelta(milliseconds=1)
+    second = replace(
+        _quote(second_at, "2002", "2002.5"),
+        engine_received_at=second_at,
+    )
+    store.append_market_tick(first, now.isoformat())
+    store.append_market_tick(second, second_at.isoformat())
+    seen: list[D] = []
+
+    async def process_snapshot(
+        quotes: dict[str, MarketQuote], **_kwargs: Any
+    ) -> dict[str, int]:
+        seen.append(quotes["XAUUSD"].bid)
+        if len(seen) == 2:
+            processor._stopping = True
+        return {
+            "committed_accounts": 0,
+            "skipped_accounts": 0,
+            "committed_transitions": 0,
+        }
+
+    async def coherent_snapshot() -> None:
+        return None
+
+    monkeypatch.setattr(processor, "process_snapshot", process_snapshot)
+    monkeypatch.setattr(processor, "_process_coherent_snapshot", coherent_snapshot)
+    processor._pending_ticks = 2
+
+    asyncio.run(processor._run_symbol("XAUUSD"))
+
+    assert seen == [D(2001), D(2002)]
+    assert store.market_tick_cursors()["XAUUSD"] == (2, 2)
+    assert store.pending_market_tick_count("XAUUSD") == 0
+
+
+def test_closed_symbol_backlog_does_not_stop_an_open_symbol_lane(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    store, _runtimes, state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    state.set_market_state("XAUUSD", "open", checked_at=now)
+    state.set_market_state("BTCUSD", "open", checked_at=now)
+    btc_quote = MarketQuote(
+        "BTCUSD", D(44000), D(44001), now, now,
+        mid=D("44000.5"), source="BiQuote", engine_received_at=now,
+    )
+    xau_quote = replace(_quote(now), engine_received_at=now)
+    store.append_market_tick(xau_quote, now.isoformat())
+    store.append_market_tick(btc_quote, now.isoformat())
+    # The XAU tick arrived while open; the close event follows it in the feed.
+    state.set_market_state("XAUUSD", "closed", checked_at=now + timedelta(milliseconds=1))
+    btc_processed = asyncio.Event()
+    xau_processed = asyncio.Event()
+
+    async def process_snapshot(
+        _quotes: dict[str, MarketQuote], **kwargs: Any
+    ) -> dict[str, int]:
+        if kwargs.get("processing_symbol") == "BTCUSD":
+            btc_processed.set()
+        if kwargs.get("processing_symbol") == "XAUUSD":
+            assert kwargs["market_states"]["XAUUSD"] == "open"
+            xau_processed.set()
+        return {
+            "committed_accounts": 0,
+            "skipped_accounts": 0,
+            "committed_transitions": 0,
+        }
+
+    async def coherent_snapshot() -> None:
+        return None
+
+    monkeypatch.setattr(processor, "process_snapshot", process_snapshot)
+    monkeypatch.setattr(processor, "_process_coherent_snapshot", coherent_snapshot)
+    processor._pending_ticks = 2
+
+    async def run() -> None:
+        xau_task = asyncio.create_task(processor._run_symbol("XAUUSD"))
+        btc_task = asyncio.create_task(processor._run_symbol("BTCUSD"))
+        await asyncio.wait_for(btc_processed.wait(), timeout=1)
+        await asyncio.wait_for(xau_processed.wait(), timeout=1)
+        for wakeup in processor._wakeups.values():
+            wakeup.set()
+        processor._stopping = True
+        await asyncio.gather(xau_task, btc_task)
+
+    asyncio.run(run())
+
+    assert store.market_tick_cursors()["BTCUSD"] == (1, 1)
+    assert store.market_tick_cursors()["XAUUSD"] == (1, 1)
+    assert store.pending_market_tick_count("XAUUSD") == 0
+
+
+
+
+def test_feed_unavailable_symbol_resumes_only_after_closed_state_or_durable_tick(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, state, processor = _setup(
+        tmp_path, order=_open_order(status="closed")
+    )
+    now = datetime.now(UTC)
+
+    async def run() -> None:
+        await processor.notify_market_state("XAUUSD", "unknown")
+        assert processor.symbol_states["XAUUSD"] == "FEED_UNAVAILABLE"
+        await processor.notify_market_state("XAUUSD", "open")
+        assert processor.symbol_states["XAUUSD"] == "FEED_UNAVAILABLE"
+        await processor.notify_market_state("XAUUSD", "closed")
+        assert processor.symbol_states["XAUUSD"] == "LIVE"
+        await processor.notify_market_state("XAUUSD", "unknown")
+        state.set_market_state("XAUUSD", "open", checked_at=now)
+        quote = replace(_quote(now), engine_received_at=now)
+        await processor.notify_quote(quote)
+        assert processor.symbol_states["XAUUSD"] == "LIVE"
+
+    asyncio.run(run())
+    assert store.pending_market_tick_count("XAUUSD") == 1
+
+def test_normal_durable_tick_backlog_does_not_activate_backpressure(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    state.set_market_state("XAUUSD", "open", checked_at=now)
+    quote = replace(_quote(now), engine_received_at=now)
+
+    asyncio.run(processor.notify_quote(quote))
+
+    assert store.pending_market_tick_count("XAUUSD") == 1
+    assert processor.symbol_states["XAUUSD"] == "LIVE"
+    assert processor.symbol_metrics["XAUUSD"]["state"] == "LIVE"
+
+def test_durable_ingest_failure_requires_recovery_only_for_affected_symbol(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    store, _runtimes, state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    state.set_market_state("XAUUSD", "open", checked_at=now)
+    state.set_market_state("BTCUSD", "open", checked_at=now)
+    xau_quote = replace(_quote(now), engine_received_at=now)
+    btc_quote = MarketQuote(
+        "BTCUSD", D(44000), D(44001), now, now,
+        mid=D("44000.5"), source="BiQuote", engine_received_at=now,
+    )
+    original_append = store.append_market_tick
+    failed_calls = 0
+
+    def fail_xau(
+        quote: MarketQuote, timestamp: str, market_state: str = "open"
+    ) -> int:
+        nonlocal failed_calls
+        if quote.symbol == "XAUUSD":
+            failed_calls += 1
+            raise OSError("disk_write_failed")
+        return original_append(quote, timestamp, market_state)
+
+    monkeypatch.setattr(store, "append_market_tick", fail_xau)
+
+    async def run() -> None:
+        await processor.notify_quote(xau_quote)
+        await processor.notify_quote(xau_quote)
+        await processor.notify_quote(btc_quote)
+
+    asyncio.run(run())
+
+    assert failed_calls == 1
+    assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+    assert processor.symbol_states["BTCUSD"] == "LIVE"
+    assert store.market_tick_recovery_required_symbols() == {
+        "XAUUSD": "OSError:disk_write_failed"
+    }
+    assert store.pending_market_tick_count("XAUUSD") == 0
+    assert store.pending_market_tick_count("BTCUSD") == 1
+
+def test_market_processor_restores_and_only_explicitly_clears_symbol_recovery(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, _state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    store.mark_market_tick_recovery_required(
+        "XAUUSD", "worker_retention_gap", now.isoformat()
+    )
+
+    async def run() -> None:
+        await processor.start()
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+        await processor.complete_symbol_recovery_after_replay("XAUUSD")
+        assert processor.symbol_states["XAUUSD"] == "LIVE"
+        assert store.market_tick_recovery_required_symbols() == {}
+        await processor.stop()
+
+    asyncio.run(run())
+
+def test_symbol_worker_marks_journal_gap_as_recovery_required(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    store, _runtimes, state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    state.set_market_state("XAUUSD", "open", checked_at=now)
+    store.append_market_tick(
+        replace(_quote(now), engine_received_at=now), now.isoformat()
+    )
+    with store.transaction() as db:
+        db.execute(
+            "DELETE FROM market_tick_events WHERE symbol='XAUUSD' AND sequence=1"
+        )
+    original_mark = store.mark_market_tick_recovery_required
+
+    def mark_and_stop(symbol: str, reason: str, occurred_at: str) -> None:
+        original_mark(symbol, reason, occurred_at)
+        processor._stopping = True
+
+    monkeypatch.setattr(store, "mark_market_tick_recovery_required", mark_and_stop)
+    processor._pending_ticks = 1
+
+    asyncio.run(processor._run_symbol("XAUUSD"))
+
+    assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+    assert store.market_tick_recovery_required_symbols() == {
+        "XAUUSD": "ValueError:market_tick_journal_sequence_gap"
+    }
+    assert store.pending_market_tick_count("XAUUSD") == 1
+
+
+
+def test_feed_disconnect_with_active_order_requires_verified_replay(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    state.set_market_state("XAUUSD", "open", checked_at=now)
+    quote = replace(_quote(now), engine_received_at=now)
+
+    async def run() -> None:
+        await processor.notify_market_state("XAUUSD", "unknown")
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+        await processor.notify_market_state("XAUUSD", "open")
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+
+        # A latest quote after reconnect is not proof of continuity.
+        await processor.notify_quote(quote)
+        assert store.pending_market_tick_count("XAUUSD") == 0
+        assert store.market_tick_recovery_required_symbols() == {
+            "XAUUSD": "upstream_feed_disconnected_without_replay"
+        }
+
+        # Only the explicit verified-replay handoff can resume this symbol.
+        await processor.complete_symbol_recovery_after_replay("XAUUSD")
+        assert processor.symbol_states["XAUUSD"] == "LIVE"
+        await processor.notify_quote(quote)
+        assert store.pending_market_tick_count("XAUUSD") == 1
+
+    asyncio.run(run())
+
+
+def test_feed_disconnect_after_processed_tick_history_requires_replay_even_when_flat(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, _state, processor = _setup(
+        tmp_path, order=_open_order(status="closed")
+    )
+    now = datetime.now(UTC)
+    quote = replace(_quote(now), engine_received_at=now)
+    store.append_market_tick(quote, now.isoformat())
+    store.mark_market_tick_processed("XAUUSD", 1)
+
+    asyncio.run(processor.notify_market_state("XAUUSD", "unknown"))
+
+    assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+    assert store.market_tick_recovery_required_symbols() == {
+        "XAUUSD": "upstream_feed_disconnected_without_replay"
+    }

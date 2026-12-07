@@ -151,6 +151,9 @@ class OrderProcessor:
         now: datetime | None = None,
         closed_symbols: set[str] | frozenset[str] = frozenset(),
         blocked_symbols: set[str] | frozenset[str] = frozenset(),
+        blocked_pending_symbols: set[str] | frozenset[str] = frozenset(),
+        replay_symbols: set[str] | frozenset[str] = frozenset(),
+        execution_symbols: set[str] | frozenset[str] | None = None,
     ) -> ProcessingResult:
         active_symbols = {order.symbol for order in orders if order.status == "open"}
         active_symbols.update(
@@ -161,7 +164,11 @@ class OrderProcessor:
             quote = quotes.get(symbol)
             if quote is None:
                 raise ValueError("required_quote_missing")
-            if symbol not in closed_symbols and symbol not in blocked_symbols:
+            if (
+                symbol not in closed_symbols
+                and symbol not in blocked_symbols
+                and symbol not in replay_symbols
+            ):
                 self._validate_quote(quote, symbol, now)
 
         balance = _snapshot_decimal(snapshot, "balance")
@@ -184,7 +191,11 @@ class OrderProcessor:
                 continue
             instrument = self._instrument(order.symbol)
             if order.status == "pending":
-                if order.symbol in blocked_symbols or order.symbol in closed_symbols:
+                if (
+                    order.symbol in blocked_symbols
+                    or order.symbol in closed_symbols
+                    or order.symbol in blocked_pending_symbols
+                ):
                     updated_orders.append(order)
                     continue
                 quote = quotes[order.symbol]
@@ -229,7 +240,14 @@ class OrderProcessor:
             )
             exit_reason = (
                 None
-                if order.symbol in closed_symbols or order.symbol in blocked_symbols
+                if (
+                    order.symbol in closed_symbols
+                    or order.symbol in blocked_symbols
+                    or (
+                        execution_symbols is not None
+                        and order.symbol not in execution_symbols
+                    )
+                )
                 else self._exit_reason(order, quote)
             )
             if exit_reason is None:

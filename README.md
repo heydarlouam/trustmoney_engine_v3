@@ -49,12 +49,17 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   insufficient-margin rejection; SL/TP evaluation with SL precedence; manual
   close/cancel; protection modification; pending entry-price/size modification.
 - **Market processing:** BiQuote Worker WebSocket client, strict handshake/tick
-  validation, out-of-order protection, Engine-local quote freshness, bounded tick
-  queue, immutable quote/status snapshots, and bounded account processing.
-  Last-known per-symbol valuation quotes are durable in Engine-local SQLite.
-  Stale/unknown symbols may use their last known mark for complete account
-  valuation, but never for execution; fresh symbols continue processing
-  independently. A symbol with no known mark blocks full account valuation.
+  validation, out-of-order protection, Engine-local quote freshness, a durable
+  SQLite per-symbol Tick journal, independent sequential symbol consumers,
+  restart recovery, and bounded account processing. Each committed Tick stores
+  its arrival-time market state; per-symbol cursors enforce contiguous local
+  processing. Failed events remain pending and retry, while same-symbol Intake
+  waits for earlier journaled Ticks to drain. Normal backlog is observable and
+  does not trigger an arbitrary low capacity stop. Healthy symbol lanes
+  continue independently; account-wide liquidation waits for a coherent quote
+  cut. This is Engine-local durability only: upstream Worker ACK/Replay and
+  source sequence continuity are still release gates. See
+  [the Tick Queue Backpressure contract](docs/TICK_QUEUE_BACKPRESSURE.md).
 - **Market-state behavior:** The Price Worker now emits upstream
   `feed_status` transitions and gates market-state refreshes on a healthy
   SignalR session. Engine phase-3 consumes those events, invalidates market
@@ -68,7 +73,8 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   an explicit closed-market state. A stale/unknown open symbol blocks the entire
   atomic liquidation; partial liquidation and guessed prices are prohibited.
   The durable liquidation Outbox payload records per-symbol quote provenance
-  and timestamps. The Worker must emit market-state events before deployment.
+  and timestamps. Worker market-state events are implemented; end-to-end Tick
+  ACK/Replay remains a separate release gate.
 - **Durable local state:** SQLite WAL + FULL synchronous mode, immediate
   transactions, durable account snapshots, active orders, order-intake queue,
   synchronization Outbox, idempotency receipts, lease recovery, and terminal-order
@@ -142,11 +148,11 @@ Do not copy mainline baseline counts forward as branch results.
    merged, PostgREST acceptance and legacy Engine RPC revocation are verified.
    Flutter repository/consumer code is not currently available through the
    connected GitHub repositories, so this remains an external confirmation.
-2. Complete the Worker/Engine market-state integration: Worker feed-status
-   patch is merged and live HTTP/WebSocket smoke passed; Engine phase-3 PR #21
-   remains in review. Run upstream disconnect/reconnect and open/closed/reopen
-   acceptance, including pending/SLTP deferral, gap execution, and liquidation
-   provenance end-to-end.
+2. Complete reliable Worker/Engine Tick delivery: the Engine-local durable
+   per-symbol journal is under Draft PR #29 review, but the Price Worker still
+   needs source event IDs/sequences/epochs, durable retention, contiguous ACK,
+   replay/high-watermark handoff, and retention-gap recovery. Then run
+   disconnect/reconnect and open/closed/reopen acceptance end-to-end.
 3. Complete instrument boundary/precision cases and a true concurrent race between
    pending fill and SL/TP modification.
 4. Run network chaos, crash/recovery, sustained mixed load, and SQLite restore drills.

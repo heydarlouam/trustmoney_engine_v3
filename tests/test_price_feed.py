@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -7,6 +8,8 @@ from decimal import Decimal
 
 import pytest
 
+from trustmoney_engine.domain import MarketQuote
+from trustmoney_engine.marketdata import price_feed as price_feed_module
 from trustmoney_engine.marketdata.price_feed import (
     PriceFeedClient,
     PriceFeedPayloadError,
@@ -662,3 +665,120 @@ def test_first_fresh_tick_after_reconnect_reopens_and_marks_from_current_price()
     assert fresh.received_at == reopen_at
     assert fresh.bid == Decimal("1387.47")
     assert fresh.engine_received_at == reopen_at
+
+def test_async_quote_callback_is_flushed_before_websocket_receive_continues() -> None:
+    received: list[MarketQuote] = []
+
+    async def persist_quote(quote: MarketQuote) -> None:
+        await asyncio.sleep(0)
+        received.append(quote)
+
+    now = datetime.now(UTC)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        clock=lambda: now,
+        on_quote=persist_quote,
+    )
+    handshake = json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+    })
+    assert client.handle_message(handshake)
+    assert not client.handle_message(
+        json.dumps(tick(received=now.isoformat())),
+        local_received_at=now,
+    )
+    assert received == []
+
+    asyncio.run(client._flush_quote_callbacks())
+
+    assert len(received) == 1
+    assert received[0].symbol == "ETHUSD"
+    assert received[0].engine_received_at == now
+
+
+def test_unexpected_websocket_disconnect_marks_all_symbols_feed_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    notified: list[tuple[str, str]] = []
+
+    class FakeWebSocket:
+        async def __aiter__(self):
+            yield json.dumps({
+                "type": "connected",
+                "service": "trustmoney-price-hub",
+                "provider": "BiQuote",
+                "feed": "live",
+            })
+            raise OSError("connection_lost")
+
+    class FakeConnection:
+        async def __aenter__(self) -> FakeWebSocket:
+            return FakeWebSocket()
+
+        async def __aexit__(self, *_args: object) -> bool:
+            return False
+
+    def fake_connect(_url: str, **_kwargs: object) -> FakeConnection:
+        return FakeConnection()
+
+    monkeypatch.setattr(price_feed_module, "connect", fake_connect)
+
+    async def notify_market_state(symbol: str, status: str) -> None:
+        notified.append((symbol, status))
+
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        on_market_state=notify_market_state,
+        backoff_initial=10,
+    )
+
+    async def run() -> None:
+        await client.start()
+        for _ in range(100):
+            if len(notified) >= 7:
+                break
+            await asyncio.sleep(0.01)
+        await client.stop()
+
+    asyncio.run(run())
+
+    unavailable = {symbol for symbol, status in notified if status == "unknown"}
+    assert unavailable == {"XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30"}
+
+def test_async_market_state_callback_is_flushed_for_symbol_lane_wakeup() -> None:
+    received: list[tuple[str, str]] = []
+
+    async def notify_market_state(symbol: str, status: str) -> None:
+        await asyncio.sleep(0)
+        received.append((symbol, status))
+
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        on_market_state=notify_market_state,
+    )
+    handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+        "marketStates": {
+            "XAUUSD": {
+                "marketState": "closed",
+                "checkedAt": "2026-12-05T02:32:58Z",
+                "source": "BiQuote",
+            }
+        },
+    }
+
+    assert client.handle_message(json.dumps(handshake))
+    assert received == []
+    asyncio.run(client._flush_quote_callbacks())
+
+    assert received == [("XAUUSD", "closed")]
+

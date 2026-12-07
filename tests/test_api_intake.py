@@ -86,15 +86,25 @@ def test_market_readiness_is_unavailable_without_configured_feed(tmp_path: Path)
     app = create_app(tmp_path / "engine.sqlite3", "x" * 40)
     with TestClient(app) as client:
         response = client.get("/ready")
+    report = response.json()
     assert response.status_code == 503
-    assert response.json() == {
-        "ready": False,
-        "status": "disconnected",
-        "missing_symbols": [],
-        "stale_symbols": [],
-        "closed_symbols": [],
-        "unknown_market_state_symbols": [],
+    assert report["ready"] is False
+    assert report["status"] == "disconnected"
+    assert report["missing_symbols"] == []
+    assert report["stale_symbols"] == []
+    assert report["closed_symbols"] == []
+    assert report["unknown_market_state_symbols"] == []
+    assert report["tick_processing"]["pending_ticks"] == 0
+    assert set(report["symbol_processing_states"]) == {
+        "XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30"
     }
+    assert all(
+        state == "LIVE" for state in report["symbol_processing_states"].values()
+    )
+    assert all(
+        metrics["pending_ticks"] == 0
+        for metrics in report["symbol_tick_metrics"].values()
+    )
 
 
 def test_fastapi_lifespan_restores_durable_work_and_manages_workers(
@@ -422,6 +432,126 @@ def test_duplicate_order_request_retries_only_an_unconfirmed_intent_registration
         with store.reader() as db:
             assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
             assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
+
+def test_api_rejects_market_order_only_when_its_symbol_lane_requires_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "x" * 40
+    database = tmp_path / "symbol-recovery.sqlite3"
+
+    class IdleSupabase:
+        async def register_order_intent(
+            self, _payload: dict[str, object]
+        ) -> dict[str, object]:
+            return {"status": "pending", "idempotent": False}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    monkeypatch.setattr(
+        app_module,
+        "SupabaseEngineClient",
+        lambda *_args, **_kwargs: IdleSupabase(),
+    )
+    app = create_app(
+        database,
+        token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    body = {
+        "request_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "account_id": str(uuid4()),
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "market",
+        "size": "0.01",
+    }
+
+    with TestClient(app) as client:
+        client.app.state.market_tick_processor._symbol_states["XAUUSD"] = (
+            "RECOVERY_REQUIRED"
+        )
+        response = client.post(
+            "/internal/v1/order-intents",
+            json=body,
+            headers={"X-Worker-Token": token},
+        )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "market_tick_recovery_required"
+    store = SQLiteStore(database)
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 0
+
+def test_api_accepts_market_order_during_transient_backpressure_for_deferred_processing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "x" * 40
+    database = tmp_path / "symbol-backpressure.sqlite3"
+
+    class IdleSupabase:
+        async def register_order_intent(
+            self, _payload: dict[str, object]
+        ) -> dict[str, object]:
+            return {"status": "pending", "idempotent": False}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    monkeypatch.setattr(
+        app_module,
+        "SupabaseEngineClient",
+        lambda *_args, **_kwargs: IdleSupabase(),
+    )
+    app = create_app(
+        database,
+        token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    body = {
+        "request_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "account_id": str(uuid4()),
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "market",
+        "size": "0.01",
+    }
+
+    with TestClient(app) as client:
+        client.app.state.market_tick_processor._symbol_states["XAUUSD"] = (
+            "BACKPRESSURED"
+        )
+        client.app.state.market_state.set_market_state(
+            "XAUUSD", "open", checked_at=datetime.now(UTC)
+        )
+        response = client.post(
+            "/internal/v1/order-intents",
+            json=body,
+            headers={"X-Worker-Token": token},
+        )
+
+    assert response.status_code == 202
+    store = SQLiteStore(database)
+    with store.reader() as db:
+        row = db.execute(
+            "SELECT status,attempts FROM intake_queue WHERE request_id=?",
+            (body["request_id"],),
+        ).fetchone()
+    assert row is not None
+    assert row["status"] == "accepted"
+    assert row["attempts"] == 0
+
 
 @pytest.mark.asyncio
 async def test_concurrent_same_request_retries_serialize_registration_and_preserve_retry(

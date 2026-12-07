@@ -1,8 +1,8 @@
 # TrustMoney Engine V3 — Project Goals & Live Progress
 
-Last reviewed: 2026-12-06  
+Last reviewed: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Active review branch: `work/phase-3-market-state-contract` (base `main`)  
+Active review branch: `fix/tick-queue-backpressure-engine` (Draft PR #29; based on Draft PR #28)  
 Operating target: **Single Engine instance**
 
 This document is the current project dashboard. Update the status and evidence here whenever a meaningful implementation phase is completed. Historical implementation details remain in `docs/IMPLEMENTATION_STATUS.md` and the focused design documents.
@@ -28,7 +28,7 @@ The immediate goal is to finish and verify one Engine instance before considerin
 | Account balance used by trading | Engine reads/reconciles the authoritative Supabase account snapshot; it must not calculate deposit/withdrawal deltas |
 | Cloudflare Order Worker | Deferred until the Single Engine acceptance gates are complete |
 | Partial Close | Deferred; not part of the current delivery scope |
-| Market open/closed protocol | Worker feed-status safety patch merged; live health/handshake/tick smoke passed; Engine PR #21 in review; controlled outage test remains |
+| Market open/closed protocol | Worker feed-status safety patch merged; Engine market-state behavior implemented; durable Tick queue is under review in Draft PR #29; Worker ACK/Replay remains open |
 
 **Important boundary:** removing deposit/withdrawal processing from Engine must not remove the Engine's ability to obtain a current authoritative account snapshot. Before this change is complete, the account-version and balance-reconciliation path must be explicitly tested so a Flutter/Supabase deposit or withdrawal cannot leave an active Engine account using a stale balance.
 
@@ -66,7 +66,8 @@ Evidence:
 | Order history synchronization | Implemented and tested | Terminal history retained in Supabase |
 | Account-level liquidation | Implemented and tested | Account-level operation and idempotent Supabase receipt |
 | SQLite durability and crash recovery | Implemented and tested | WAL, durable intake/Outbox, lease recovery, single-process lock |
-| Market open/closed handling in Engine | Implemented and unit-tested on phase-3 branch | Per-symbol durable valuation marks; stale/unknown symbols are valuation-only; fresh symbols continue; account liquidation remains atomic |
+| Market open/closed handling in Engine | Implemented and unit-tested | Per-symbol durable valuation marks; stale/unknown symbols are valuation-only; fresh symbols continue; account liquidation remains atomic |
+| Tick queue durability/backpressure | Implemented on Draft PR #29; CI verified | SQLite per-symbol journal, independent consumers, local cursors, restart recovery; no arbitrary backlog threshold; Worker ACK/Replay still pending |
 | Price Worker market-state protocol | Feed-status patch merged to Worker main; live protocol smoke passed | Disconnect/reconnect acceptance is gated by missing `PRICE_WORKER_TEST_TOKEN` secret |
 | Deposit/withdrawal processing in Engine | **Removed and merged via PR #12** | Supabase migrations applied; PostgREST and legacy RPC revocation verified. Flutter response-contract confirmation and Engine deployment remain |
 | Flutter/Supabase financial flow | Supabase-owned | Must remain independent of Engine availability |
@@ -140,3 +141,23 @@ For each completed phase, update this file with:
 - remaining blockers and the next concrete phase.
 
 Never mark a task complete based only on code presence. Require passing tests and verified integration evidence appropriate to the task.
+
+
+### Phase B progress — Tick Queue Backpressure (Engine side, 2026-12-07)
+
+**Engine implementation complete; CI verified; awaiting phase sign-off.** Draft PR #29 (`fix/tick-queue-backpressure-engine`) replaces the in-memory full-snapshot queue with a durable SQLite per-symbol journal and seven independent sequential consumers. Each event stores the exact Decimal quote and arrival-time market state; local per-symbol ingested/processed cursors enforce contiguous processing. Pending events survive restart, failed events retry without cursor advancement, healthy symbol lanes continue independently, same-symbol Intake waits for prior events to drain, and account-wide liquidation uses the coherent quote-cut coordinator. Normal backlog is observable, not an arbitrary capacity stop.
+
+Detailed schema, state machine, ordering, retry/crash semantics, operator guidance, test coverage, and release gates: [`TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
+
+Final implementation head `b1fefa117e5ad2a7ccc8e05fa30b257ddc8ebfc0`: PR CI run [47730611352](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47730611352) passed **197 tests**, Ruff, and Mypy (26 source files). One non-blocking Starlette/httpx TestClient deprecation warning remains.
+
+PR #29 remains Draft/open/unmerged/undeployed. This provides Engine-local durability only, not end-to-end Worker delivery. The next separate phase is the Price Worker source event identity/sequence/epoch, durable retention, contiguous ACK, replay/live handoff, and retention-gap recovery. No Supabase, Worker, Production, or multi-Engine changes were made. Sustained capacity testing remains deferred until near Production.
+
+
+### Engine stack update — 2026-12-07
+
+PR #26 now includes the same-ID concurrency protection from the overlapping PR #27. Per-request locks serialize receipt creation and Supabase reservation only for the same idempotency key; distinct request IDs remain independent. Integrated CI on `020f977a9f13b483359679fdb5bc269cdb76c80e`: 168 tests, Ruff, and Mypy passed (push `47732599507`, PR `47732608313`).
+
+### Feed interruption safety update — 2026-12-07
+
+Engine PR #29 now fails closed after an upstream disconnect/unknown state when the affected symbol has prior local Tick history or active/pending orders. That symbol enters durable `RECOVERY_REQUIRED`; a reconnect, open-state update, or latest quote cannot resume it. A first-use symbol with no prior operational state remains `FEED_UNAVAILABLE` until a first durable Tick. The future Price Worker ACK/Replay phase must provide the continuity proof that clears recovery.
