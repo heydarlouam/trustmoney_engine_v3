@@ -157,10 +157,25 @@ class AccountMarketProcessor:
                 exc_info=True,
             )
 
-    async def notify_quote(self, quote: MarketQuote) -> None:
-        """Persist a quote before waking its independent per-symbol consumer."""
+    async def notify_quote(
+        self,
+        quote: MarketQuote,
+        *,
+        source_event_id: str | None = None,
+        source_sequence: int | None = None,
+        source_stream_epoch: int | None = None,
+    ) -> bool:
+        """Persist a quote before waking its independent per-symbol consumer.
+
+        Worker protocol-v1 events carry source identity. The source cursor and
+        local Tick journal are committed together before the caller may ACK.
+        An exact duplicate returns False and is still safe to ACK.
+        """
+        is_source_event = source_event_id is not None
         if self._stopping:
-            return
+            if is_source_event:
+                raise RuntimeError("market_tick_processor_stopping")
+            return False
         now = (quote.engine_received_at or datetime.now(UTC)).isoformat()
         if quote.engine_received_at is None:
             try:
@@ -174,23 +189,37 @@ class AccountMarketProcessor:
                     "closed_market_valuation_persist_failed",
                     extra={"symbol": quote.symbol, "error_type": type(exc).__name__},
                 )
-                return
+                return False
             self._coherent_snapshot_pending = True
             self._coherent_wakeup.set()
-            return
-        if self._symbol_states.get(quote.symbol) == "RECOVERY_REQUIRED":
-            return
+            return True
+        if (
+            self._symbol_states.get(quote.symbol) == "RECOVERY_REQUIRED"
+            and not is_source_event
+        ):
+            return False
         wakeup = self._wakeups.get(quote.symbol)
         if wakeup is None:
             raise ValueError("unsupported_market_tick_symbol")
-        # Briefly gate order intake while the just-received quote is being
-        # committed to the durable journal. Normal queued work is not overload.
         previous_symbol_state = self._symbol_states.get(quote.symbol, "LIVE")
-        self._symbol_states[quote.symbol] = "INGESTING"
+        if previous_symbol_state != "RECOVERY_REQUIRED":
+            self._symbol_states[quote.symbol] = "INGESTING"
         try:
-            market_status = self.market_state.market_status(quote.symbol)
-            await asyncio.to_thread(
-                self.store.append_market_tick, quote, now, market_status
+            # The Worker event's marketState=open is its arrival-time fact.
+            # A later local close/disconnect must not rewrite a retained
+            # pre-close event as a closed-market execution event.
+            market_status = (
+                "open" if is_source_event
+                else self.market_state.market_status(quote.symbol)
+            )
+            sequence = await asyncio.to_thread(
+                self.store.append_market_tick,
+                quote,
+                now,
+                market_status,
+                source_event_id,
+                source_sequence,
+                source_stream_epoch,
             )
         except Exception as exc:
             reason = f"{type(exc).__name__}:{exc}"
@@ -201,7 +230,13 @@ class AccountMarketProcessor:
                 "market_tick_durable_ingest_failed",
                 extra={"symbol": quote.symbol, "error_type": type(exc).__name__},
             )
-            return
+            if is_source_event:
+                raise RuntimeError("market_tick_durable_ingest_failed") from exc
+            return False
+        if sequence is None:
+            # Exact source replay: the durable source cursor proves that this
+            # event was already appended. Do not create a second local Tick.
+            return False
         if self._symbol_states.get(quote.symbol) == "INGESTING":
             self._symbol_states[quote.symbol] = (
                 previous_symbol_state
@@ -221,6 +256,17 @@ class AccountMarketProcessor:
                     "symbol": quote.symbol,
                 },
             )
+        return True
+
+    async def mark_external_recovery_required(
+        self, symbol: str, reason: str
+    ) -> None:
+        """Persist a Worker-reported continuity failure for only this symbol."""
+        if symbol not in self._wakeups:
+            raise ValueError("unsupported_market_tick_symbol")
+        await self._mark_symbol_recovery_required(
+            symbol, reason, datetime.now(UTC).isoformat()
+        )
 
     async def notify_market_state(self, symbol: str, status: MarketStatus) -> None:
         """Wake only the affected symbol lane and reconsider coherent valuation."""
