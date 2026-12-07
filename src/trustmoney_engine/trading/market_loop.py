@@ -305,8 +305,7 @@ class AccountMarketProcessor:
                 self.store.clear_market_tick_recovery, symbol
             )
         self._pending_recovery_reasons[symbol] = reason
-        if self._symbol_states.get(symbol) != "RECOVERY_REQUIRED":
-            self._symbol_states[symbol] = "RECOVERY_PENDING"
+        self._symbol_states[symbol] = "RECOVERY_PENDING"
         self._wakeups[symbol].set()
         self._coherent_snapshot_pending = True
         self._coherent_wakeup.set()
