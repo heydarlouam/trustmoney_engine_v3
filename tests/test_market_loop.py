@@ -1224,13 +1224,21 @@ def test_durable_ingest_failure_requires_recovery_only_for_affected_symbol(
     failed_calls = 0
 
     def fail_xau(
-        quote: MarketQuote, timestamp: str, market_state: str = "open"
+        quote: MarketQuote,
+        timestamp: str,
+        market_state: str = "open",
+        source_event_id: str | None = None,
+        source_sequence: int | None = None,
+        source_stream_epoch: int | None = None,
     ) -> int:
         nonlocal failed_calls
         if quote.symbol == "XAUUSD":
             failed_calls += 1
             raise OSError("disk_write_failed")
-        return original_append(quote, timestamp, market_state)
+        return original_append(
+            quote, timestamp, market_state,
+            source_event_id, source_sequence, source_stream_epoch,
+        )
 
     monkeypatch.setattr(store, "append_market_tick", fail_xau)
 
@@ -1311,13 +1319,21 @@ def test_feed_disconnect_with_active_order_requires_verified_replay(
 
     async def run() -> None:
         await processor.notify_market_state("XAUUSD", "unknown")
-        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_PENDING"
+        assert store.market_tick_recovery_required_symbols() == {}
         await processor.notify_market_state("XAUUSD", "open")
-        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_PENDING"
 
         # A latest quote after reconnect is not proof of continuity.
         await processor.notify_quote(quote)
         assert store.pending_market_tick_count("XAUUSD") == 0
+        assert store.market_tick_recovery_required_symbols() == {}
+
+        # Worker-confirmed recovery boundary promotes the drained lane to terminal.
+        await processor.mark_external_recovery_required(
+            "XAUUSD", "upstream_feed_disconnected_without_replay"
+        )
+        assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
         assert store.market_tick_recovery_required_symbols() == {
             "XAUUSD": "upstream_feed_disconnected_without_replay"
         }
@@ -1344,10 +1360,8 @@ def test_feed_disconnect_after_processed_tick_history_requires_replay_even_when_
 
     asyncio.run(processor.notify_market_state("XAUUSD", "unknown"))
 
-    assert processor.symbol_states["XAUUSD"] == "RECOVERY_REQUIRED"
-    assert store.market_tick_recovery_required_symbols() == {
-        "XAUUSD": "upstream_feed_disconnected_without_replay"
-    }
+    assert processor.symbol_states["XAUUSD"] == "RECOVERY_PENDING"
+    assert store.market_tick_recovery_required_symbols() == {}
 
 
 def test_protocol_tick_append_persists_source_cursor_and_duplicate_is_noop(

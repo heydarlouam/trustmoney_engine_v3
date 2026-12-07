@@ -1134,6 +1134,7 @@ def test_replayable_recovery_allows_retained_prefix_then_freezes_symbol() -> Non
         "provider": "BiQuote",
         "feed": "subscribed",
     }))
+    client._replay_complete_symbols.add("ETHUSD")
     client.handle_message(json.dumps({
         "type": "recovery_required",
         "protocolVersion": 1,
@@ -1227,3 +1228,35 @@ def test_market_readiness_includes_local_recovery_pending_symbols() -> None:
     assert report["ready"] is False
     assert report["status"] == "recovery_required"
     assert report["recovery_required_symbols"] == ["ETHUSD"]
+
+
+def test_feed_reconnect_requests_new_durable_resume() -> None:
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client._resume_requested = False
+    client._resume_state_symbols.update(SUPPORTED_SYMBOLS)
+    client._replay_complete_symbols.update(SUPPORTED_SYMBOLS)
+
+    for feed_status in ("disconnected", "connecting", "subscribed"):
+        client.handle_message(json.dumps({
+            "type": "feed_status",
+            "protocolVersion": 1,
+            "feed": feed_status,
+            "reason": "upstream_feed_reconnected",
+            "timestamp": "2026-12-07T03:00:00Z",
+        }))
+
+    assert client._resume_requested is True
+    assert client._resume_state_symbols == set()
+    assert client._replay_complete_symbols == set()
+    assert client.is_protocol_ready is False

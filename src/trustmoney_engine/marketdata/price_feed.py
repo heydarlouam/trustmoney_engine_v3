@@ -202,6 +202,7 @@ class PriceFeedClient:
         self._connected = False
         self._handshaken = False
         self._feed_status: str | None = None
+        self._feed_discontinuity_seen = False
         self._connection_attempts = 0
         self._last_error: str | None = None
 
@@ -302,6 +303,9 @@ class PriceFeedClient:
                 logger.warning("price_feed_drop_invalid_handshake_feed_status")
                 return False
             self._feed_status = feed_status or "live"
+            self._feed_discontinuity_seen = (
+                self._feed_status not in {"live", "subscribed"}
+            )
             feed_is_healthy = self._feed_status in {"live", "subscribed"}
             if not feed_is_healthy:
                 self.state.mark_all_unknown()
@@ -434,8 +438,9 @@ class PriceFeedClient:
                 raise PriceFeedPayloadError("recovery_reason_invalid")
             if (
                 reason in REPLAYABLE_RECOVERY_REASONS
-                and symbol not in self._replay_complete_symbols
+                and symbol not in self._recovery_required_symbols
             ):
+                self._replay_complete_symbols.discard(symbol)
                 self._recovery_pending_symbols[symbol] = reason
                 callback = self._on_recovery_pending
             else:
@@ -470,10 +475,17 @@ class PriceFeedClient:
                 logger.warning("price_feed_drop_invalid_feed_status_timestamp")
                 return False
             self._feed_status = feed_status
-            if feed_status != "live":
+            if feed_status not in {"live", "subscribed"}:
+                self._feed_discontinuity_seen = True
                 self.state.mark_all_unknown()
                 for symbol in SUPPORTED_SYMBOLS:
                     self._dispatch_market_state_callback(symbol, "unknown")
+            elif self._feed_discontinuity_seen:
+                self._feed_discontinuity_seen = False
+                self._resume_requested = True
+                self._resume_state_symbols.clear()
+                self._resume_recovery_reasons.clear()
+                self._replay_complete_symbols.clear()
             return False
 
         if message_type == "market_state":
@@ -697,6 +709,7 @@ class PriceFeedClient:
                 self._connected = False
                 self._handshaken = False
                 self._feed_status = "disconnected"
+                self._feed_discontinuity_seen = True
                 self._resume_state_symbols.clear()
                 self._resume_recovery_reasons.clear()
                 self._replay_complete_symbols.clear()

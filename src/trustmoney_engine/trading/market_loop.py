@@ -432,8 +432,12 @@ class AccountMarketProcessor:
         wakeup = self._wakeups[symbol]
         retry_delay = 0.1
         while not self._stopping:
+            if self._stopping:
+                break
             if self._symbol_states[symbol] == "RECOVERY_REQUIRED":
                 wakeup.clear()
+                if self._stopping:
+                    break
                 if self._symbol_states[symbol] != "RECOVERY_REQUIRED":
                     continue
                 await wakeup.wait()
