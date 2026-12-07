@@ -205,14 +205,18 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
         def __init__(self, _url: str, _state: object, **_kwargs: object) -> None:
             self.is_connected = False
             self.is_handshaken = False
+            self.is_protocol_ready = False
+            self.recovery_required_symbols: dict[str, str] = {}
 
         async def start(self) -> None:
             self.is_connected = True
             self.is_handshaken = True
+            self.is_protocol_ready = True
 
         async def stop(self) -> None:
             self.is_connected = False
             self.is_handshaken = False
+            self.is_protocol_ready = False
 
     monkeypatch.setattr(
         app_module, "SupabaseEngineClient",
