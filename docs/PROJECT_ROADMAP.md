@@ -161,3 +161,8 @@ PR #26 now includes the same-ID concurrency protection from the overlapping PR #
 ### Feed interruption safety update — 2026-12-07
 
 Engine PR #29 now fails closed after an upstream disconnect/unknown state when the affected symbol has prior local Tick history or active/pending orders. That symbol enters durable `RECOVERY_REQUIRED`; a reconnect, open-state update, or latest quote cannot resume it. A first-use symbol with no prior operational state remains `FEED_UNAVAILABLE` until a first durable Tick. The future Price Worker ACK/Replay phase must provide the continuity proof that clears recovery.
+
+
+### Closed-market order intake clarification — 2026-12-07
+
+All new order types (Market, Limit, Stop) are rejected at API ingress when the symbol is confirmed closed or its market state is unknown. A request accepted while open but reaching Intake after closure remains queued and is deferred without consuming an attempt until the market reopens. Existing pending orders retain their pending-margin reservation. Regression tests cover closed-market pending-order rejection and accepted-before-close deferral/reopen.

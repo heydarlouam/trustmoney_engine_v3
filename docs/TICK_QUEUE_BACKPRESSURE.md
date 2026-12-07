@@ -143,9 +143,9 @@ This does not turn liquidation into seven independent symbol operations. Liquida
 
 ## 7. Order Intake behavior
 
-Before accepting a new order or ordinary mutation for a symbol, Intake checks the symbol's processing state and pending journal count. If earlier Ticks have not drained, the request is deferred using the existing market-not-tradable deferred path; it does not consume a retry attempt. A symbol in `RECOVERY_REQUIRED` is rejected/fails closed with the explicit recovery-required response. Healthy unrelated symbols remain eligible.
+Before accepting a new order or ordinary mutation for a symbol, API ingress checks the market state and Intake checks the symbol's processing state, pending journal count, and market state again. If earlier Ticks have not drained, the request is deferred using the existing market-not-tradable deferred path; it does not consume a retry attempt. A symbol in `RECOVERY_REQUIRED` is rejected/fails closed with the explicit recovery-required response. Healthy unrelated symbols remain eligible.
 
-The gate is per symbol, not a global Engine stop.
+A confirmed closed/unknown market rejects new order submissions at ingress for all order types. If the order was accepted while open but the market closes before Intake commits it, the durable request is deferred without consuming an attempt until reopen. Existing pending orders keep their margin reservation. The gate is per symbol, not a global Engine stop.
 
 ## 8. Observability
 

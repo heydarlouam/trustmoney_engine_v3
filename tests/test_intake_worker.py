@@ -656,3 +656,58 @@ def test_pending_order_intake_waits_for_backpressured_symbol_without_consuming_a
     assert row["attempts"] == 0
     assert row["last_error"] == "market_tick_processing_unavailable"
 
+
+
+def test_pending_order_accepted_before_market_close_defers_without_attempt_until_reopen(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    market.set_market_state("XAUUSD", "closed", checked_at=now)
+    payload = {
+        "request_id": "pending-before-close",
+        "user_id": "u1",
+        "account_id": "a1",
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "limit",
+        "size": "0.10",
+        "pending_price": "1900",
+    }
+    store.accept_request(
+        payload["request_id"], "u1", "place_order", payload, now.isoformat()
+    )
+
+    deferred = asyncio.run(worker.process_batch())
+
+    assert deferred == {"claimed": 1, "completed": 0, "retried": 1}
+    assert store.list_active_orders("u1") == []
+    account = store.load_account("u1")
+    assert account is not None
+    assert account["pending_margin"] == "0"
+    with store.reader() as db:
+        row = db.execute(
+            "SELECT status,attempts,last_error FROM intake_queue WHERE request_id=?",
+            (payload["request_id"],),
+        ).fetchone()
+        assert tuple(row[:2]) == ("accepted", 0)
+        assert row["last_error"] == "market_closed_order_placement_deferred"
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+    market.set_market_state("XAUUSD", "open", checked_at=now + timedelta(seconds=10))
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE intake_queue SET next_attempt_at=? WHERE request_id=?",
+            (datetime.now(UTC).isoformat(), payload["request_id"]),
+        )
+
+    completed = asyncio.run(worker.process_batch())
+
+    assert completed == {"claimed": 1, "completed": 1, "retried": 0}
+    orders = store.list_active_orders("u1")
+    assert len(orders) == 1
+    assert orders[0]["status"] == "pending"
+    account_after = store.load_account("u1")
+    assert account_after is not None
+    assert account_after["pending_margin"] == "63.33333333"

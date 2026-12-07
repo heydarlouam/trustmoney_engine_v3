@@ -238,7 +238,7 @@ def create_app(
                         raise HTTPException(
                             status_code=409, detail="market_tick_recovery_required"
                         )
-                if intent.operation == "place_order" and intent.order_type == "market":
+                if intent.operation == "place_order":
                     status = market_state.market_status(intent.symbol or "")
                     if status == "closed":
                         raise HTTPException(status_code=409, detail="market_closed")

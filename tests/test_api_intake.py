@@ -264,6 +264,15 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
             },
             headers={"X-Worker-Token": token},
         )
+        pending_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
+                "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+                "order_type": "limit", "size": "0.01", "pending_price": "1900",
+            },
+            headers={"X-Worker-Token": token},
+        )
         assert close_response.status_code == 409, close_response.text
         assert close_response.json()["detail"] == "market_closed_manual_close_not_allowed"
         assert cancel_response.status_code == 409, cancel_response.text
@@ -272,6 +281,8 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
         assert modify_response.json()["detail"] == "market_closed_order_mutation_not_allowed"
         assert market_response.status_code == 409, market_response.text
         assert market_response.json()["detail"] == "market_closed"
+        assert pending_response.status_code == 409, pending_response.text
+        assert pending_response.json()["detail"] == "market_closed"
 
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0

@@ -231,3 +231,8 @@ Verification on final implementation head `b1fefa117e5ad2a7ccc8e05fa30b257ddc8eb
 ### Feed interruption continuity gate
 
 If an upstream disconnect/unknown state occurs for a symbol with prior Engine-local Tick history or an active/pending order, the Engine persists `RECOVERY_REQUIRED` for that symbol. A reconnect, refreshed open market state, or latest quote cannot resume processing. The symbol resumes only after the Price Worker Replay/continuity protocol proves the missing range and the explicit Engine recovery handoff is invoked. A first-use symbol with no local Tick history and no active orders remains `FEED_UNAVAILABLE` until a first durable live Tick establishes its baseline. Other symbol lanes remain independent.
+
+
+### New-order gate clarification
+
+A symbol confirmed closed rejects every new order type at API ingress, including Limit and Stop orders. A request accepted while the symbol was open but reaching Intake after the close is not rejected or consumed: it remains durably queued, consumes no retry attempt, and is processed only after the symbol is confirmed open again. Existing pending orders retain their reservation while closed.
