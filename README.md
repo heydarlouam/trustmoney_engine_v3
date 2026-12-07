@@ -122,7 +122,13 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
 See [`docs/FINANCIAL_WORKFLOW_CUTOVER.md`](docs/FINANCIAL_WORKFLOW_CUTOVER.md)
 for the migration, concurrency contract, verification scripts, and cutover steps.
 
-## Current verification
+## Historical verification snapshots
+
+The run IDs and inventory counts in this section are dated evidence from earlier
+mainline and financial-cutover checkpoints; they are not a claim about the
+current `production-readiness` HEAD. The root
+[`PRODUCTION_ROADMAP.md`](PRODUCTION_ROADMAP.md) is authoritative for current
+branch status, current migration inventory, and the latest integrated CI.
 
 Mainline baseline before the financial-removal branch:
 - Engine CI run `47570828507`: 138 tests passed, Ruff passed, Mypy passed.
@@ -156,8 +162,9 @@ Do not copy mainline baseline counts forward as branch results.
    Flutter repository/consumer code is not currently available through the
    connected GitHub repositories, so this remains an external confirmation.
 2. Complete reliable Worker/Engine Tick delivery: the Engine-local durable
-   per-symbol journal is under Draft PR #29 review, but the Price Worker still
-   needs source event IDs/sequences/epochs, durable retention, contiguous ACK,
+   per-symbol journal is integrated into `production-readiness` (PR #29 was the
+   historical implementation PR), but the Price Worker still needs source event
+   IDs/sequences/epochs, durable retention, contiguous ACK,
    replay/high-watermark handoff, and retention-gap recovery. Then run
    disconnect/reconnect and open/closed/reopen acceptance end-to-end.
 3. Complete instrument boundary/precision cases and a true concurrent race between
