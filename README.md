@@ -16,6 +16,12 @@ active orders, order intake, and synchronization outbox records.
 See [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) for the Single Engine goal,
 scope decisions, verified progress metrics, and remaining work.
 
+## Development setup
+
+See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for supported Python versions,
+locked installation with uv, local environment configuration, API startup, tests,
+and dependency vulnerability auditing.
+
 ## Architecture boundaries
 
 ```text
