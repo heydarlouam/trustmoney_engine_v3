@@ -136,6 +136,7 @@ def create_app(
                 )
             ),
             on_recovery_required=market_processor.mark_external_recovery_required,
+            on_recovery_pending=market_processor.mark_external_recovery_pending,
         )
         if price_feed_url.strip()
         else None
@@ -275,7 +276,7 @@ def create_app(
                     symbol_state = market_processor.symbol_states.get(
                         intent.symbol or "", "RECOVERY_REQUIRED"
                     )
-                    if symbol_state == "RECOVERY_REQUIRED":
+                    if symbol_state in {"RECOVERY_REQUIRED", "RECOVERY_PENDING"}:
                         raise HTTPException(
                             status_code=409, detail="market_tick_recovery_required"
                         )
