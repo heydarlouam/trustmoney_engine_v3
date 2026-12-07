@@ -1,5 +1,7 @@
 # Supabase applied state — `trustmoney_tm`
 
+> **Historical snapshot warning:** the catalog and migration inventory below were captured on 2026-12-06. They are not the current audited catalog. The current roadmap records the later 2026-12-07 inventory (33 registered migrations, 17 tracked SQL sources, 16 original historical sources still missing). Re-run a read-only live catalog audit before relying on counts or migration status.
+
 Project ref: `jjzrgbbobhpjjduegeal`  
 Region: `ap-southeast-2`  
 Postgres: `17.12`  
@@ -57,14 +59,16 @@ Migrations 26–28 add/harden only the service_role-only `engine_apply_financial
 ## Current contract
 
 - `engine_bootstrap_account_v1` returns the profile, account, open/pending orders,
-  unresolved financial events, and trading eligibility in one snapshot.
+  and trading eligibility. A legacy unresolved-financial-events compatibility
+  field may be present but is ignored by current Engine code.
 - `sync_engine_order_result_v1` handles placement, pending modification,
   protection modification, cancel, close, and pending rejection.
 - `sync_engine_pending_fill_v1` synchronizes pending-to-open fills.
 - `sync_engine_liquidation_result_v1` persists account-wide liquidation atomically.
 - `order_events` and `liquidation_events` are completed Engine-to-Supabase
   synchronization receipts, not inbound work queues.
-- `financial_events` is the Supabase-to-Engine financial queue.
+- `financial_events` is an internal Supabase audit/idempotency/result ledger;
+  the current Engine does not poll or consume it.
 - Public user/admin wrappers are SECURITY INVOKER; private implementations
   perform authorization checks; Engine delivery/sync RPCs are service_role-only.
 - Liquidation sync payloads can retain quote provenance in the existing
