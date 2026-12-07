@@ -513,17 +513,19 @@ class AccountMarketProcessor:
                             )
                             continue
                         if pending_count > 0:
-                            await self._mark_symbol_recovery_required(
-                                symbol,
-                                "recovery_pending_tick_journal_gap",
-                                datetime.now(UTC).isoformat(),
-                            )
+                            # A Tick may be appended after the second journal read
+                            # but before this count. Re-read the authoritative journal
+                            # before declaring a sequence gap.
+                            wakeup.set()
+                            await asyncio.sleep(0)
                             continue
                     elif (
                         self._symbol_states[symbol] in {"BACKPRESSURED", "REPLAYING"}
                         and pending_count == 0
                     ):
                         self._symbol_states[symbol] = "LIVE"
+                    if self._stopping:
+                        break
                     await wakeup.wait()
                     continue
             sequence, quote, event_market_state = event

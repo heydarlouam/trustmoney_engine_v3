@@ -123,9 +123,8 @@ RPC only in a separate reviewed migration.
 - Recovery fails closed on order/margin/version mismatches, malformed state,
   non-liquidation negative balances, and external balance changes racing a
   queued liquidation. It does not change order request IDs or Supabase schema.
-- Latest Engine CI on head `7b58c18b04537fb6c3ad93fd3de623f792d338e2`
-  passed 158 tests, Ruff, and Mypy (run `47703335742`; PR CI
-  `47703340891` also passed).
+- Final reviewed recovery comparator checks every persisted `Order` dataclass field, including realized PnL, exit price, terminal reasons, and fill/close timestamps. Seven regression cases prove mismatches fail closed.
+- Latest Engine CI on head `1f7a96b294b02e13fd7d3b7a56428c42e806d211` passed **165 tests**, Ruff, and Mypy (run `47735987788`).
 - Dedicated GitHub Actions live integration run `47703335738` passed against
   `trustmoney_tm`. It used the real PostgREST HTTP API, production
   `SupabaseEngineClient`, production `OutboxDispatcher`, and a real temporary
