@@ -55,6 +55,7 @@ class AccountMarketProcessor:
         self._pending_ticks = 0
         self._symbol_states = {symbol: "LIVE" for symbol in self._symbols}
         self._pending_recovery_reasons: dict[str, str] = {}
+        self._recovery_finalization_requested: set[str] = set()
         self._symbol_metrics = {
             symbol: {
                 "processed_ticks": 0,
@@ -141,6 +142,7 @@ class AccountMarketProcessor:
         self, symbol: str, reason: str, occurred_at: str
     ) -> None:
         self._pending_recovery_reasons.pop(symbol, None)
+        self._recovery_finalization_requested.discard(symbol)
         self._symbol_states[symbol] = "RECOVERY_REQUIRED"
         self._last_error = reason
         self._coherent_snapshot_pending = True
@@ -304,6 +306,7 @@ class AccountMarketProcessor:
             await asyncio.to_thread(
                 self.store.clear_market_tick_recovery, symbol
             )
+            self._recovery_finalization_requested.discard(symbol)
         self._pending_recovery_reasons[symbol] = reason
         self._symbol_states[symbol] = "RECOVERY_PENDING"
         self._wakeups[symbol].set()
@@ -320,6 +323,7 @@ class AccountMarketProcessor:
         if current_state == "RECOVERY_REQUIRED":
             return
         self._pending_recovery_reasons[symbol] = reason
+        self._recovery_finalization_requested.add(symbol)
         pending = await asyncio.to_thread(
             self.store.pending_market_tick_count, symbol
         )
@@ -376,6 +380,7 @@ class AccountMarketProcessor:
             raise ValueError("unsupported_market_tick_symbol")
         await asyncio.to_thread(self.store.clear_market_tick_recovery, symbol)
         self._pending_recovery_reasons.pop(symbol, None)
+        self._recovery_finalization_requested.discard(symbol)
         pending = await asyncio.to_thread(
             self.store.pending_market_tick_count, symbol
         )
@@ -487,7 +492,10 @@ class AccountMarketProcessor:
                     pending_count = await asyncio.to_thread(
                         self.store.pending_market_tick_count, symbol
                     )
-                    if self._symbol_states[symbol] == "RECOVERY_PENDING":
+                    if (
+                        self._symbol_states[symbol] == "RECOVERY_PENDING"
+                        and symbol in self._recovery_finalization_requested
+                    ):
                         reason = self._pending_recovery_reasons.get(symbol)
                         if pending_count == 0 and reason is not None:
                             await self._mark_symbol_recovery_required(
@@ -555,9 +563,12 @@ class AccountMarketProcessor:
                     self.store.pending_market_tick_count, symbol
                 )
                 if remaining_symbol_ticks == 0:
-                    if self._symbol_states[symbol] == "RECOVERY_PENDING":
+                    if (
+                        self._symbol_states[symbol] == "RECOVERY_PENDING"
+                        and symbol in self._recovery_finalization_requested
+                    ):
                         wakeup.set()
-                    else:
+                    elif self._symbol_states[symbol] != "RECOVERY_PENDING":
                         self._symbol_states[symbol] = "LIVE"
                 elif self._symbol_states[symbol] not in {
                     "REPLAYING", "RECOVERY_PENDING"
