@@ -158,9 +158,29 @@ authorized for this metadata.
    SL/TP deferral, gap execution at first live price, mixed open/closed symbols,
    manual-close rejection, and account-wide liquidation with price provenance.
 
-The live disconnect/reconnect test is currently gated by the missing
-`PRICE_WORKER_TEST_TOKEN` GitHub Actions secret. Do not claim outage acceptance
-until that test is enabled and passes.
+### Disconnect/reconnect evidence — two distinct test scopes
+
+- **Controlled local Worker + Engine integration: PASSED.** Engine workflow run
+  [47675679509](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47675679509)
+  completed successfully. Its job log contains both
+  `ENGINE_FEED_DISCONNECT_INVALIDATION_PASS` and
+  `ENGINE_FEED_RECONNECT_PASS`. The workflow starts a local Worker with a
+  dedicated local test token; it does not require the repository secret and
+  does not interrupt the deployed Worker.
+- **Deployed Worker mixed-market smoke: PASSED, outage injection SKIPPED.**
+  Run [47675679527](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47675679527)
+  verified the deployed Worker/Engine mixed-market stream and sustained
+  readiness, but its log explicitly reports
+  `ENGINE_FEED_DISCONNECT_TEST_SKIPPED` because
+  `PRICE_WORKER_TEST_TOKEN` was not configured for that run.
+
+Therefore the local disconnect/reconnect behavior is accepted, but a controlled
+disconnect/reconnect against the deployed Worker is **not** accepted. The
+`price-feed-live-smoke.yml` workflow passes the optional repository secret to
+the smoke script; when absent, the script deliberately skips the protected
+`/admin/test-disconnect` step. Do not treat the successful mixed-market live
+smoke as proof of deployed outage recovery. No secret was inspected, changed,
+or added during this audit.
 
 
 ## Closed-market account reservation and liquidation
