@@ -1,6 +1,6 @@
 # A4 — Engine documentation audit
 
-**Status:** Documentation reconciliation implemented; final CI acceptance pending.  
+**Status:** Documentation reconciliation implemented; exact-HEAD CI is the required closure gate.  
 **Branch:** `production-readiness`  
 **Audited HEAD before this report update:** `dc289a733446de03666773720514925f72ac58e5`  
 **Scope:** Documentation-only changes. No Engine source, tests, SQL migration, Supabase state, Worker, secret, deployment, or PR merge was changed.
@@ -110,8 +110,10 @@ part of A4. No merge to `main` was performed.
 ## Verification
 
 - Documentation changes are committed on `production-readiness`.
-- Final Engine CI acceptance has **not yet been run on the final A4 bookkeeping
-  HEAD**. A4 must remain open until the exact latest HEAD receives a successful
-  required CI run and the SHA/run are recorded here and in the roadmap.
+- **Closure rule:** verify the push-triggered Engine CI attached to the exact
+  latest A4 bookkeeping HEAD. All required quality-matrix jobs and the dependency
+  audit must finish successfully; a cancelled, skipped, queued, or failed run is
+  not acceptance. Use the exact branch HEAD and its associated Actions run as
+  the acceptance evidence. The roadmap remains the authoritative phase tracker.
 - No code, dependency, migration, Supabase schema/data, Cloudflare Worker,
   GitHub secret, production deployment, or `main` branch change was made.
