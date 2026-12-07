@@ -10,6 +10,8 @@ Related repositories:
 
 > This is the cross-repository release checklist. Update this file after every completed phase with its PR/commit, test evidence, deployment evidence (if applicable), remaining blockers, and the next step. A green unit-test run alone does not close an integration or Production gate.
 
+> **Current branch status (2026-12-07):** This roadmap was extended for the active Engine branch `production-readiness`. Engine PRs #24, #25, #26, #28 and #29 are merged into that branch (not into `main`). PR #30 is still Draft and awaits live Price Worker acceptance. PR #23 is documentation-only and must be reconciled against the merged code before any transfer. The earlier dashboard and milestone sections below contain historical snapshots from before the branch transfer; use the branch-specific execution plan in Section 16 as the current checklist and correct historical entries as each phase is completed. No Production deployment is approved by this document.
+
 ## Status legend
 
 - [x] Verified complete for the stated scope.
