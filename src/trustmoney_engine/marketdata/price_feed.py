@@ -436,6 +436,8 @@ class PriceFeedClient:
             return False
         if message_type != "tick":
             return False
+        if self._require_protocol_v1:
+            raise PriceFeedPayloadError("legacy_tick_not_allowed_for_protocol_v1")
         try:
             if payload.get("marketState") == "closed":
                 quote = parse_tick_payload(payload, allow_closed=True)
