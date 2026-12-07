@@ -26,7 +26,7 @@
 | برنچ فعال Engine | `production-readiness` |
 | PRهای Engine #24، #25، #26، #28 و #29 | [x] در برنچ فعال ادغام شده‌اند |
 | CI جداگانه Head این PRها | [x] موفق گزارش شده |
-| CI یکپارچه روی HEAD نهایی برنچ | [ ] باید اجرا و ثبت شود |
+| CI یکپارچه روی HEAD نهایی برنچ | [x] موفق روی SHA `44401bdf62b4c3409c063bfeed09aba3a833bbae` |
 | Engine ↔ Price Worker protocol v1 | [ ] پذیرش زنده باقی مانده |
 | Order Worker | [ ] پیکربندی و پذیرش زنده باقی مانده |
 | Flutter integration | [ ] کد Flutter هنوز در این بررسی ممیزی نشده |
@@ -76,15 +76,15 @@
 
 ### بسته A2 — CI یکپارچه
 
-**یادداشت ممیزی 2026-12-07:** گزارش فقط‌خواندنی در `docs/A2_CI_AUDIT_REPORT.md` ثبت شد. HEAD ممیزی‌شده `e3b5a5f0ad21f81dadd90456f4e7c74d17129362` هیچ Run ثبت‌شده Engine CI برای رویدادهای push یا pull_request ندارد. آخرین Run موفق موجود روی این شاخه مربوط به SHA قدیمی `7221795c581cbdd4eef24ca6c3dac675815c523e` است؛ بین آن و HEAD فعلی 19 Commit و تغییرات کد/تست وجود دارد. Workflow اصلی پیش از اصلاح Push را فقط برای main فعال می‌کرد؛ workflow_dispatch از قبل فعال بود. شاخه production-readiness به Push trigger اضافه شد. بنابراین A2 باز می‌ماند و سبز بودن Run قدیمی به HEAD فعلی تعمیم داده نمی‌شود.
+**نتیجه نهایی A2 — 2026-12-07:** اصلاح Trigger در Commit `2ac214628255952569bc63bd340ba61961e61306` ثبت شد. اجرای CI روی آخرین HEAD یعنی `44401bdf62b4c3409c063bfeed09aba3a833bbae` با Run [47758643621](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47758643621) با نتیجه `success` پایان یافت. مراحل نصب وابستگی‌ها، `pytest`، `ruff check .` و `mypy src` همگی موفق بودند. بنابراین Gate اجباری Engine CI برای A2 پاس شده است.
 
-- [ ] CI کامل روی HEAD فعلی `production-readiness` اجرا شود.
-- [ ] نتیجه Unit، Integration، Ruff و Mypy جداگانه ثبت شود.
-- [ ] Workflowهای نیازمند Supabase/PostgREST یا Secret مشخص شوند؛ Skip به‌عنوان Pass گزارش نشود.
-- [ ] خطاهای CI برطرف یا با دلیل و ریسک ثبت شوند.
+- [x] CI کامل روی HEAD نهایی `production-readiness` اجرا شد.
+- [x] نتیجه pytest، Ruff و Mypy جداگانه بررسی و موفق ثبت شد.
+- [x] Workflowهای وابسته به Supabase/Worker و Secretها شناسایی شدند؛ اجرای زنده آن‌ها جزو این Gate نبوده و Pass فرض نشده است.
+- [x] Workflow اصلی فقط برای اضافه‌شدن Push روی `production-readiness` اصلاح شد؛ `pull_request` و `workflow_dispatch` حفظ شدند.
 
-**تست/پذیرش بسته:** تمام Gateهای اجباری CI روی همان SHA موفق؛ هیچ تست Skip مبهم باقی نماند.  
-**خروجی:** لینک Run، SHA تست‌شده و خلاصه Passed/Failed/Skipped.
+**تست/پذیرش بسته:** CI اجباری روی SHA دقیق HEAD موفق؛ مراحل اجباری Skip نشده‌اند. Workflowهای Live Integration جداگانه در بسته‌های اتصال مربوطه بررسی خواهند شد.  
+**خروجی:** [Run موفق 47758643621](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47758643621)، SHA `44401bdf62b4c3409c063bfeed09aba3a833bbae`، نتیجه Passed برای نصب، pytest، Ruff و Mypy.
 
 ### بسته A3 — نصب تمیز و تکرارپذیری توسعه
 - [ ] نصب وابستگی‌ها از محیط تمیز با نسخه Python پشتیبانی‌شده انجام شود.
@@ -486,5 +486,7 @@
 | 2026-12-07 | انتقال و تثبیت توسعه Engine روی برنچ `production-readiness`؛ ادغام PRهای #24، #25، #26، #28 و #29 در همان برنچ |
 | 2026-12-07 | بازنویسی فارسی نقشه راه و تفکیک وضعیت انجام‌شده از کارهای باز |
 | 2026-12-07 | تبدیل کارهای بزرگ به گروه‌ها و بسته‌های کوچک ۳ تا ۴ کاری، همراه با تست پذیرش و خروجی مشخص برای هر بسته |
+| 2026-12-07 | تکمیل بسته A2 پس از موفقیت Engine CI روی HEAD نهایی؛ Run `47758643621`، همه Gateهای کیفیت موفق |
 
 **قانون نهایی:** هر بار فقط یک بسته را اجرا می‌کنیم. همان بسته را تا پایان پیاده‌سازی، تست، اصلاح، مستندسازی و گزارش کامل می‌کنیم. بعد از تأیید نتیجه، تیک کارها و تیک بسته ثبت می‌شود و سپس به بسته بعدی می‌رویم.
+
