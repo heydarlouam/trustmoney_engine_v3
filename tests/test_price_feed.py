@@ -118,6 +118,7 @@ def test_market_readiness_requires_transport_handshake_and_fresh_open_market() -
         "stale_symbols": [],
         "closed_symbols": [],
         "unknown_market_state_symbols": [],
+        "recovery_required_symbols": [],
     }
 
 
