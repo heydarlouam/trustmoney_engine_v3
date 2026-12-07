@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Final, cast
+from typing import Final, Protocol, cast
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
@@ -27,6 +27,10 @@ EXPECTED_PROVIDER: Final[str] = "BiQuote"
 
 class PriceFeedPayloadError(ValueError):
     """A worker message does not match the documented price-feed contract."""
+
+
+class _WebSocketSender(Protocol):
+    async def send(self, data: str) -> None: ...
 
 
 def _integer(value: object, field: str, *, minimum: int = 0) -> int:
@@ -178,6 +182,7 @@ class PriceFeedClient:
         self._pending_callbacks: list[Awaitable[object]] = []
         self._pending_acks: list[dict[str, object]] = []
         self._resume_requested = False
+        self._resume_state_symbols: set[str] = set()
         self._replay_complete_symbols: set[str] = set()
         self._recovery_required_symbols: dict[str, str] = {}
         self._task: asyncio.Task[None] | None = None
@@ -205,7 +210,11 @@ class PriceFeedClient:
         if not self._require_protocol_v1:
             return self._handshaken
         resolved = self._replay_complete_symbols | set(self._recovery_required_symbols)
-        return self._handshaken and resolved == set(SUPPORTED_SYMBOLS)
+        return (
+            self._handshaken
+            and self._resume_state_symbols == set(SUPPORTED_SYMBOLS)
+            and resolved == set(SUPPORTED_SYMBOLS)
+        )
 
     @property
     def recovery_required_symbols(self) -> dict[str, str]:
@@ -238,6 +247,7 @@ class PriceFeedClient:
         self._connected = False
         self._handshaken = False
         self._feed_status = "disconnected"
+        self._resume_state_symbols.clear()
         self._replay_complete_symbols.clear()
         self._pending_acks.clear()
         self._resume_requested = False
@@ -318,6 +328,7 @@ class PriceFeedClient:
                             extra={"symbol": symbol},
                         )
             self._handshaken = True
+            self._resume_state_symbols.clear()
             self._replay_complete_symbols.clear()
             self._recovery_required_symbols.clear()
             self._resume_requested = self._require_protocol_v1
@@ -325,6 +336,7 @@ class PriceFeedClient:
         if message_type == "resume_required":
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_resume_protocol_version")
+            self._resume_state_symbols.clear()
             self._replay_complete_symbols.clear()
             self._resume_requested = True
             return False
@@ -340,6 +352,7 @@ class PriceFeedClient:
             _integer(payload.get("streamEpoch"), "resume_stream_epoch")
             if not isinstance(payload.get("recoveryRequired"), bool):
                 raise PriceFeedPayloadError("resume_recovery_state_invalid")
+            self._resume_state_symbols.add(symbol)
             return False
         if message_type == "replay_complete":
             if payload.get("protocolVersion") != 1:
@@ -350,6 +363,8 @@ class PriceFeedClient:
             _integer(payload.get("highWatermark"), "replay_high_watermark")
             if not isinstance(payload.get("recoveryRequired"), bool):
                 raise PriceFeedPayloadError("replay_recovery_state_invalid")
+            if symbol not in self._resume_state_symbols:
+                raise PriceFeedPayloadError("replay_complete_before_resume_state")
             self._replay_complete_symbols.add(symbol)
             return False
         if message_type == "recovery_required":
@@ -539,7 +554,7 @@ class PriceFeedClient:
         if first_error is not None:
             raise first_error
 
-    async def _send_protocol_messages(self, websocket: object) -> None:
+    async def _send_protocol_messages(self, websocket: _WebSocketSender) -> None:
         if self._resume_requested:
             cursors = self._source_cursors()
             if set(cursors) != set(SUPPORTED_SYMBOLS):
@@ -602,6 +617,7 @@ class PriceFeedClient:
                 self._connected = False
                 self._handshaken = False
                 self._feed_status = "disconnected"
+                self._resume_state_symbols.clear()
                 self._replay_complete_symbols.clear()
                 self._pending_acks.clear()
                 self._resume_requested = False
