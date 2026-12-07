@@ -1,0 +1,59 @@
+# Engine Price Feed Protocol v1
+
+Status: Engine-side protocol-v1 client and durable source-cursor integration implemented on `feat/engine-price-feed-protocol-v1`. CI and cross-service acceptance are pending. This branch is stacked on Draft PR #29 and must not be merged independently of that Engine Tick journal.
+
+## 1. Connection and authentication
+
+- Engine connects to the Worker `/ws` endpoint using `Authorization: Bearer <TM_PRICE_FEED_TOKEN>`.
+- The token is configuration only; it is not logged or persisted in SQLite.
+- The Worker token must be at least 32 characters. Missing/short configuration fails closed; the Engine does not establish an unauthenticated protocol-v1 connection.
+- The first Worker message must identify `trustmoney-price-hub`, `BiQuote`, and `protocolVersion: 1`.
+- Legacy `tick` frames are not accepted as a protocol-v1 connection. The Worker and Engine must be upgraded together.
+
+## 2. Durable resume cursor
+
+SQLite stores one source cursor per symbol in `market_source_cursors`:
+
+- `sequence`: highest contiguous Worker source sequence durably appended to the Engine Tick journal.
+- `stream_epoch`: epoch attached to that source event.
+- `event_id`: stable Worker event identity.
+- `payload_hash`: SHA-256 of the stable source payload (excluding Engine-local receive time), preventing changed-payload reuse of an already accepted identity.
+
+On every authenticated connection, Engine sends a `resume` message containing all seven symbols. A first-use symbol sends sequence/epoch zero. The cursor is read from the same SQLite database that stores the Tick journal.
+
+## 3. Tick append and ACK
+
+For every `tick_event`:
+
+1. Validate protocol version, symbol, event ID, source sequence/epoch, bid/ask/mid, source and timestamps.
+2. Require the next contiguous source sequence. Reject gaps, sequence reuse with a different identity/payload, and epoch regression.
+3. In one SQLite transaction, append the exact Decimal Tick to `market_tick_events`, advance the local Tick cursor, and advance `market_source_cursors`.
+4. Only after that transaction succeeds does the client enqueue and send the Worker ACK.
+5. Exact duplicate delivery is idempotent: no second local Tick is created, but the already durable source identity may be ACKed again.
+6. If durable append fails or continuity is inconsistent, do not ACK; persist per-symbol `RECOVERY_REQUIRED` and fail closed.
+
+The ACK boundary is durable Engine SQLite append, not completion of trading evaluation. Local Tick processing remains at-least-once as documented in `TICK_QUEUE_BACKPRESSURE.md`.
+
+## 4. Replay and readiness
+
+- The Engine tracks `resume_state` for all seven symbols.
+- Each symbol must reach either `replay_complete` or an explicit `recovery_required` state before the protocol handshake is considered resolved.
+- `resume_required` invalidates the previous resume/replay completion set and sends the current durable source cursors again.
+- A symbol reported `recovery_required` is persisted in the Engine's existing local recovery marker and remains blocked. No automatic clear is performed by reconnect, market-open state, or latest quote.
+- Other symbols remain independently eligible after their own replay/recovery state is resolved. A symbol with an unprovable gap is not treated as healthy merely because other symbols are ready.
+- Market readiness waits for the protocol handshake and the per-symbol resume/replay result, in addition to the existing market-state and fresh-quote checks.
+
+## 5. Closed-market and interruption handling
+
+A Worker `tick_event` is an event accepted while its market was open. If it is replayed after the Engine has observed a later close/disconnect, the Engine still appends it with arrival-time `market_state=open`; it does not rewrite a valid pre-close event as a closed-market execution quote. Current closed-market state continues to gate new order mutations and execution.
+
+If the symbol is already locally `RECOVERY_REQUIRED`, retained Worker events may still be durably appended and ACKed so source continuity is not lost again. The local processing lane remains blocked by its recovery marker; those retained rows are not executed until an explicitly verified recovery handoff is performed. This is intentionally fail-closed.
+
+## 6. Verification and deployment boundary
+
+- Engine unit tests cover protocol parsing, authenticated-version handshake behavior, resume cursor construction, ACK-after-callback ordering, source sequence continuity, stream epoch progression, duplicate delivery, changed-payload rejection, SQLite restart persistence, and durable replay append while a symbol is recovery-blocked.
+- CI evidence: pending.
+- Worker protocol implementation is in Price Worker Draft PR #4. It has not been merged or deployed.
+- Live Cloudflare Durable Object tests are still required; Node SQLite tests are not represented as a live Durable Object acceptance.
+- Engine and Worker protocol-v1 changes must be reviewed together. Do not deploy the Worker before this compatible Engine branch is integrated and the live replay/ACK/disconnect tests pass.
+- No Supabase schema/data change, Worker deployment, Engine deployment, or multi-Engine routing is included in this phase.

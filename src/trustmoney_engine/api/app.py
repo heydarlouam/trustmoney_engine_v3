@@ -91,6 +91,7 @@ def create_app(
     worker_token: str,
     *,
     price_feed_url: str = "",
+    price_feed_token: str = "",
     price_staleness_seconds: float = 5.0,
     price_startup_timeout_seconds: float = 15.0,
     max_concurrent_accounts: int = 16,
@@ -124,6 +125,18 @@ def create_app(
             market_state,
             on_quote=market_processor.notify_quote,
             on_market_state=market_processor.notify_market_state,
+            price_feed_token=price_feed_token,
+            source_cursors=store.market_source_cursors,
+            on_tick_event=lambda quote, event_id, sequence, stream_epoch: (
+                market_processor.notify_quote(
+                    quote,
+                    source_event_id=event_id,
+                    source_sequence=sequence,
+                    source_stream_epoch=stream_epoch,
+                )
+            ),
+            on_recovery_required=market_processor.mark_external_recovery_required,
+            on_recovery_pending=market_processor.mark_external_recovery_pending,
         )
         if price_feed_url.strip()
         else None
@@ -141,6 +154,7 @@ def create_app(
                 price_client is not None
                 and price_client.is_connected
                 and price_client.is_handshaken
+                and price_client.is_protocol_ready
             ),
             max_concurrency=max_concurrent_accounts,
             symbol_processing_state=lambda symbol: market_processor.symbol_states.get(
@@ -185,7 +199,11 @@ def create_app(
                 await price_client.start()
                 deadline = asyncio.get_running_loop().time() + price_startup_timeout_seconds
                 while asyncio.get_running_loop().time() < deadline:
-                    report = market_readiness(market_state, price_client)
+                    report = market_readiness(
+                        market_state,
+                        price_client,
+                        symbol_processing_states=market_processor.symbol_states,
+                    )
                     if report["ready"] is True:
                         break
                     await asyncio.sleep(0.1)
@@ -222,7 +240,11 @@ def create_app(
 
     @app.get("/ready")
     def readiness(response: Response) -> dict[str, object]:
-        report = market_readiness(market_state, price_client)
+        report = market_readiness(
+            market_state,
+            price_client,
+            symbol_processing_states=market_processor.symbol_states,
+        )
         report["tick_processing"] = market_processor.metrics
         report["symbol_processing_states"] = market_processor.symbol_states
         report["symbol_tick_metrics"] = market_processor.symbol_metrics
@@ -262,7 +284,7 @@ def create_app(
                     symbol_state = market_processor.symbol_states.get(
                         intent.symbol or "", "RECOVERY_REQUIRED"
                     )
-                    if symbol_state == "RECOVERY_REQUIRED":
+                    if symbol_state in {"RECOVERY_REQUIRED", "RECOVERY_PENDING"}:
                         raise HTTPException(
                             status_code=409, detail="market_tick_recovery_required"
                         )
@@ -286,7 +308,7 @@ def create_app(
                         order_symbol = str(raw_order.get("symbol", ""))
                         if market_processor.symbol_states.get(
                             order_symbol, "RECOVERY_REQUIRED"
-                        ) == "RECOVERY_REQUIRED":
+                        ) in {"RECOVERY_REQUIRED", "RECOVERY_PENDING"}:
                             raise HTTPException(
                                 status_code=409,
                                 detail="market_tick_processing_unavailable_order_mutation_not_allowed",

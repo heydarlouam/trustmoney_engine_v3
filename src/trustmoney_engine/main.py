@@ -6,6 +6,7 @@ app = create_app(
     settings.database_path,
     settings.engine_worker_token,
     price_feed_url=settings.price_feed_ws_url,
+    price_feed_token=settings.price_feed_token,
     price_staleness_seconds=settings.price_staleness_seconds,
     price_startup_timeout_seconds=settings.price_startup_timeout_seconds,
     max_concurrent_accounts=settings.max_concurrent_accounts,
