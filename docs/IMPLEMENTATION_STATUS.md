@@ -2,7 +2,7 @@
 
 Last verified: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/account-snapshot-reconciliation` (stacked Draft PR #25; based on Draft PR #24; not merged or deployed)  
+Current branch: `fix/order-idempotency-replay` (stacked Draft PR #26; based on Draft PR #25 and Draft PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
 
 ## Current status — financial cutover review branch (2026-12-06)
@@ -52,6 +52,20 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - The Supabase engine_bootstrap_account_v1 definition was inspected read-only to confirm its account and active-order fields satisfy the validation contract. No live reconciliation mutation test was run in this phase; automated tests use the real SQLite store and a deterministic bootstrap client.
 - No Supabase schema, migration, production row, SQLite schema, Cloudflare Worker, or deployment was changed.
 - Draft PR #25 is prepared on fix/account-snapshot-reconciliation, stacked on Draft PR #24. Neither PR is merged; no deployment or Production change was made.
+
+
+## Current workstream — Order request idempotency replay hardening (2026-12-07)
+
+- Audited the existing request-receipt, Intake, Outbox, Supabase order-intent, and order-sync idempotency paths. The existing durable request_id uniqueness and exact-payload conflict checks remain authoritative; no replacement idempotency mechanism or schema change was introduced.
+- Fixed API replay ordering: an already accepted request is recognized before current market-state/worker-readiness checks, then the original stored acceptance response is replayed. The existing `accept_request` transaction still rejects a reused request ID with a different user, operation, or payload.
+- Fixed duplicate place-order registration: the API now reads the durable local `order_intent_state` and calls `engine_register_order_intent_v1` only while registration is unconfirmed (state 0). Registered (state 1) and rejected (state 2) requests are not registered again by an ordinary client replay.
+- A failed registration whose result was ambiguous remains state 0, so a client retry safely repeats the same Supabase RPC. The RPC itself is already idempotent for the same request/payload. Explicit failed-intake retry resets the local registration state to 0 and retains the intended retry path.
+- Added SQLiteStore read-only accessors for durable receipt existence and order-intent registration state. No table or column was added.
+- Added API regression coverage for replay after market closure, no duplicate registration after a successful reservation, no resurrection of a locally rejected/failed intent, request-ID payload mismatch rejection, and retry after an ambiguous registration timeout. The Intake worker test also replays an already committed request and proves it does not apply the account/order transition or create another Outbox row.
+- GitHub Actions Engine CI on final code commit `09e3d741ee22aedf9d1f1e3aedbecd46c2199aab` passed **166 tests**, Ruff, and Mypy (push run `47706941708`; PR run `47706947088`).
+- Existing live PostgREST integration run `47644175627` verified exact replay of `engine_register_order_intent_v1` and `sync_engine_order_result_v1`; this phase did not repeat a live mutating Supabase test because no Supabase RPC/schema code changed.
+- No Supabase schema, migration, production row, SQLite schema, Cloudflare Worker, or deployment was changed.
+- Draft PR #26 is stacked on Draft PR #25, which is stacked on Draft PR #24. All remain unmerged and undeployed.
 
 The historical implementation notes below describe the system at their recorded checkpoints. They are retained for audit history and are not the current financial architecture.
 

@@ -245,3 +245,309 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
 
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0
+
+
+def test_duplicate_order_request_replays_receipt_without_reregistering_or_market_gate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "x" * 40
+    body = {
+        "request_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "account_id": str(uuid4()),
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "market",
+        "size": "0.01",
+    }
+
+    class CountingSupabase:
+        def __init__(self) -> None:
+            self.register_calls = 0
+
+        async def register_order_intent(
+            self, _payload: dict[str, object]
+        ) -> dict[str, object]:
+            self.register_calls += 1
+            return {"status": "pending", "idempotent": self.register_calls > 1}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    fake = CountingSupabase()
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: fake
+    )
+    app = create_app(
+        tmp_path / "idempotent.sqlite3",
+        token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    headers = {"X-Worker-Token": token}
+
+    with TestClient(app) as client:
+        app.state.market_state.set_market_state(
+            "XAUUSD", "open", checked_at=datetime.now(UTC)
+        )
+        first = client.post("/internal/v1/order-intents", json=body, headers=headers)
+        assert first.status_code == 202, first.text
+        assert fake.register_calls == 1
+
+        # The market may close after acceptance; a retry must replay the
+        # original acceptance instead of applying current-state validation.
+        app.state.market_state.set_market_state(
+            "XAUUSD", "closed", checked_at=datetime.now(UTC)
+        )
+        replay = client.post("/internal/v1/order-intents", json=body, headers=headers)
+        assert replay.status_code == 202, replay.text
+        assert replay.json() == first.json()
+        assert fake.register_calls == 1
+
+        # A previously rejected local intent must not be resurrected by an
+        # API replay. Only the explicit failed-intake retry path may re-register.
+        store = SQLiteStore(tmp_path / "idempotent.sqlite3")
+        with store.transaction() as db:
+            db.execute(
+                """UPDATE intake_queue SET status='failed',order_intent_state=2
+                   WHERE request_id=?""",
+                (body["request_id"],),
+            )
+        rejected_replay = client.post(
+            "/internal/v1/order-intents", json=body, headers=headers
+        )
+        assert rejected_replay.status_code == 202, rejected_replay.text
+        assert rejected_replay.json() == first.json()
+        assert fake.register_calls == 1
+
+        changed = {**body, "size": "0.02"}
+        conflict = client.post(
+            "/internal/v1/order-intents", json=changed, headers=headers
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"] == "request_id_reused_with_different_payload"
+        assert fake.register_calls == 1
+
+    with SQLiteStore(tmp_path / "idempotent.sqlite3").reader() as db:
+        assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
+
+
+def test_duplicate_order_request_retries_only_an_unconfirmed_intent_registration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "x" * 40
+    body = {
+        "request_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "account_id": str(uuid4()),
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "market",
+        "size": "0.01",
+    }
+
+    class FlakySupabase:
+        def __init__(self) -> None:
+            self.register_calls = 0
+
+        async def register_order_intent(
+            self, _payload: dict[str, object]
+        ) -> dict[str, object]:
+            self.register_calls += 1
+            if self.register_calls == 1:
+                raise TimeoutError("simulated registration timeout")
+            return {"status": "pending", "idempotent": True}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    fake = FlakySupabase()
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: fake
+    )
+    app = create_app(
+        tmp_path / "registration-retry.sqlite3",
+        token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    headers = {"X-Worker-Token": token}
+
+    with TestClient(app) as client:
+        app.state.market_state.set_market_state(
+            "XAUUSD", "open", checked_at=datetime.now(UTC)
+        )
+        first = client.post("/internal/v1/order-intents", json=body, headers=headers)
+        assert first.status_code == 503
+        assert fake.register_calls == 1
+
+        app.state.market_state.set_market_state(
+            "XAUUSD", "closed", checked_at=datetime.now(UTC)
+        )
+        replay = client.post("/internal/v1/order-intents", json=body, headers=headers)
+        assert replay.status_code == 202, replay.text
+        assert fake.register_calls == 2
+
+        store = SQLiteStore(tmp_path / "registration-retry.sqlite3")
+        assert store.order_intent_registration_state(body["request_id"]) == 1
+        with store.reader() as db:
+            assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
+            assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_same_request_retries_serialize_registration_and_preserve_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    import httpx
+
+    token = "x" * 40
+    database = tmp_path / "concurrent-idempotency.sqlite3"
+    register_calls = 0
+
+    class FlakySupabase:
+        async def register_order_intent(
+            self, _payload: dict[str, object]
+        ) -> dict[str, object]:
+            nonlocal register_calls
+            register_calls += 1
+            await asyncio.sleep(0.02)
+            if register_calls == 1:
+                raise TimeoutError("simulated ambiguous registration timeout")
+            return {"status": "pending", "idempotent": True}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    fake = FlakySupabase()
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: fake
+    )
+    app = create_app(
+        database,
+        token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    body = {
+        "request_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "account_id": str(uuid4()),
+        "operation": "place_order",
+        "symbol": "XAUUSD",
+        "side": "buy",
+        "order_type": "market",
+        "size": "0.01",
+    }
+
+    async with app.router.lifespan_context(app):
+        app.state.market_state.set_market_state(
+            "XAUUSD", "open", checked_at=datetime.now(UTC)
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://engine") as client:
+            responses = await asyncio.gather(*(
+                client.post(
+                    "/internal/v1/order-intents",
+                    json=body,
+                    headers={"X-Worker-Token": token},
+                )
+                for _ in range(8)
+            ))
+
+    assert sum(response.status_code == 503 for response in responses) == 1
+    assert sum(response.status_code == 202 for response in responses) == 7
+    assert register_calls == 2
+    store = SQLiteStore(database)
+    assert store.order_intent_registration_state(body["request_id"]) == 1
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_distinct_intent_ids_are_not_serialized_or_deduplicated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    import httpx
+
+    token = "x" * 40
+    database = tmp_path / "distinct-intents.sqlite3"
+    register_calls: list[str] = []
+
+    class RecordingSupabase:
+        async def register_order_intent(
+            self, payload: dict[str, object]
+        ) -> dict[str, object]:
+            register_calls.append(str(payload["request_id"]))
+            await asyncio.sleep(0.02)
+            return {"status": "pending", "idempotent": False}
+
+        async def reject_order_intent(
+            self, _request_id: str, _user_id: str, _error: str
+        ) -> dict[str, object]:
+            return {"status": "rejected", "idempotent": False}
+
+    fake = RecordingSupabase()
+    monkeypatch.setattr(
+        app_module, "SupabaseEngineClient", lambda *_args, **_kwargs: fake
+    )
+    app = create_app(
+        database,
+        token,
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="test-service-role-key",
+    )
+    user_id = str(uuid4())
+    account_id = str(uuid4())
+    bodies = [
+        {
+            "request_id": str(uuid4()),
+            "user_id": user_id,
+            "account_id": account_id,
+            "operation": "place_order",
+            "symbol": "XAUUSD",
+            "side": "buy",
+            "order_type": "market",
+            "size": "0.01",
+        }
+        for _ in range(3)
+    ]
+
+    async with app.router.lifespan_context(app):
+        app.state.market_state.set_market_state(
+            "XAUUSD", "open", checked_at=datetime.now(UTC)
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://engine") as client:
+            responses = await asyncio.gather(*(
+                client.post(
+                    "/internal/v1/order-intents",
+                    json=body,
+                    headers={"X-Worker-Token": token},
+                )
+                for body in bodies
+            ))
+
+    assert [response.status_code for response in responses] == [202, 202, 202]
+    assert len(set(register_calls)) == 3
+    with SQLiteStore(database).reader() as db:
+        assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 3
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 3

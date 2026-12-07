@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/account-snapshot-reconciliation` (Draft PR #25 stacked on Draft PR #24; not merged or deployed)  
+Current branch: `fix/order-idempotency-replay` (Draft PR #26 stacked on Draft PR #25 and Draft PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (order HTTP lifecycle coverage).  
 Supabase: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
@@ -158,6 +158,22 @@ RPC only in a separate reviewed migration.
   bootstrap client.
 - No Supabase schema/data, SQLite schema, Cloudflare Worker, or deployment was
   changed. Draft PR #25 is stacked on Draft PR #24; both remain unmerged.
+
+- Order request idempotency replay is hardened on the unmerged branch
+  fix/order-idempotency-replay. Existing request receipts are replayed before
+  current market/worker checks; duplicate place-order requests call the
+  Supabase intent RPC only when local registration is still unconfirmed.
+- A previously rejected/failed local intent is not resurrected by an ordinary
+  client replay. Ambiguous registration timeouts remain retryable with the
+  same request ID. Different payload reuse remains a 409 conflict.
+- Engine CI push run 47706941708 and PR run 47706947088 on final code commit
+  09e3d741ee22aedf9d1f1e3aedbecd46c2199aab passed 166 tests, Ruff, and Mypy.
+  The tests also prove a completed Intake request replay cannot reapply its
+  account/order transition or create a second Outbox event.
+- Existing live PostgREST run 47644175627 covers exact order-intent and order
+  sync RPC replay. No new live Supabase mutation test was run in this phase.
+- No Supabase schema/data, SQLite schema, Cloudflare Worker, or deployment
+  changed. Draft PR #26 is stacked on #25 and #24; all remain unmerged.
 
 - Supabase disconnect, latency, timeout, rate limit, and reconnect fault injection.
 - Price Worker disconnect/reconnect, stale quote, and market-state loss.

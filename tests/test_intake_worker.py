@@ -57,15 +57,12 @@ def test_worker_processes_market_intent_and_commits_account_order_receipt_outbox
     import asyncio
     store, runtimes, _, worker = _setup(tmp_path)
     now = datetime.now(UTC).isoformat()
-    store.accept_request(
-        "r1", "u1", "place_order",
-        {
-            "request_id": "r1", "user_id": "u1", "account_id": "a1",
-            "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
-            "order_type": "market", "size": "0.10",
-        },
-        now,
-    )
+    payload = {
+        "request_id": "r1", "user_id": "u1", "account_id": "a1",
+        "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+        "order_type": "market", "size": "0.10",
+    }
+    store.accept_request("r1", "u1", "place_order", payload, now)
 
     result = asyncio.run(worker.process_batch())
 
@@ -89,6 +86,21 @@ def test_worker_processes_market_intent_and_commits_account_order_receipt_outbox
         ).fetchone()["status"] == "completed"
     refreshed = runtimes.get_or_load("u1")
     assert refreshed.account_snapshot["balance"] == "996.00000000"
+
+    # A client retry after the local decision committed must replay the receipt
+    # without claiming or executing the same financial/order transition again.
+    replay = store.accept_request("r1", "u1", "place_order", payload, "later")
+    assert replay == {"request_id": "r1", "state": "accepted_for_processing"}
+    replay_result = asyncio.run(worker.process_batch())
+    assert replay_result == {"claimed": 0, "completed": 0, "retried": 0}
+    replayed_account = store.load_account("u1")
+    assert replayed_account is not None
+    assert replayed_account["balance"] == "996.00000000"
+    assert len(store.list_active_orders("u1")) == 1
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 1
 
 
 def test_worker_retries_when_required_quote_is_missing(tmp_path: Path) -> None:
