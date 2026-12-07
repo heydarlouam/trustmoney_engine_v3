@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from trustmoney_engine.storage.sqlite_store import SQLiteStore
+from trustmoney_engine.storage.sqlite_store import SQLiteStore, _json_dumps
 from trustmoney_engine.trading.outbox import OutboxDispatcher
 
 
@@ -62,14 +63,12 @@ def _insert_outbox(
     payload: dict[str, Any],
 ) -> None:
     now = datetime.now(UTC).isoformat()
-    import json
-
     with store.transaction() as db:
         db.execute(
             """INSERT INTO outbox(
                    request_id,user_id,event_type,payload_json,status,next_attempt_at,created_at
                ) VALUES(?,?,?,?,'pending',?,?)""",
-            (request_id, user_id, event_type, json.dumps(payload), now, now),
+            (request_id, user_id, event_type, _json_dumps(payload), now, now),
         )
 
 
@@ -139,6 +138,118 @@ def test_dispatcher_retries_ambiguous_rpc_failure_with_same_payload(
         assert db.execute(
             "SELECT status FROM outbox WHERE request_id='r1'"
         ).fetchone()["status"] == "delivered"
+
+
+def test_dispatcher_rebases_outbox_after_explicit_account_version_conflict(
+    tmp_path: Path,
+) -> None:
+    class ConflictResponse:
+        status_code = 400
+
+        @staticmethod
+        def json() -> dict[str, str]:
+            return {
+                "code": "P0001",
+                "message": "Account version conflict: expected 7, current 8",
+            }
+
+    class AccountVersionConflict(Exception):
+        response = ConflictResponse()
+
+    class ConflictOnce(FakeSupabase):
+        def __init__(self) -> None:
+            super().__init__()
+            self.conflict = True
+            self.bootstrap_calls = 0
+
+        async def sync_order(self, payload: dict[str, Any]) -> dict[str, Any]:
+            self.calls.append(("sync_order", payload))
+            if self.conflict:
+                self.conflict = False
+                raise AccountVersionConflict("account_version_conflict")
+            return await self._reply("sync_order", payload)
+
+        async def bootstrap_account(self, user_id: str) -> dict[str, Any]:
+            assert user_id == "u1"
+            self.bootstrap_calls += 1
+            return {
+                "account": {
+                    "id": "a1", "account_version": 8, "leverage": 300,
+                    "balance": Decimal("1100.00000000"),
+                    "equity": Decimal("1100.00000000"),
+                    "floating_pnl": Decimal(0),
+                    "used_margin": Decimal(0), "free_margin": Decimal(1100),
+                    "pending_margin": Decimal(0), "margin_level": None,
+                    "is_active": True, "liquidation_status": "active",
+                },
+                "active_orders": [],
+            }
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    now = datetime.now(UTC).isoformat()
+    order = {
+        "id": "o1", "account_id": "a1", "user_id": "u1",
+        "symbol": "XAUUSD", "side": "buy", "order_type": "market",
+        "size": Decimal("0.10"), "status": "open", "leverage": 300,
+        "margin": Decimal("66.66666667"), "commission": Decimal("4.00000000"),
+        "pnl": Decimal(0), "entry_price": Decimal("2000.50"), "version": 1,
+        "pending_price": None, "stop_loss": None, "take_profit": None,
+        "liquidation_id": None, "execution_request_id": "r1",
+    }
+    snapshot = {
+        "balance": Decimal("996.00000000"),
+        "equity": Decimal("1008.50000000"),
+        "floating_pnl": Decimal("12.50000000"),
+        "used_margin": Decimal("66.66666667"),
+        "free_margin": Decimal("941.83333333"),
+        "pending_margin": Decimal(0),
+        "margin_level": Decimal("1512.74999992"),
+        "leverage": 300, "is_active": True, "liquidation_status": "active",
+    }
+    store.save_account("u1", "a1", snapshot, 7, now)
+    store.save_order("o1", "u1", "a1", "open", 1, order, now)
+    payload = {
+        "request_id": "r1", "event_type": "place_order",
+        "user_id": "u1", "account_id": "a1",
+        "expected_account_version": 7,
+        "order": order,
+        "account_snapshot": {
+            "balance": Decimal("996.00000000"),
+            "equity": Decimal("1008.50000000"),
+            "floating_pnl": Decimal("12.50000000"),
+            "used_margin": Decimal("66.66666667"),
+            "free_margin": Decimal("941.83333333"),
+            "pending_margin": Decimal(0),
+            "margin_level": Decimal("1512.74999992"),
+        },
+    }
+    _insert_outbox(store, "r1", "u1", "sync_order", payload)
+    fake = ConflictOnce()
+    dispatcher = OutboxDispatcher(store, fake)
+
+    recovered = asyncio.run(dispatcher.process_batch())
+
+    assert recovered == {"claimed": 1, "delivered": 0, "failed": 1}
+    assert fake.bootstrap_calls == 1
+    with store.reader() as db:
+        row = db.execute(
+            "SELECT status,payload_json FROM outbox WHERE request_id='r1'"
+        ).fetchone()
+        account = db.execute(
+            "SELECT account_version,snapshot_json FROM account_snapshots WHERE user_id='u1'"
+        ).fetchone()
+    assert row["status"] == "pending"
+    rebased_payload = json.loads(row["payload_json"], parse_float=Decimal)
+    assert rebased_payload["expected_account_version"] == 8
+    assert rebased_payload["account_snapshot"]["balance"] == Decimal("1096.00000000")
+    assert account["account_version"] == 8
+    rebased_account = json.loads(account["snapshot_json"], parse_float=Decimal)
+    assert rebased_account["balance"] == Decimal("1096.00000000")
+
+    delivered = asyncio.run(dispatcher.process_batch())
+    assert delivered == {"claimed": 1, "delivered": 1, "failed": 0}
+    assert fake.calls[-1][1]["expected_account_version"] == 8
+    assert fake.calls[-1][1]["account_snapshot"]["balance"] == Decimal("1096.00000000")
 
 
 def test_dispatcher_rejects_mismatched_ack_and_keeps_event_pending(

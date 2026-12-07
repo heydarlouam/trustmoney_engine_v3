@@ -1,8 +1,8 @@
 # Implementation status — TrustMoney Engine V3
 
-Last verified: 2026-12-06  
+Last verified: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `work/remove-engine-financial-workflow` (draft PR #12)  
+Current branch: `fix/outbox-account-version-recovery` (draft PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
 
 ## Current status — financial cutover review branch (2026-12-06)
@@ -18,6 +18,24 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - PostgREST integration run `47644175627` passed all steps: bootstrap, order/pending-fill/liquidation sync and idempotency, direct financial request/review/adjustment/retry, Deputy restrictions, legacy Engine financial RPC revocation, tampered/orphan event guards, exact-once balance changes, and cleanup.
 - After the run, all disposable rows were confirmed at zero; seven instruments remain.
 - PR #12 is ready for review but not merged. The new Engine has **not** been deployed. Flutter's consumer handling of synchronous RPC response fields still needs confirmation before runtime cutover.
+
+## Current workstream — Outbox account-version conflict recovery (2026-12-07)
+
+- Confirmed failure mode: a Supabase order-sync RPC can reject a queued payload with the explicit PostgreSQL `P0001` message `Account version conflict:`; the previous dispatcher retried the same stale payload, while active-account reconciliation intentionally skipped accounts with unresolved Outbox work.
+- Added explicit classification of only that version-conflict response. Ambiguous timeouts and all other failures continue to replay the exact original request ID and payload; they are not treated as version conflicts.
+- On a confirmed conflict, the dispatcher takes the per-account lock, fetches a fresh Engine bootstrap snapshot, and asks SQLite to atomically validate and rebase the complete unresolved per-user FIFO Outbox sequence.
+- Recovery replays each queued order transition against Supabase's active-order snapshot, verifies the final result against local active orders, checks account/order identities and contiguous account versions, and reconciles the balance, used-margin, and pending-margin deltas.
+- A verified external balance delta is applied consistently to each queued financial snapshot; expected account versions are rebased from the fresh remote version. Request IDs, order transitions, idempotency identity, and event order are preserved.
+- Every event snapshot is checked against the exact equity, free-margin, and margin-level formulas before rewrite. Margin-level rounding matches Engine `ROUND_HALF_UP` behavior.
+- Fail-closed cases include order-state/version mismatch, margin mismatch, malformed payloads, inactive/non-tradable accounts, non-liquidation negative balances, and any external balance change racing a queued liquidation. Liquidation remains blocked for manual review in that last case rather than being applied using a stale balance decision.
+- Added coverage for market placement, pending fill, close, liquidation, unsafe liquidation races, margin mismatch, order replay mismatch, version-sequence mismatch, and dispatcher recovery. Final replay comparison now covers every persisted `Order` dataclass field, including realized PnL, exit price, terminal reasons, and fill/close timestamps; seven regression cases verify mismatches fail closed.
+- Latest Engine CI on commit `1f7a96b294b02e13fd7d3b7a56428c42e806d211` passed: **165 tests**, Ruff, and Mypy (GitHub Actions run `47735987788`).
+- Added dedicated GitHub Actions workflow `.github/workflows/outbox-account-version-recovery-live.yml` and HTTP integration runner `scripts/outbox_account_version_recovery_postgrest_smoke.py`. Live run `47703335738` passed against the configured `trustmoney_tm` Supabase project.
+- The Action created one disposable Auth user/account, registered a real order intent, simulated an external +100 balance mutation and version bump through PostgREST, then ran the production `OutboxDispatcher` with the real `SupabaseEngineClient` and a real SQLite database. It observed the explicit HTTP `P0001 Account version conflict:`, fetched a fresh bootstrap over HTTP, atomically rebased SQLite and the queued payload, retried the same request ID, synchronized exactly one open order, and verified final Supabase account version 3 and balance 10099.60.
+- The Action confirmed deletion of the disposable user's rows from `order_events`, `liquidation_events`, `balance_history`, `orders`, `trading_accounts`, `profiles`, and deletion of the Auth user. No pre-existing user/account/order data was targeted.
+- The earlier direct-SQL probe also passed. No HTTP or live Engine/SQLite dispatcher integration gap remains for the tested single-order market-placement conflict/recovery path. Multi-event FIFO rebase and fail-closed edge cases remain covered by unit tests, not by this one live Action scenario.
+- No Supabase migration/schema change, pre-existing production-row change, Cloudflare Worker change, or deployment was performed.
+- Draft PR #24 is open for review. It is not merged and is not deployed; no merge or production change has been made.
 
 The historical implementation notes below describe the system at their recorded checkpoints. They are retained for audit history and are not the current financial architecture.
 
