@@ -1410,3 +1410,43 @@ def test_protocol_replay_is_durably_accepted_while_symbol_is_recovery_required(
         }
 
     asyncio.run(run())
+
+
+def test_recovery_pending_drains_accepted_tick_before_terminal_marker(
+    tmp_path: Path,
+) -> None:
+    store, _runtimes, _state, processor = _setup(tmp_path)
+    now = datetime.now(UTC)
+    quote = replace(_quote(now), engine_received_at=now)
+
+    async def run() -> None:
+        await processor.start()
+        try:
+            await processor.mark_external_recovery_pending(
+                "XAUUSD", "upstream_feed_disconnected"
+            )
+            assert processor.symbol_states["XAUUSD"] == "RECOVERY_PENDING"
+            assert await processor.notify_quote(
+                quote,
+                source_event_id="replay-prefix-1",
+                source_sequence=1,
+                source_stream_epoch=1,
+            )
+            await processor.mark_external_recovery_required(
+                "XAUUSD", "upstream_feed_disconnected"
+            )
+
+            async def wait_for_terminal() -> None:
+                while processor.symbol_states["XAUUSD"] != "RECOVERY_REQUIRED":
+                    await asyncio.sleep(0.01)
+
+            await asyncio.wait_for(wait_for_terminal(), timeout=3.0)
+            assert store.pending_market_tick_count("XAUUSD") == 0
+            assert store.market_tick_recovery_required_symbols()["XAUUSD"] == (
+                "upstream_feed_disconnected"
+            )
+            assert processor.symbol_metrics["XAUUSD"]["processed_ticks"] == 1
+        finally:
+            await processor.stop()
+
+    asyncio.run(run())

@@ -1106,3 +1106,124 @@ def test_tick_event_is_rejected_after_symbol_recovery_required() -> None:
         PriceFeedPayloadError, match="tick_event_after_recovery_required"
     ):
         client.handle_message(json.dumps(event))
+
+
+def test_replayable_recovery_allows_retained_prefix_then_freezes_symbol() -> None:
+    persisted: list[int] = []
+    pending_calls: list[tuple[str, str]] = []
+    terminal_calls: list[tuple[str, str]] = []
+
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        on_tick_event=lambda quote, event_id, sequence, epoch: (
+            persisted.append(sequence) or True
+        ),
+        on_recovery_pending=lambda symbol, reason: pending_calls.append(
+            (symbol, reason)
+        ),
+        on_recovery_required=lambda symbol, reason: terminal_calls.append(
+            (symbol, reason)
+        ),
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "recovery_required",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "reason": "upstream_feed_disconnected",
+        "highWatermark": 1,
+    }))
+    assert client.recovery_required_symbols == {
+        "ETHUSD": "upstream_feed_disconnected"
+    }
+    assert client.terminal_recovery_required_symbols == {}
+    assert pending_calls == [("ETHUSD", "upstream_feed_disconnected")]
+
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 1,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": True,
+        "recoveryReason": "upstream_feed_disconnected",
+    }))
+    replayed = tick()
+    replayed.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "retained-prefix-1",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+    client.handle_message(json.dumps(replayed))
+    asyncio.run(client._flush_quote_callbacks())
+
+    assert persisted == [1]
+    assert client._pending_acks[-1]["sequence"] == 1
+    assert client.terminal_recovery_required_symbols == {}
+
+    client.handle_message(json.dumps({
+        "type": "replay_complete",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "highWatermark": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": True,
+    }))
+    assert client.terminal_recovery_required_symbols == {
+        "ETHUSD": "upstream_feed_disconnected"
+    }
+    assert terminal_calls == [("ETHUSD", "upstream_feed_disconnected")]
+
+    after_gap = tick()
+    after_gap.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "post-recovery-2",
+        "sequence": 2,
+        "streamEpoch": 1,
+    })
+    with pytest.raises(
+        PriceFeedPayloadError, match="tick_event_after_recovery_required"
+    ):
+        client.handle_message(json.dumps(after_gap))
+
+
+def test_market_readiness_includes_local_recovery_pending_symbols() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(5)
+    state.set_market_state("ETHUSD", "open", checked_at=now - timedelta(seconds=1))
+    quote = MarketQuote(
+        symbol="ETHUSD",
+        bid=Decimal("100"),
+        ask=Decimal("101"),
+        timestamp=now,
+        received_at=now,
+    )
+    assert state.update(quote, local_received_at=now)
+    client = PriceFeedClient("wss://example.invalid/ws", state)
+    client._connected = True
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+    }))
+
+    report = market_readiness(
+        state, client, symbol_processing_states={"ETHUSD": "RECOVERY_PENDING"}
+    )
+    assert report["ready"] is False
+    assert report["status"] == "recovery_required"
+    assert report["recovery_required_symbols"] == ["ETHUSD"]

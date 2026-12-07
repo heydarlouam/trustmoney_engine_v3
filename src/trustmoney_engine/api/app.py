@@ -199,7 +199,11 @@ def create_app(
                 await price_client.start()
                 deadline = asyncio.get_running_loop().time() + price_startup_timeout_seconds
                 while asyncio.get_running_loop().time() < deadline:
-                    report = market_readiness(market_state, price_client)
+                    report = market_readiness(
+                        market_state,
+                        price_client,
+                        symbol_processing_states=market_processor.symbol_states,
+                    )
                     if report["ready"] is True:
                         break
                     await asyncio.sleep(0.1)
@@ -236,7 +240,11 @@ def create_app(
 
     @app.get("/ready")
     def readiness(response: Response) -> dict[str, object]:
-        report = market_readiness(market_state, price_client)
+        report = market_readiness(
+            market_state,
+            price_client,
+            symbol_processing_states=market_processor.symbol_states,
+        )
         report["tick_processing"] = market_processor.metrics
         report["symbol_processing_states"] = market_processor.symbol_states
         report["symbol_tick_metrics"] = market_processor.symbol_metrics
@@ -300,7 +308,7 @@ def create_app(
                         order_symbol = str(raw_order.get("symbol", ""))
                         if market_processor.symbol_states.get(
                             order_symbol, "RECOVERY_REQUIRED"
-                        ) == "RECOVERY_REQUIRED":
+                        ) in {"RECOVERY_REQUIRED", "RECOVERY_PENDING"}:
                             raise HTTPException(
                                 status_code=409,
                                 detail="market_tick_processing_unavailable_order_mutation_not_allowed",

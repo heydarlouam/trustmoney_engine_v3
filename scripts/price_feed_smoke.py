@@ -84,7 +84,7 @@ class TrackingPriceFeedClient(PriceFeedClient):
                 payload = None
             if isinstance(payload, dict) and payload.get("type") in {
                 "feed_status", "market_state", "resume_required",
-                "resume_state", "replay_complete", "recovery_required",
+                "resume_state", "replay_complete", "recovery_required", "tick_event",
             }:
                 self.protocol_events.append(payload)
         return super().handle_message(message, local_received_at=local_received_at)
@@ -378,6 +378,13 @@ async def main() -> None:
                 raise RuntimeError(
                     "engine_became_ready_despite_unproven_upstream_continuity"
                 )
+            recovery_event_indexes = [
+                index for index, event in enumerate(price_client.protocol_events)
+                if event.get("type") == "recovery_required"
+            ]
+            if not recovery_event_indexes:
+                raise RuntimeError("worker_recovery_required_events_missing")
+            recovery_index = max(recovery_event_indexes)
             counts_at_recovery = live_tick_counts.copy()
             await asyncio.sleep(1.0)
             if any(
@@ -385,6 +392,11 @@ async def main() -> None:
                 for symbol in SUPPORTED_SYMBOLS
             ):
                 raise RuntimeError("worker_sent_new_tick_after_recovery_required")
+            if any(
+                event.get("type") == "tick_event"
+                for event in price_client.protocol_events[recovery_index + 1:]
+            ):
+                raise RuntimeError("worker_sent_tick_event_after_recovery_required")
             reconnect_report = market_readiness(state, price_client)
             reconnect_states = state.market_states_snapshot()
             if reconnect_states != final_biquote_states:

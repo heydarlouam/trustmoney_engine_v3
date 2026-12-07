@@ -8,7 +8,12 @@ from trustmoney_engine.marketdata.state import MarketState
 REQUIRED_SYMBOLS: Final[frozenset[str]] = SUPPORTED_SYMBOLS
 
 
-def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict[str, object]:
+def market_readiness(
+    state: MarketState,
+    client: PriceFeedClient | None,
+    *,
+    symbol_processing_states: dict[str, str] | None = None,
+) -> dict[str, object]:
     """Report transport readiness and per-symbol tradability.
 
     Known closed or unknown symbols do not prevent unrelated fresh open
@@ -35,11 +40,22 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
 
     available = state.snapshot()
     recovery_required = set(client.recovery_required_symbols)
+    processing_states = symbol_processing_states or {}
+    recovery_required.update(
+        symbol for symbol, status in processing_states.items()
+        if status in {"RECOVERY_PENDING", "RECOVERY_REQUIRED"}
+    )
+    processing_blocked = {
+        symbol for symbol, status in processing_states.items()
+        if status != "LIVE"
+    }
     open_symbols = {
         symbol for symbol in REQUIRED_SYMBOLS
         if state.market_status(symbol) == "open"
     }
-    tradable_open_symbols = open_symbols.difference(recovery_required)
+    tradable_open_symbols = open_symbols.difference(
+        recovery_required | processing_blocked
+    )
     closed = sorted(
         symbol for symbol in REQUIRED_SYMBOLS
         if state.market_status(symbol) == "closed"
@@ -61,7 +77,8 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
     all_markets_known_closed = len(closed) == len(REQUIRED_SYMBOLS)
     ready = fresh_open_symbols > 0 or all_markets_known_closed
     status = "ready" if ready else (
-        "recovery_required" if open_symbols and not tradable_open_symbols
+        "recovery_required" if open_symbols and not tradable_open_symbols and recovery_required
+        else "symbol_processing_blocked" if open_symbols and not tradable_open_symbols
         else "missing_symbols" if missing
         else "stale_symbols" if stale
         else "unknown_market_states"
