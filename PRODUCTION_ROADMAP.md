@@ -76,7 +76,7 @@
 
 ### بسته A2 — CI یکپارچه
 
-**یادداشت ممیزی 2026-12-07:** گزارش فقط‌خواندنی در `docs/A2_CI_AUDIT_REPORT.md` ثبت شد. HEAD ممیزی‌شده `e3b5a5f0ad21f81dadd90456f4e7c74d17129362` هیچ Run ثبت‌شده Engine CI برای رویدادهای push یا pull_request ندارد. آخرین Run موفق موجود روی این شاخه مربوط به SHA قدیمی `7221795c581cbdd4eef24ca6c3dac675815c523e` است؛ بین آن و HEAD فعلی 19 Commit و تغییرات کد/تست وجود دارد. Workflow اصلی Push را فقط برای main فعال می‌کند و workflow_dispatch ندارد. بنابراین A2 باز می‌ماند و سبز بودن Run قدیمی به HEAD فعلی تعمیم داده نمی‌شود.
+**یادداشت ممیزی 2026-12-07:** گزارش فقط‌خواندنی در `docs/A2_CI_AUDIT_REPORT.md` ثبت شد. HEAD ممیزی‌شده `e3b5a5f0ad21f81dadd90456f4e7c74d17129362` هیچ Run ثبت‌شده Engine CI برای رویدادهای push یا pull_request ندارد. آخرین Run موفق موجود روی این شاخه مربوط به SHA قدیمی `7221795c581cbdd4eef24ca6c3dac675815c523e` است؛ بین آن و HEAD فعلی 19 Commit و تغییرات کد/تست وجود دارد. Workflow اصلی پیش از اصلاح Push را فقط برای main فعال می‌کرد؛ workflow_dispatch از قبل فعال بود. شاخه production-readiness به Push trigger اضافه شد. بنابراین A2 باز می‌ماند و سبز بودن Run قدیمی به HEAD فعلی تعمیم داده نمی‌شود.
 
 - [ ] CI کامل روی HEAD فعلی `production-readiness` اجرا شود.
 - [ ] نتیجه Unit، Integration، Ruff و Mypy جداگانه ثبت شود.
