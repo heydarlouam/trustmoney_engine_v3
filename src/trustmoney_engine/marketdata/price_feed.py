@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Protocol, cast
@@ -495,7 +496,15 @@ class PriceFeedClient:
             raise PriceFeedPayloadError("tick_event_persistence_callback_missing")
 
         async def persist_then_ack() -> None:
-            result = callback(quote, event_id, sequence, stream_epoch)
+            local_time = local_received_at or self._clock()
+            if local_time.tzinfo is None or local_time.utcoffset() is None:
+                raise PriceFeedPayloadError(
+                    "engine_receive_time_must_be_timezone_aware"
+                )
+            engine_quote = replace(
+                quote, engine_received_at=local_time.astimezone(UTC)
+            )
+            result = callback(engine_quote, event_id, sequence, stream_epoch)
             if inspect.isawaitable(result):
                 await result
             # A source replay may be an exact duplicate already present in
@@ -504,16 +513,11 @@ class PriceFeedClient:
             # signal. Only ticks delivered after this symbol's replay_complete
             # handoff may refresh the quote used for new execution.
             if (
-                quote.symbol in self._replay_complete_symbols
+                engine_quote.symbol in self._replay_complete_symbols
                 and self._feed_status in {"live", "subscribed"}
-                and self.state.market_status(quote.symbol) != "closed"
+                and self.state.market_status(engine_quote.symbol) != "closed"
             ):
-                local_time = local_received_at or self._clock()
-                if local_time.tzinfo is None or local_time.utcoffset() is None:
-                    raise PriceFeedPayloadError(
-                        "engine_receive_time_must_be_timezone_aware"
-                    )
-                self.state.update(quote, local_received_at=local_time)
+                self.state.update(engine_quote, local_received_at=local_time)
             self._pending_acks.append({
                 "type": "ack",
                 "protocolVersion": 1,
