@@ -8,6 +8,11 @@ Target project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`).
   profile, account, open/pending orders, and trading eligibility in one
   statement snapshot. A legacy `unresolved_financial_events` response field may
   remain for compatibility; the current Engine deliberately ignores it.
+- `engine_register_order_intent_v1(p_intent)` and
+  `engine_reject_order_intent_v1(p_request_id, p_user_id, p_error)`: durable
+  local-first place-order intent registration and rejection. These use the
+  existing `order_events` table; the subsequent order-sync RPC consumes the
+  matching pending intent after validating its identity and exact terms.
 - `sync_engine_order_result_v1(p_sync_payload)`: placement, pending modification,
   protection modification, cancel, close, and pending rejection synchronization.
 - `sync_engine_pending_fill_v1(p_sync_payload)`: pending-to-open fill synchronization.
@@ -57,32 +62,57 @@ present in Flutter or Cloudflare Worker code.
 
 ## User/admin financial RPCs — current ownership
 
-- `request_deposit_v1`: authenticated user creates a pending deposit request.
-- `request_withdrawal_v1`: authenticated user creates a withdrawal request and
-  durable `withdrawal_request` event only if no Open or Pending order exists.
-- `admin_review_transaction_v1`: active admin/deputy queues approval or rejection.
-- `admin_enqueue_balance_adjustment_v1`: active admin/deputy queues a balance adjustment.
-- `admin_retry_failed_financial_event_v1`: active admin/deputy requeues a failed event.
+Authenticated financial entry points are handled synchronously by Supabase:
 
-**Current implementation:** `financial_events` remains the durable Supabase
-queue. The Engine claims/leases events and checks local-first order intent, but
-does not calculate or submit a balance delta or account snapshot. It calls
-`engine_apply_financial_event_v1` with request ID, worker lease owner, expected
-account version, and (only for a pre-request local order) a rejection reason.
-Supabase locks Account → Transaction → Event, validates the lease and event,
-calculates balance/equity/free margin/margin level, writes balance history and
-transaction status, increments account version only for a balance mutation, and
-stores an idempotent result in one transaction. The authoritative snapshot is
-returned to Engine for SQLite reconciliation.
+- `request_deposit_v1`: creates the authenticated user's pending deposit
+  transaction.
+- `request_withdrawal_v1`: creates the withdrawal transaction and its
+  `withdrawal_request` financial-event receipt, then applies the request
+  synchronously inside the same Supabase transaction. It does not hand work to
+  the Engine. The withdrawal debit is applied only when the flat-account,
+  available-balance, and pending-order-intent checks pass; otherwise the
+  request is rejected without a debit.
+- `admin_review_transaction_v1`: applies deposit approval/rejection and
+  withdrawal approval/rejection synchronously. Withdrawal approval is
+  balance-neutral after the earlier debit; rejection applies the permitted
+  refund under the withdrawal lifecycle rules below.
+- `admin_enqueue_balance_adjustment_v1`: records and applies an Admin balance
+  adjustment synchronously.
+- `admin_retry_failed_financial_event_v1`: revalidates and retries an eligible
+  legacy failed financial event synchronously in Supabase.
 
-The new RPC is applied as migrations `20261205205746`, `20261205210421`, and
-`20261205211011`, SECURITY DEFINER with an
-empty search_path, and executable only by `service_role`. The legacy
-`engine_complete_financial_event_v1` remains temporarily for rollback and older
-deployed instances; the current adapter uses only the new RPC.
+**Current implementation:** `financial_events` is a durable Supabase
+financial audit, idempotency, and result ledger. It is not an asynchronous
+Engine work queue. The authenticated Supabase RPC creates or reuses the event
+record and invokes the private `apply_financial_event_now_v1` helper within
+the same database transaction. That helper performs the internal transition
+through the legacy apply implementation; the legacy Engine-facing claim,
+complete, fail, renew, and apply RPCs have their EXECUTE grants revoked for
+`PUBLIC`, `anon`, `authenticated`, and `service_role`. The current Engine
+does not poll, claim, lease, retry, or consume `financial_events`, and it has
+no financial-event processing worker or SQLite financial receipt flow.
 
-Direct authenticated writes to accounts, orders, financial events, and transactions
-are not part of this contract.
+Supabase locks and validates the relevant account, transaction, and financial
+event; applies the authoritative balance mutation; recalculates the account
+snapshot; writes balance history and transaction/event results; and returns
+the committed outcome and account snapshot to the caller. Exact request-ID
+replays return the stored result rather than applying a second debit, refund,
+or adjustment. Admin retry of legacy failed withdrawal events rechecks the
+current flat-account, pending-order-intent, and balance requirements before
+applying.
+
+The cutover was introduced by migration
+`20261206112321_supabase_direct_financial_and_order_intents`; the follow-up
+migration `20261206112802_fix_order_intent_client_request_type` corrected the
+text/UUID comparison in order-intent synchronization. The cutover audit
+`scripts/engine_financial_removal_audit.sql` verifies that the retired
+Engine-facing financial RPCs are not executable by API roles, the private
+synchronous helper is not externally executable, required Engine trading and
+bootstrap RPCs remain executable, and financial history tables remain in
+place. These changes do not add a table or column.
+
+Direct authenticated writes to accounts, orders, financial events, and
+transactions are not part of this contract.
 
 ## Withdrawal lifecycle invariants
 
