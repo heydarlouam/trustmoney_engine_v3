@@ -56,6 +56,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Export the complete locked dependency set
-        run: uv export --locked --all-extras --no-hashes --format requirements-txt --output-file /tmp/requirements-audit.txt
+        run: uv export --locked --all-extras --no-emit-project --no-hashes --format requirements-txt --output-file /tmp/requirements-audit.txt
       - name: Audit dependencies for known vulnerabilities
         run: uvx --from pip-audit pip-audit --strict -r /tmp/requirements-audit.txt
