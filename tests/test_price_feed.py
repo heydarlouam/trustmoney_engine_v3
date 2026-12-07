@@ -1044,6 +1044,7 @@ def test_market_readiness_excludes_recovery_required_symbols_but_keeps_healthy_l
         "provider": "BiQuote",
         "feed": "live",
     }))
+    client._connected = True
     client._recovery_required_symbols = {"XAUUSD": "worker_retention_gap"}
 
     report = market_readiness(state, client)
@@ -1057,3 +1058,50 @@ def test_market_readiness_excludes_recovery_required_symbols_but_keeps_healthy_l
     blocked = market_readiness(state, client)
     assert blocked["ready"] is False
     assert blocked["status"] == "recovery_required"
+
+
+def test_tick_event_is_rejected_after_symbol_recovery_required() -> None:
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        on_tick_event=lambda quote, event_id, sequence, epoch: True,
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 0,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": True,
+        "recoveryReason": "worker_retention_gap",
+    }))
+    client.handle_message(json.dumps({
+        "type": "recovery_required",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "reason": "worker_retention_gap",
+        "highWatermark": 0,
+    }))
+
+    event = tick()
+    event.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "after-recovery",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+    with pytest.raises(
+        PriceFeedPayloadError, match="tick_event_after_recovery_required"
+    ):
+        client.handle_message(json.dumps(event))
