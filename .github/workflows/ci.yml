@@ -34,11 +34,34 @@ jobs:
       - name: Install locked package and development tools
         run: uv sync --locked --extra dev
       - name: Run tests
-        run: uv run --locked pytest
+        run: uv run --locked pytest -W default::DeprecationWarning
       - name: Run Ruff
         run: uv run --locked ruff check .
       - name: Run Mypy
         run: uv run --locked mypy src
+      - name: Smoke test local API startup
+        if: matrix.python-version == '3.11'
+        env:
+          TM_ENGINE_WORKER_TOKEN: "ci-smoke-token-with-at-least-32-characters"
+          TM_DATABASE_PATH: "./var/ci-smoke.sqlite3"
+        run: |
+          mkdir -p var
+          uv run --locked uvicorn trustmoney_engine.main:app --host 127.0.0.1 --port 8765 > /tmp/trustmoney-engine.log 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8765/health; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail http://127.0.0.1:8765/health
+          ready_status=$(curl --silent --output /tmp/trustmoney-ready.json --write-out "%{http_code}" http://127.0.0.1:8765/ready)
+          test "$ready_status" = "503"
 
   dependency-audit:
     name: Dependency vulnerability audit
