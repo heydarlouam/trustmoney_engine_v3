@@ -500,7 +500,14 @@ class PriceFeedClient:
                 await result
             # A source replay may be an exact duplicate already present in
             # SQLite. It is still safe to ACK after the durable cursor confirms it.
-            if self.state.market_status(quote.symbol) != "closed":
+            # Retained replay events are journal input, not a live freshness
+            # signal. Only ticks delivered after this symbol's replay_complete
+            # handoff may refresh the quote used for new execution.
+            if (
+                quote.symbol in self._replay_complete_symbols
+                and self._feed_status in {"live", "subscribed"}
+                and self.state.market_status(quote.symbol) != "closed"
+            ):
                 local_time = local_received_at or self._clock()
                 if local_time.tzinfo is None or local_time.utcoffset() is None:
                     raise PriceFeedPayloadError(
