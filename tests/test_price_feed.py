@@ -944,3 +944,78 @@ def test_protocol_readiness_allows_one_recovery_required_symbol_without_stopping
 
     assert client.is_protocol_ready
     assert client.recovery_required_symbols == {"XAUUSD": "worker_retention_gap"}
+
+
+def test_replayed_tick_is_not_used_as_live_quote_until_replay_complete() -> None:
+    persisted: list[int] = []
+
+    async def persist(
+        quote: MarketQuote, event_id: str, sequence: int, stream_epoch: int
+    ) -> bool:
+        persisted.append(sequence)
+        return True
+
+    state = MarketState(5)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        state,
+        price_feed_token="x" * 32,
+        on_tick_event=persist,
+    )
+    handshake = {
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }
+    assert client.handle_message(json.dumps(handshake))
+
+    first = tick(received="2026-12-05T02:32:56.693Z")
+    first.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "replayed-1",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+    client.handle_message(json.dumps(first))
+    asyncio.run(client._flush_quote_callbacks())
+
+    assert persisted == [1]
+    assert state.snapshot() == {}
+
+    assert not client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 1,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": False,
+    }))
+    client.handle_message(json.dumps({
+        "type": "replay_complete",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "highWatermark": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": False,
+    }))
+
+    second = tick(received="2026-12-05T02:32:57.693Z")
+    second.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "live-2",
+        "sequence": 2,
+        "streamEpoch": 1,
+    })
+    client.handle_message(json.dumps(second))
+    asyncio.run(client._flush_quote_callbacks())
+
+    assert persisted == [1, 2]
+    assert state.snapshot()["ETHUSD"].received_at == datetime(
+        2026, 12, 5, 2, 32, 57, 693000, tzinfo=UTC
+    )
