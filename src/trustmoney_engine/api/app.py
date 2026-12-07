@@ -91,6 +91,7 @@ def create_app(
     worker_token: str,
     *,
     price_feed_url: str = "",
+    price_feed_token: str = "",
     price_staleness_seconds: float = 5.0,
     price_startup_timeout_seconds: float = 15.0,
     max_concurrent_accounts: int = 16,
@@ -124,6 +125,17 @@ def create_app(
             market_state,
             on_quote=market_processor.notify_quote,
             on_market_state=market_processor.notify_market_state,
+            price_feed_token=price_feed_token,
+            source_cursors=store.market_source_cursors,
+            on_tick_event=lambda quote, event_id, sequence, stream_epoch: (
+                market_processor.notify_quote(
+                    quote,
+                    source_event_id=event_id,
+                    source_sequence=sequence,
+                    source_stream_epoch=stream_epoch,
+                )
+            ),
+            on_recovery_required=market_processor.mark_external_recovery_required,
         )
         if price_feed_url.strip()
         else None
@@ -141,6 +153,7 @@ def create_app(
                 price_client is not None
                 and price_client.is_connected
                 and price_client.is_handshaken
+                and price_client.is_protocol_ready
             ),
             max_concurrency=max_concurrent_accounts,
             symbol_processing_state=lambda symbol: market_processor.symbol_states.get(
