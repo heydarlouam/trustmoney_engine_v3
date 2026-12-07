@@ -7,13 +7,14 @@ history. SQLite is the Engine's durable operational store for account snapshots,
 active orders, order intake, and synchronization outbox records.
 
 > **Status: in-progress demo engine. Not approved for live-money or public demo-user traffic.**
-> Phase 2 (remove Engine-side financial workflows) is merged into `main` via PR
-> #12 and its live Supabase/PostgREST acceptance passed. Flutter consumer
-> confirmation remains; the Engine runtime has not been deployed.
+> Financial ownership has been cut over: Supabase performs financial mutations
+> synchronously; the Engine has no financial-event consumer. Current release
+> readiness is tracked in `PRODUCTION_ROADMAP.md`. The Engine runtime has not
+> been deployed.
 
 ## Project dashboard
 
-See [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) for the Single Engine goal,
+See [`PRODUCTION_ROADMAP.md`](PRODUCTION_ROADMAP.md) for the Single Engine goal,
 scope decisions, verified progress metrics, and remaining work.
 
 ## Development setup
