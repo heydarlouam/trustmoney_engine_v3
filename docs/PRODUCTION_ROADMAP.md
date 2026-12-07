@@ -105,39 +105,46 @@ For each PR:
 
 ## 5. Price Worker — durable Tick delivery protocol
 
-**Status: [ ] Not implemented. Next development phase after Engine-side queue/recovery work.**
+**Status: [ ] Worker-side implementation is on Draft PR #4; Engine integration and end-to-end acceptance remain open.**
 
-Current Worker main has BiQuote SignalR ingestion, market-state polling, feed-status transitions, WebSocket broadcasting, and retained latest-price snapshots. It does not yet prove lossless delivery of every Tick across Worker/Engine disconnects or restarts.
+- Worker repository: `heydarlouam/trustmoney-price-feed`.
+- PR #4: [feat: durable Tick delivery protocol](https://github.com/heydarlouam/trustmoney-price-feed/pull/4), Draft/open/unmerged/undeployed.
+- Code head: `2579728109eaa73dabaa3f0aea3b66cceb140a01`.
+- Documentation head: `cfde7720997184423b123bcb4971500892940e88`.
+- CI: run [47738628475](https://github.com/heydarlouam/trustmoney-price-feed/actions/runs/47738628475) and final documentation-head run [47738733328](https://github.com/heydarlouam/trustmoney-price-feed/actions/runs/47738733328) passed **39 tests**, TypeScript checks, and Wrangler deploy dry-run.
+- The 39 tests exercise the Node SQLite adapter with the same journal schema/transaction semantics. They are not live Cloudflare Durable Object acceptance tests.
+- No Cloudflare deployment, production secret change, or live Worker configuration change has been made.
 
-Implement and verify:
+### Worker-side implementation verified on PR #4
 
-- [ ] Assign a stable source event ID to each accepted Tick.
-- [ ] Maintain a monotonically increasing sequence per symbol.
-- [ ] Assign a stream/session epoch so sequence resets or stream replacement are detectable.
-- [ ] Persist each Tick durably in the Durable Object before broadcasting it.
-- [ ] Define retention limits and deterministic behavior when storage/retention is exhausted.
-- [ ] Engine acknowledges a Tick only after its SQLite journal append is committed.
-- [ ] ACKs are contiguous and independent per symbol; never ACK past a missing event.
-- [ ] Worker retains and replays unacknowledged events after Engine disconnect/restart.
-- [ ] Define reconnect resume cursors and a high-watermark handoff from replay to live delivery without gaps.
-- [ ] Make duplicate delivery safe through source-ID/epoch/sequence idempotency.
-- [ ] If the required sequence is outside retention, or continuity cannot be proven, mark only that symbol `RECOVERY_REQUIRED`; a latest quote or reconnect alone must not resume execution.
-- [ ] Storage-full and persistence failures fail closed for the affected symbol and are observable.
-- [ ] A backlog on one symbol must not stop healthy symbols.
-- [ ] Document protocol versioning, retention, ACK rules, recovery procedure, metrics, and operator actions.
+- [x] Generate a stable Worker event ID for each accepted Tick.
+- [x] Maintain a monotonically increasing sequence independently for each symbol.
+- [x] Persist a stream/session epoch so Worker restart or upstream-session replacement is detectable.
+- [x] Append the complete Tick payload and sequence atomically to Durable Object SQLite before delivery.
+- [x] Enforce a configurable high retention ceiling per symbol and fail closed when it is reached.
+- [x] Enforce contiguous per-symbol ACKs; duplicate ACKs are idempotent and invalid/missing event identities persist recovery.
+- [x] Retain unacknowledged events across Engine disconnect and Worker Durable Object restart.
+- [x] Reconcile Engine durable cursors and use a per-symbol high-watermark for replay-to-live handoff.
+- [x] Use a bounded per-symbol in-flight window; a backlog or retention failure in one symbol does not stop healthy lanes.
+- [x] Detect cursor rollback/ahead, missing retention, durable-write failure, malformed upstream frames, and malformed quote data.
+- [x] Keep latest-price snapshots separate from executable Tick delivery; snapshots never advance ACK cursors or clear recovery.
+- [x] Require a minimum-32-character `PRICE_FEED_TOKEN` on the single-Engine `/ws` endpoint; fail closed if missing or invalid.
+- [x] Expose stream epoch, per-symbol sequence/ACK cursors, queue depth, Engine resume state, and recovery state through health.
+- [x] Document protocol v1, ACK/replay rules, recovery states, limits, and operational constraints.
 
-Required tests:
-- [ ] Worker restart with unacknowledged events.
-- [ ] Engine restart after durable append but before ACK.
-- [ ] Duplicate replay and duplicate ACK.
-- [ ] Missing sequence / retention gap.
-- [ ] Storage full and durable-write failure.
-- [ ] Replay-to-live high-watermark race.
-- [ ] Independent symbol lanes and per-symbol contiguous ACK.
-- [ ] Disconnect/reconnect and prolonged outage.
-- [ ] At-least-once delivery with idempotent Engine processing.
+### Cross-service items still open
 
-**Exit criteria:** end-to-end evidence that every retained accepted Tick is durably journaled by Engine before ACK, replay is gap-free, duplicates are harmless, and an unprovable gap blocks only the affected symbol.
+- [ ] Upgrade Engine V3 PriceFeedClient to authenticate with the Worker token and implement protocol v1.
+- [ ] Persist Worker event ID, source sequence, and stream epoch atomically with the Engine SQLite Tick journal.
+- [ ] ACK only after the Engine SQLite append commits; deduplicate replay by event ID/epoch/sequence.
+- [ ] Handle `resume_required` on an existing Engine connection and resend durable per-symbol cursors.
+- [ ] Verify replayed Ticks are appended/recovered without re-executing already committed trading effects.
+- [ ] Define and review the explicit recovery-clear procedure. No automatic/force-clear endpoint exists; recovery must not be cleared by reconnect or a latest quote.
+- [ ] Run real Cloudflare Durable Object acceptance for restart, disconnect, ACK loss, replay, retention exhaustion, storage failure, and replay/live race.
+- [ ] Confirm whether Flutter connects directly to the Price Worker `/ws`. PR #4 now makes `/ws` an authenticated single-Engine endpoint; if Flutter needs direct prices, define a separate compatible read-only contract before merge/deploy.
+- [ ] Complete live seven-symbol readiness and end-to-end acceptance after Engine integration.
+
+**Exit criteria:** not met. PR #4 is implementation on an open branch, not merged or deployed. End-to-end Engine ACK/replay and live Durable Object acceptance are still required.
 
 ## 6. Engine — integrate and accept the durable feed
 
@@ -236,6 +243,8 @@ Tasks:
 ## 10. Flutter integration acceptance
 
 **Status: [ ] Not verified from source in the connected GitHub repositories.**
+
+Price-feed compatibility check: confirm whether Flutter consumes the Price Worker WebSocket directly. The current Price Worker PR #4 reserves authenticated `/ws` for one Engine consumer; do not merge/deploy until the Flutter consumption path is verified or a separate read-only endpoint is agreed.
 
 The Flutter repository was not among the three repositories accessible during this review. These are required integration checks and must be verified against the actual Flutter source before release:
 
@@ -337,3 +346,4 @@ No automatic deployment, merge, or Production switch is implied by completion of
 | Date | Update | Evidence | Next step |
 |---|---|---|---|
 | 2026-12-07 | Engine critical-path branches reviewed and updated: PR #26 absorbs PR #27; PR #28 and #29 rebased; closed-market pending gate and disconnect continuity guard added. PR #27 closed as superseded. PR #22 event-table docs corrected; PR #23 account-version contract corrected; PR #10 marked stale. PR #24 recovery comparator hardened to validate every persisted Order field. | PR #24 final head `7b56e9e0efc52a96d60b0a0431ecf180feedfc48`: 165 tests, Ruff, Mypy, live PostgREST recovery; #25: 164 tests; #26: 168 tests; #28: 172 tests; #29: 202 tests. No merge/deploy. | Begin Price Worker durable Tick ID/sequence/epoch, persistence, ACK, replay, and gap-recovery phase. |
+| 2026-12-07 | Began Price Worker durable Tick protocol on Draft PR #4. Worker-side SQLite journal, per-symbol sequence/epoch, contiguous ACK/replay/high-watermark, fail-closed recovery, token auth, health metrics, and docs implemented. | Code head `2579728109eaa73dabaa3f0aea3b66cceb140a01`; 39 tests, TypeScript, Wrangler dry-run passed; no deployment. | Upgrade Engine PriceFeedClient and run end-to-end Durable Object acceptance; confirm Flutter WebSocket consumer compatibility. |
