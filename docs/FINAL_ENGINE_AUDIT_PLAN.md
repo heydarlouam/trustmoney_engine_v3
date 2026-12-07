@@ -253,11 +253,13 @@ deferred unless explicitly approved.
   is a non-blocking Starlette/httpx TestClient deprecation notice.
 - PR #28 remains Draft/open/unmerged in the stacked chain; this phase closure
   does not authorize merge or deployment.
-- Next: **Tick Queue Backpressure**. First perform a read-only architecture and
-  code audit of the unbounded `asyncio.Queue` in `MarketTickProcessor`,
-  its producers/consumers, per-symbol ordering, overload and stale-tick
-  handling, and interactions with account processing and liquidation.
-  Then write the acceptance criteria and targeted test matrix before coding.
+- Tick Queue Backpressure: **Engine-local implementation completed and
+  documented** in [`TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
+  The current implementation uses a durable SQLite per-symbol journal and
+  sequential consumers. Worker-originated event identity/sequence/epoch,
+  durable retention, ACK, replay/high-watermark handoff, and retention-gap
+  recovery remain separate integration gates; local journaling alone does not
+  prove end-to-end no-loss delivery.
 
 
 ### Feed interruption continuity — Engine Tick phase hardening
