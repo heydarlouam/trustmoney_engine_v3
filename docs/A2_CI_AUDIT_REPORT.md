@@ -8,7 +8,7 @@
 
 ## Executive result
 
-**A2 is not complete.** The current branch HEAD has no recorded Engine CI run for either the `push` or `pull_request` event. The latest successful Engine CI run associated with this branch is run [47754685574](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47754685574), on older commit `7221795c581cbdd4eef24ca6c3dac675815c523e`.
+**A2 is not complete.** The pre-fix branch HEAD had no recorded Engine CI run for either the `push` or `pull_request` event. The workflow already supported `workflow_dispatch`; the missing trigger was a push to `production-readiness`. The latest successful Engine CI run associated with this branch is run [47754685574](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47754685574), on older commit `7221795c581cbdd4eef24ca6c3dac675815c523e`.
 
 The current HEAD is 19 commits ahead of that tested commit. The comparison includes source and test changes in `api/app.py`, `marketdata/price_feed.py`, `storage/sqlite_store.py`, `trading/intake.py`, `trading/market_loop.py`, `trading/processor.py`, and their tests. Therefore the older green run cannot be treated as proof for the current HEAD.
 
@@ -20,9 +20,9 @@ File: `.github/workflows/ci.yml`
 - Install: `python -m pip install -e ".[dev]"`
 - Gates: `pytest`, `ruff check .`, `mypy src`
 - The workflow has a single `quality` job.
-- Push trigger currently targets `main` only.
-- Pull requests trigger the workflow; `workflow_dispatch` is not configured.
-- A direct push to `production-readiness` does not trigger this workflow.
+- Before the fix, push trigger targeted `main` only.
+- Pull requests trigger the workflow.
+- `workflow_dispatch` was already configured before the fix.
 
 ### Latest available successful run
 
@@ -53,7 +53,7 @@ No secret values were accessed or exposed.
 
 ## Required actions to close A2
 
-1. Make the Engine CI workflow runnable for `production-readiness` (either add that branch to the push trigger and add manual dispatch, or use a reviewed PR targeting the branch).
+1. **Completed:** added `production-readiness` to the Engine CI push trigger. Existing `workflow_dispatch` was preserved.
 2. Run the full Engine CI against exact HEAD `e3b5a5f0ad21f81dadd90456f4e7c74d17129362`.
 3. Record the exact run URL, SHA, and separate pytest/Ruff/Mypy outcomes. Do not treat skipped live workflows as passing.
 4. Decide which live integration workflows must be manually dispatched against the current branch and record whether each is passed, failed, or blocked by missing configuration/secrets.
@@ -61,9 +61,15 @@ No secret values were accessed or exposed.
 
 ## Safety record
 
-- Read-only GitHub inspection only.
-- No code or workflow changes.
+- Initial audit was read-only; a subsequent approved change updated only `.github/workflows/ci.yml` and this report.
 - No PR merge/closure.
 - No secret access or modification.
 - No Supabase or Cloudflare operation.
 - No deployment.
+
+
+## Correction and follow-up (2026-12-07)
+
+The initial report incorrectly stated that `workflow_dispatch` was not configured. Re-reading the exact workflow file confirmed that manual dispatch was already present. The actual gap was only the missing `production-readiness` push branch filter. This was corrected in commit `2ac214628255952569bc63bd340ba61961e61306`.
+
+The corrected workflow was re-read from GitHub and contains both `main` and `production-readiness` under `push.branches`, while preserving `pull_request` and `workflow_dispatch`. GitHub Actions did not expose a run for the new commit at the time of verification; the most recent listed Engine CI run remains on the older SHA `7221795c581cbdd4eef24ca6c3dac675815c523e`. Therefore the workflow change is committed, but the CI execution gate remains unverified and A2 stays open.
