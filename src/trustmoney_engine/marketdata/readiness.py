@@ -25,6 +25,13 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
         return {"ready": False, "status": "disconnected", **empty}
     if not client.is_handshaken:
         return {"ready": False, "status": "awaiting_handshake", **empty}
+    if not client.is_protocol_ready:
+        return {
+            "ready": False,
+            "status": "awaiting_replay",
+            **empty,
+            "recovery_required_symbols": sorted(client.recovery_required_symbols),
+        }
 
     available = state.snapshot()
     open_symbols = {
@@ -63,4 +70,5 @@ def market_readiness(state: MarketState, client: PriceFeedClient | None) -> dict
         "stale_symbols": stale,
         "closed_symbols": closed,
         "unknown_market_state_symbols": unknown,
+        "recovery_required_symbols": sorted(client.recovery_required_symbols),
     }
