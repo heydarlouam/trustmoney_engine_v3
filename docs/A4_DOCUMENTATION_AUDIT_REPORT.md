@@ -1,9 +1,9 @@
 # A4 — Engine documentation audit
 
-**Status:** Completed  
+**Status:** Documentation corrections completed; final CI acceptance pending  
 **Branch:** `production-readiness`  
-**Final implementation SHA:** `9009ff135d4a665ef0ecbd0fe8945cec7c0b4e94`  
-**CI:** [Run 47769169008](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769169008) — all four jobs passed.
+**Documentation-correction checkpoint:** `9009ff135d4a665ef0ecbd0fe8945cec7c0b4e94` (all four CI jobs passed in [Run 47769169008](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769169008)).  
+**Latest docs-only HEAD:** `e352fe314684e094f6d7e9812d80ab58b4ab32c1`. Its CI run [47769335355](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769335355) was cancelled by workflow concurrency before jobs were created; final acceptance requires a successful rerun on this latest HEAD.
 
 ## Scope
 
@@ -55,4 +55,4 @@ PR #23 (`docs: reconcile Engine and Supabase contracts with live implementation`
 
 ## Acceptance
 
-A4 documentation corrections are complete. Remaining Worker delivery guarantees, live Supabase catalog re-verification, Flutter contract confirmation, and deployment evidence remain separate roadmap packages and are not represented as completed by this documentation audit.
+A4 documentation corrections are implemented and committed. Formal package closure is pending a successful CI run on the latest docs-only HEAD (`e352fe314684e094f6d7e9812d80ab58b4ab32c1`). Remaining Worker delivery guarantees, live Supabase catalog re-verification, Flutter contract confirmation, and deployment evidence remain separate roadmap packages and are not represented as completed by this documentation audit.
