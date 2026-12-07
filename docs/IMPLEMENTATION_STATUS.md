@@ -1,15 +1,16 @@
 # Implementation status — TrustMoney Engine V3
 
-Last verified: 2026-12-07  
+Last historical log update: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/tick-queue-backpressure-engine` (Draft PR #29; based on Draft PR #28; not merged or deployed)  
-Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
+Current integration branch: `production-readiness` (see [`PRODUCTION_ROADMAP.md`](../PRODUCTION_ROADMAP.md) for the authoritative current status).  
+
+> **Reading note:** this file is a chronological implementation log. Older dated sections below intentionally preserve the state and branch names at the time they were written; they are not the current branch/status. Do not use historical PR/branch statements as current release status.
 
 
 
 ## Current workstream — Tick Queue Backpressure (Engine side, 2026-12-07)
 
-**Implementation status: complete; CI verified; awaiting user phase sign-off.** Detailed operational and technical contract: [`docs/TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
+**Implementation status: integrated into `production-readiness`; CI verified.** Detailed operational and technical contract: [`docs/TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
 
 - Replaced the unbounded in-memory full-snapshot Tick queue with the durable SQLite `market_tick_events` journal, per-symbol `market_tick_cursors`, and seven independent sequential symbol consumers.
 - A committed event contains the exact Decimal quote, Worker timestamps, Engine receive timestamp, and market state captured at arrival. Its local per-symbol sequence and ingested cursor are committed together before the symbol wake-up is signalled.
@@ -21,7 +22,7 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - Local event processing is at-least-once across a crash between account commit and processed-cursor advance; this phase does not claim exactly-once delivery. Local sequences are not Worker source sequences.
 - CI on final implementation head `b1fefa117e5ad2a7ccc8e05fa30b257ddc8ebfc0`: PR run [47730611352](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47730611352) passed **197 tests**, Ruff, and Mypy (26 source files). One non-blocking Starlette/httpx TestClient deprecation warning remains.
 - CI workflow now runs for Pull Requests, pushes to `main`, and manual dispatch, avoiding duplicate branch-push CI on PR branches.
-- Draft PR #29 remains open, unmerged, and undeployed. No Supabase schema/data, Worker, Production deployment, or multi-Engine work changed.
+- Draft PR #29 was the historical implementation vehicle; its Engine changes are now included in `production-readiness`. This does not imply Price Worker ACK/Replay completion or authorize deployment.
 - **Remaining integration gate:** Price Worker source sequence/event ID/epoch, durable retention, contiguous ACK, replay/live high-watermark handoff, and retention-gap recovery are not implemented yet. Sustained capacity testing remains deferred until near Production; no capacity number is claimed.
 
 ## Current status — financial cutover review branch (2026-12-06)
