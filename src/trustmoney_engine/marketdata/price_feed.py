@@ -369,7 +369,7 @@ class PriceFeedClient:
         if message_type == "resume_state":
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_resume_state_protocol_version")
-            resume_symbol = payload.get("resume_symbol")
+            resume_symbol = payload.get("symbol")
             if not isinstance(resume_symbol, str) or resume_symbol not in SUPPORTED_SYMBOLS:
                 raise PriceFeedPayloadError("resume_state_symbol_invalid")
             _integer(payload.get("acknowledgedSequence"), "resume_acknowledged_sequence")
@@ -390,30 +390,30 @@ class PriceFeedClient:
                     else "worker_reported_recovery_required"
                 )
                 if reason in REPLAYABLE_RECOVERY_REASONS:
-                    self._recovery_pending_resume_symbols[resume_symbol] = reason
+                    self._recovery_pending_symbols[resume_symbol] = reason
                     callback = self._on_recovery_pending
                 else:
-                    self._recovery_required_resume_symbols[resume_symbol] = reason
+                    self._recovery_required_symbols[resume_symbol] = reason
                     callback = self._on_recovery_required
                 if callback is not None:
                     result = callback(resume_symbol, reason)
                     if result is not None:
                         self._pending_callbacks.append(result)
-            self._resume_state_resume_symbols.add(resume_symbol)
+            self._resume_state_symbols.add(resume_symbol)
             return False
         if message_type == "replay_complete":
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_replay_complete_protocol_version")
-            replay_symbol = payload.get("replay_symbol")
+            replay_symbol = payload.get("symbol")
             if not isinstance(replay_symbol, str) or replay_symbol not in SUPPORTED_SYMBOLS:
                 raise PriceFeedPayloadError("replay_complete_symbol_invalid")
             _integer(payload.get("highWatermark"), "replay_high_watermark")
             if not isinstance(payload.get("recoveryRequired"), bool):
                 raise PriceFeedPayloadError("replay_recovery_state_invalid")
-            if replay_symbol not in self._resume_state_replay_symbols:
+            if replay_symbol not in self._resume_state_symbols:
                 raise PriceFeedPayloadError("replay_complete_before_resume_state")
-            self._replay_complete_replay_symbols.add(replay_symbol)
-            pending_reason = self._recovery_pending_replay_symbols.pop(replay_symbol, None)
+            self._replay_complete_symbols.add(replay_symbol)
+            pending_reason = self._recovery_pending_symbols.pop(replay_symbol, None)
             if payload.get("recoveryRequired") is True or pending_reason is not None:
                 reason = (
                     pending_reason
@@ -421,7 +421,7 @@ class PriceFeedClient:
                         replay_symbol, "worker_reported_recovery_required"
                     )
                 )
-                self._recovery_required_replay_symbols[replay_symbol] = reason
+                self._recovery_required_symbols[replay_symbol] = reason
                 if self._on_recovery_required is not None:
                     result = self._on_recovery_required(replay_symbol, reason)
                     if result is not None:
@@ -430,22 +430,22 @@ class PriceFeedClient:
         if message_type == "recovery_required":
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_recovery_protocol_version")
-            recovery_symbol = payload.get("recovery_symbol")
-            recovery_reason_value = payload.get("recovery_reason_value")
+            recovery_symbol = payload.get("symbol")
+            recovery_reason_value = payload.get("reason")
             if not isinstance(recovery_symbol, str) or recovery_symbol not in SUPPORTED_SYMBOLS:
                 raise PriceFeedPayloadError("recovery_symbol_invalid")
             if not isinstance(recovery_reason_value, str) or not recovery_reason_value.strip():
                 raise PriceFeedPayloadError("recovery_reason_invalid")
             if (
                 recovery_reason_value in REPLAYABLE_RECOVERY_REASONS
-                and recovery_symbol not in self._recovery_required_recovery_symbols
+                and recovery_symbol not in self._recovery_required_symbols
             ):
-                self._replay_complete_recovery_symbols.discard(recovery_symbol)
-                self._recovery_pending_recovery_symbols[recovery_symbol] = recovery_reason_value
+                self._replay_complete_symbols.discard(recovery_symbol)
+                self._recovery_pending_symbols[recovery_symbol] = recovery_reason_value
                 callback = self._on_recovery_pending
             else:
-                self._recovery_pending_recovery_symbols.pop(recovery_symbol, None)
-                self._recovery_required_recovery_symbols[recovery_symbol] = recovery_reason_value
+                self._recovery_pending_symbols.pop(recovery_symbol, None)
+                self._recovery_required_symbols[recovery_symbol] = recovery_reason_value
                 callback = self._on_recovery_required
             if callback is not None:
                 result = callback(recovery_symbol, recovery_reason_value)
