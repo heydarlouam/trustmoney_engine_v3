@@ -13,6 +13,7 @@ from trustmoney_engine.marketdata import price_feed as price_feed_module
 from trustmoney_engine.marketdata.price_feed import (
     PriceFeedClient,
     PriceFeedPayloadError,
+    parse_tick_event_payload,
     parse_tick_payload,
 )
 from trustmoney_engine.marketdata.readiness import market_readiness
@@ -782,3 +783,164 @@ def test_async_market_state_callback_is_flushed_for_symbol_lane_wakeup() -> None
 
     assert received == [("XAUUSD", "closed")]
 
+
+
+def test_parse_protocol_v1_tick_event_preserves_source_identity() -> None:
+    payload = tick()
+    payload.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "worker-event-1251",
+        "sequence": 1251,
+        "streamEpoch": 4,
+    })
+    decoded = json.loads(
+        json.dumps(payload), parse_float=Decimal, parse_int=Decimal
+    )
+
+    quote, event_id, sequence, stream_epoch = parse_tick_event_payload(decoded)
+
+    assert quote.symbol == "ETHUSD"
+    assert quote.bid == Decimal("1387.47")
+    assert event_id == "worker-event-1251"
+    assert sequence == 1251
+    assert stream_epoch == 4
+
+
+def test_protocol_v1_requires_versioned_handshake_and_builds_durable_resume() -> None:
+    class FakeSocket:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        async def send(self, value: str) -> None:
+            self.sent.append(value)
+
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        source_cursors=lambda: {
+            symbol: {"sequence": 12 if symbol == "XAUUSD" else 0,
+                     "streamEpoch": 3 if symbol == "XAUUSD" else 0}
+            for symbol in price_feed_module.SUPPORTED_SYMBOLS
+        },
+    )
+    legacy_handshake = {
+        "type": "connected",
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+    }
+    assert not client.handle_message(json.dumps(legacy_handshake))
+    assert not client.is_handshaken
+
+    protocol_handshake = {**legacy_handshake, "protocolVersion": 1, "feed": "subscribed"}
+    assert client.handle_message(json.dumps(protocol_handshake))
+    assert client.is_handshaken
+    assert not client.is_protocol_ready
+
+    socket = FakeSocket()
+    asyncio.run(client._send_protocol_messages(socket))
+    assert len(socket.sent) == 1
+    resume = json.loads(socket.sent[0])
+    assert resume["type"] == "resume"
+    assert resume["protocolVersion"] == 1
+    assert resume["cursors"]["XAUUSD"] == {"sequence": 12, "streamEpoch": 3}
+
+
+def test_tick_event_ack_is_queued_only_after_durable_callback_finishes() -> None:
+    persisted: list[tuple[str, int, int]] = []
+
+    async def persist(
+        quote: MarketQuote, event_id: str, sequence: int, stream_epoch: int
+    ) -> bool:
+        await asyncio.sleep(0)
+        persisted.append((event_id, sequence, stream_epoch))
+        return True
+
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        on_tick_event=persist,
+    )
+    handshake = {
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }
+    assert client.handle_message(json.dumps(handshake))
+
+    event = tick()
+    event.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "worker-event-1",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+    assert not client.handle_message(json.dumps(event))
+    assert persisted == []
+    assert client._pending_acks == []
+
+    asyncio.run(client._flush_quote_callbacks())
+
+    assert persisted == [("worker-event-1", 1, 1)]
+    assert client._pending_acks == [{
+        "type": "ack",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "sequence": 1,
+        "streamEpoch": 1,
+        "eventId": "worker-event-1",
+    }]
+
+
+def test_protocol_readiness_allows_one_recovery_required_symbol_without_stopping_others() -> None:
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+    )
+    handshake = {
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }
+    assert client.handle_message(json.dumps(handshake))
+
+    for symbol in price_feed_module.SUPPORTED_SYMBOLS:
+        client.handle_message(json.dumps({
+            "type": "resume_state",
+            "protocolVersion": 1,
+            "symbol": symbol,
+            "acknowledgedSequence": 0,
+            "highWatermark": 0,
+            "earliestRetainedSequence": 1,
+            "streamEpoch": 1,
+            "recoveryRequired": symbol == "XAUUSD",
+            "recoveryReason": "worker_retention_gap" if symbol == "XAUUSD" else None,
+        }))
+        if symbol != "XAUUSD":
+            client.handle_message(json.dumps({
+                "type": "replay_complete",
+                "protocolVersion": 1,
+                "symbol": symbol,
+                "highWatermark": 0,
+                "streamEpoch": 1,
+                "recoveryRequired": False,
+            }))
+
+    client.handle_message(json.dumps({
+        "type": "recovery_required",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "reason": "worker_retention_gap",
+        "highWatermark": 0,
+    }))
+
+    assert client.is_protocol_ready
+    assert client.recovery_required_symbols == {"XAUUSD": "worker_retention_gap"}
