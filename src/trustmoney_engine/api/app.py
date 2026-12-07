@@ -252,7 +252,7 @@ def create_app(
                         raise HTTPException(status_code=409, detail="market_closed")
                     if status != "open":
                         raise HTTPException(status_code=409, detail="market_state_unavailable")
-                if intent.operation == "close_order":
+                if intent.operation in {"close_order", "modify_order", "cancel_order"}:
                     try:
                         runtime = runtimes.get_or_load(user_id)
                         raw_order = next(
@@ -265,10 +265,12 @@ def create_app(
                     if raw_order is not None:
                         status = market_state.market_status(str(raw_order.get("symbol", "")))
                         if status == "closed":
-                            raise HTTPException(
-                                status_code=409,
-                                detail="market_closed_manual_close_not_allowed",
+                            detail = (
+                                "market_closed_manual_close_not_allowed"
+                                if intent.operation == "close_order"
+                                else "market_closed_order_mutation_not_allowed"
                             )
+                            raise HTTPException(status_code=409, detail=detail)
                         if status != "open":
                             raise HTTPException(
                                 status_code=409, detail="market_state_unavailable"

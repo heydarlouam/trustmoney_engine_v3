@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from trustmoney_engine.domain import Instrument, MarketQuote
 from trustmoney_engine.marketdata.state import MarketState
@@ -359,3 +361,78 @@ def test_pending_order_can_be_registered_while_market_is_closed(
     account = store.load_account("u1")
     assert account is not None
     assert account["pending_margin"] == "63.33333333"
+
+
+@pytest.mark.parametrize("operation", ["cancel_order", "modify_order"])
+def test_order_mutation_waits_without_consuming_attempts_while_market_is_closed(
+    tmp_path: Path, operation: str,
+) -> None:
+    import asyncio
+
+    store, runtimes, market, worker = _setup(tmp_path)
+    now = datetime.now(UTC)
+    snapshot = store.load_account("u1")
+    assert snapshot is not None
+    snapshot.update({"pending_margin": "66.66666667", "free_margin": "933.33333333"})
+    store.save_account("u1", "a1", snapshot, 1, now.isoformat())
+    pending = {
+        "id": "closed-pending", "user_id": "u1", "account_id": "a1",
+        "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
+        "size": "0.10", "status": "pending", "leverage": 300,
+        "margin": "66.66666667", "commission": "0", "pnl": "0",
+        "pending_price": "2000", "entry_price": None, "exit_price": None,
+        "stop_loss": "1900", "take_profit": "2100", "version": 1,
+    }
+    store.save_order("closed-pending", "u1", "a1", "pending", 1, pending, now.isoformat())
+    runtimes.refresh("u1")
+    assert market.set_market_state("XAUUSD", "closed", checked_at=now)
+    payload = {
+        "request_id": f"closed-{operation}", "user_id": "u1", "account_id": "a1",
+        "operation": operation, "order_id": "closed-pending",
+    }
+    if operation == "modify_order":
+        payload["stop_loss"] = "1890"
+        payload["take_profit"] = "2200"
+    store.accept_request(payload["request_id"], "u1", operation, payload, now.isoformat())
+
+    deferred = asyncio.run(worker.process_batch())
+
+    assert deferred == {"claimed": 1, "completed": 0, "retried": 1}
+    unchanged = store.list_active_orders("u1")[0]
+    assert unchanged["status"] == "pending"
+    assert unchanged["version"] == 1
+    assert unchanged["margin"] == "66.66666667"
+    assert unchanged["stop_loss"] == "1900"
+    assert unchanged["take_profit"] == "2100"
+    account_after_defer = store.load_account("u1")
+    assert account_after_defer is not None
+    assert account_after_defer["pending_margin"] == "66.66666667"
+    with store.reader() as db:
+        queue = db.execute(
+            "SELECT status,attempts,lease_expires_at,last_error FROM intake_queue WHERE request_id=?",
+            (payload["request_id"],),
+        ).fetchone()
+        assert tuple(queue[:3]) == ("accepted", 0, None)
+        assert queue["last_error"] == "market_closed_order_mutation_deferred"
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+
+    reopened_at = now + timedelta(seconds=10)
+    assert market.set_market_state("XAUUSD", "open", checked_at=reopened_at)
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE intake_queue SET next_attempt_at=? WHERE request_id=?",
+            (datetime.now(UTC).isoformat(), payload["request_id"]),
+        )
+    completed = asyncio.run(worker.process_batch())
+    assert completed == {"claimed": 1, "completed": 1, "retried": 0}
+    final_orders = store.list_active_orders("u1")
+    if operation == "cancel_order":
+        assert final_orders == []
+        assert store.load_account("u1")["pending_margin"] == "0.00000000"
+    else:
+        assert final_orders[0]["status"] == "pending"
+        assert final_orders[0]["version"] == 2
+        assert final_orders[0]["stop_loss"] == "1890"
+        assert final_orders[0]["take_profit"] == "2200"
+    with store.reader() as db:
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 1

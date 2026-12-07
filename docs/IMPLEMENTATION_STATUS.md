@@ -2,7 +2,7 @@
 
 Last verified: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/order-idempotency-replay` (stacked Draft PR #26; based on Draft PR #25 and Draft PR #24; not merged or deployed)  
+Current branch: `fix/closed-market-margin-liquidation` (Draft PR #28; based on the updated Draft PR #26, PR #25 and PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order lifecycle HTTP coverage).
 
 ## Current status — financial cutover review branch (2026-12-06)
@@ -62,7 +62,7 @@ Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (real order
 - A failed registration whose result was ambiguous remains state 0, so a client retry safely repeats the same Supabase RPC. The RPC itself is already idempotent for the same request/payload. Explicit failed-intake retry resets the local registration state to 0 and retains the intended retry path.
 - Added SQLiteStore read-only accessors for durable receipt existence and order-intent registration state. No table or column was added.
 - Added API regression coverage for replay after market closure, no duplicate registration after a successful reservation, no resurrection of a locally rejected/failed intent, request-ID payload mismatch rejection, and retry after an ambiguous registration timeout. The Intake worker test also replays an already committed request and proves it does not apply the account/order transition or create another Outbox row.
-- GitHub Actions Engine CI on final code commit `09e3d741ee22aedf9d1f1e3aedbecd46c2199aab` passed **166 tests**, Ruff, and Mypy (push run `47706941708`; PR run `47706947088`).
+- GitHub Actions Engine CI on final code commit `09e3d741ee22aedf9d1f1e3aedbecd46c2199aab` passed **168 tests**, Ruff, and Mypy (push run `47732599507`; PR run `47732608313`) on integrated commit `020f977a9f13b483359679fdb5bc269cdb76c80e`.
 - Existing live PostgREST integration run `47644175627` verified exact replay of `engine_register_order_intent_v1` and `sync_engine_order_result_v1`; this phase did not repeat a live mutating Supabase test because no Supabase RPC/schema code changed.
 - No Supabase schema, migration, production row, SQLite schema, Cloudflare Worker, or deployment was changed.
 - Draft PR #26 is stacked on Draft PR #25, which is stacked on Draft PR #24. All remain unmerged and undeployed.
@@ -421,3 +421,59 @@ At the Phase 2 checkpoint, the intake worker was explicitly callable and not yet
 - Every account must commit exactly one updated snapshot, preserve all three active orders, calculate the expected aggregate floating PnL/equity, and advance its local version exactly once.
 - The test verifies observed worker-thread concurrency, that all worker calls have drained, SQLite PRAGMA integrity_check returns ok, all 32 snapshots and 96 open orders remain present, and no Outbox events are created for floating-PnL-only updates.
 - This is a deterministic application-level capacity/concurrency test, not a production-scale throughput benchmark. SQLite write transactions remain serialized; it does not establish multi-process or multi-host safety.
+
+
+## Closed-market margin and liquidation contract — 2026-12-07
+
+- Closed-market open positions remain open and retain used margin; pending
+  orders retain pending margin. Their last valid retained Bid/Ask marks continue
+  to contribute floating PnL and equity. Free margin is equity less both
+  reservations; other open symbols continue processing.
+- Ordinary cancel, close, and modify operations are rejected while closed.
+  If a request was accepted while open but the market closes before Intake
+  processes it, it is returned to accepted state without consuming an attempt
+  and waits for the market to reopen.
+- Account-wide liquidation is the sole closed-market mutation exception. It
+  closes every open position using live quotes for open markets and retained
+  last-valid Bid/Ask for closed markets, cancels pending orders, and records
+  per-symbol price provenance in the existing Outbox.
+- Added SQLite-backed tests for retained margin, valuation, mixed-market
+  liquidation, correct Bid execution, pending reservation release, and
+  durable provenance. Final branch head 1adbcb7029843cd58f4d91bc96e6606eb7f8a3c7
+  passed Engine CI push run 47712260204 and PR run 47712254289: 170 tests,
+  Ruff, and Mypy (26 source files). Pytest reported one existing
+  Starlette/httpx deprecation warning. No Supabase schema/data or Worker changed.
+
+
+## Phase closure — Closed-market margin and liquidation (2026-12-07)
+
+**Status: CLOSED — user approved.**
+
+The closed-market accounting contract and implementation are complete. Open
+positions keep used margin while their symbol is closed; pending orders keep
+pending margin; retained last-valid quotes continue mark-to-market valuation.
+Other open symbols continue processing independently. Ordinary order
+cancel/close/modify requests are blocked while closed, and already-accepted
+requests are deferred without consuming retry attempts until reopen.
+Account-wide liquidation is the explicit exception: it settles every open
+position with live quotes for open symbols and retained last-valid Bid/Ask for
+closed symbols, cancels pending orders, and records per-symbol provenance.
+
+Verification on final documentation head
+`ce4638b1def842e9c678e3ed6083a2f170b780ec`:
+- 170 tests passed.
+- Ruff passed.
+- Mypy passed (26 source files).
+- Push CI run `47712364401` passed.
+- PR CI run `47712368697` passed.
+- One non-blocking Starlette/httpx TestClient deprecation warning remains.
+
+Draft PR #28 remains open and unmerged as part of the stacked review chain.
+No Production deployment, Supabase change, or Worker change was made.
+
+**Next phase:** Tick Queue Backpressure. The current tick processor uses an
+unbounded `asyncio.Queue`; `max_queue_size` is only a warning threshold.
+The next phase starts with a read-only audit of tick ingestion, queue consumers,
+ordering/coalescing semantics, overload behavior, freshness guarantees, and
+liquidation safety. No implementation starts until that audit and test plan
+are reviewed.

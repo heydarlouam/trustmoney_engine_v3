@@ -19,6 +19,12 @@ logger = logging.getLogger(__name__)
 class QuoteSource(Protocol):
     def get_fresh(self, symbol: str, now: datetime | None = None) -> MarketQuote: ...
 
+    def market_status(self, symbol: str) -> str: ...
+
+
+class MarketNotTradableDeferred(RuntimeError):
+    """An accepted order mutation must wait until its symbol is tradable."""
+
 
 class OrderIntentClient(Protocol):
     async def register_order_intent(self, payload: dict[str, Any]) -> dict[str, Any]: ...
@@ -237,6 +243,9 @@ class OrderIntakeWorker:
             return "completed"
         except asyncio.CancelledError:
             raise
+        except MarketNotTradableDeferred as exc:
+            self.store.defer_intake(item["request_id"], str(exc))
+            return "retried"
         except Exception as exc:  # noqa: BLE001 - retry transient Supabase failures  # noqa: BLE001 - preserve durable work on every failure
             self.store.fail_intake(
                 item["request_id"], f"{type(exc).__name__}: {exc}",
@@ -246,6 +255,13 @@ class OrderIntakeWorker:
     async def _process_item(self, item: dict[str, Any]) -> None:
         async with self.runtimes.account_lock(item["user_id"]):
             await self._process_item_locked(item)
+
+    def _ensure_market_open_for_mutation(self, order: Order) -> None:
+        status = self.quotes.market_status(order.symbol)
+        if status == "closed":
+            raise MarketNotTradableDeferred("market_closed_order_mutation_deferred")
+        if status != "open":
+            raise MarketNotTradableDeferred("market_state_unavailable_order_mutation_deferred")
 
     async def _process_item_locked(self, item: dict[str, Any]) -> None:
         payload = item["payload"]
@@ -258,6 +274,7 @@ class OrderIntakeWorker:
         if str(payload.get("user_id")) != user_id:
             raise ValueError("request_user_identity_mismatch")
 
+        mutation_order: Order | None = None
         if operation == "place_order":
             runtime = await self.bootstrap.prepare_new_order(user_id, request_id)
             account_id = str(payload.get("account_id"))
@@ -301,6 +318,8 @@ class OrderIntakeWorker:
             order = _order_from_dict(raw_order)
             if order.user_id != user_id or order.account_id != account_id:
                 raise ValueError("order_identity_mismatch")
+            mutation_order = order
+            self._ensure_market_open_for_mutation(order)
             if operation == "cancel_order":
                 decision = self.processor.cancel_order(snapshot=runtime.account_snapshot, order=order)
             elif operation == "close_order":
@@ -339,6 +358,8 @@ class OrderIntakeWorker:
                 raise ValueError("unsupported_order_operation")
 
         changed_order = decision.orders[0]
+        if mutation_order is not None:
+            self._ensure_market_open_for_mutation(mutation_order)
         account_version, previous_local_version = self.store.account_versions(user_id)
         next_local_version = previous_local_version + 1
         order_data = _order_to_dict(changed_order)

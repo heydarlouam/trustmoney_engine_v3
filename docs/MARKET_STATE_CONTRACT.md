@@ -159,3 +159,47 @@ authorized for this metadata.
 The live disconnect/reconnect test is currently gated by the missing
 `PRICE_WORKER_TEST_TOKEN` GitHub Actions secret. Do not claim outage acceptance
 until that test is enabled and passes.
+
+
+## Closed-market account reservation and liquidation
+
+- An open position remains open while its symbol is closed. Its used margin is
+  not released; its floating PnL and account equity continue to use the durable
+  last valid pre-close Bid/Ask mark. Pending orders keep their pending-margin
+  reservation as well.
+- Free margin remains equity minus used margin minus pending margin. Other open
+  symbols continue normal quote processing independently.
+- Ordinary cancel, close, and modify requests for an order whose market is
+  closed are rejected at API ingress. The Intake worker repeats the market
+  state check, including immediately before local commit. If a request was
+  accepted while the market was open but the market closes before processing,
+  it is deferred without consuming an attempt or changing the order/account.
+- Account liquidation is the explicit exception to the closed-market freeze.
+  When account equity reaches the liquidation threshold, all open positions
+  are closed in one account-wide transaction. A closed symbol uses its last
+  valid retained quote: Buy closes at Bid and Sell closes at Ask. Pending orders
+  are cancelled and their pending margin is released.
+- Liquidation Outbox records per-symbol market state, price basis, Bid/Ask,
+  quote timestamps, and source. No stale/unknown open-market quote is accepted
+  as a substitute for a closed-market retained quote.
+- This is a demo-engine accounting/settlement rule. It does not assert that a
+  real external venue can execute a trade while closed.
+
+
+## Verification record
+
+- Engine CI push run 47712260204 and PR run 47712254289 passed on
+  1adbcb7029843cd58f4d91bc96e6606eb7f8a3c7.
+- Result: 170 tests passed, Ruff passed, and Mypy passed for 26 source files.
+- One Starlette/httpx TestClient deprecation warning remains; it did not fail CI.
+
+
+## Phase sign-off — 2026-12-07
+
+The closed-market margin and liquidation phase is **CLOSED — user approved**.
+Final validation: 170 tests, Ruff, Mypy (26 source files), Push CI
+`47712364401`, and PR CI `47712368697` passed. PR #28 remains Draft and
+unmerged; no Production, Supabase, or Worker changes were made.
+
+Next planned work is Tick Queue Backpressure, beginning with a read-only audit
+of the unbounded tick queue and all producer/consumer and freshness semantics.

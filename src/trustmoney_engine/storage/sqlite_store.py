@@ -553,6 +553,25 @@ class SQLiteStore:
                 })
         return claimed
 
+    def defer_intake(self, request_id: str, reason: str, retry_delay_seconds: int = 5) -> None:
+        """Release a claimed intent without consuming an attempt while its market is unavailable."""
+        from datetime import datetime, timedelta
+
+        if retry_delay_seconds < 1 or retry_delay_seconds > 3600:
+            raise ValueError("invalid_intake_retry_delay")
+        now = datetime.now(UTC)
+        retry_at = (now + timedelta(seconds=min(retry_delay_seconds, 300))).isoformat()
+        with self.transaction() as db:
+            cursor = db.execute(
+                """UPDATE intake_queue SET status='accepted',
+                   attempts=CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+                   lease_expires_at=NULL,next_attempt_at=?,last_error=?,updated_at=?
+                   WHERE request_id=? AND status='processing'""",
+                (retry_at, reason[:2000], now.isoformat(), request_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("intake_request_not_processing")
+
     def fail_intake(self, request_id: str, error: str, retry_delay_seconds: int = 5) -> str:
         from datetime import datetime, timedelta
 
