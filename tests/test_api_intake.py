@@ -229,6 +229,22 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
             },
             headers={"X-Worker-Token": token},
         )
+        cancel_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
+                "operation": "cancel_order", "order_id": order_id,
+            },
+            headers={"X-Worker-Token": token},
+        )
+        modify_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
+                "operation": "modify_order", "order_id": order_id, "stop_loss": "1990",
+            },
+            headers={"X-Worker-Token": token},
+        )
         market_response = client.post(
             "/internal/v1/order-intents",
             json={
@@ -240,6 +256,10 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
         )
         assert close_response.status_code == 409, close_response.text
         assert close_response.json()["detail"] == "market_closed_manual_close_not_allowed"
+        assert cancel_response.status_code == 409, cancel_response.text
+        assert cancel_response.json()["detail"] == "market_closed_order_mutation_not_allowed"
+        assert modify_response.status_code == 409, modify_response.text
+        assert modify_response.json()["detail"] == "market_closed_order_mutation_not_allowed"
         assert market_response.status_code == 409, market_response.text
         assert market_response.json()["detail"] == "market_closed"
 
@@ -402,7 +422,6 @@ def test_duplicate_order_request_retries_only_an_unconfirmed_intent_registration
         with store.reader() as db:
             assert db.execute("SELECT count(*) FROM request_receipts").fetchone()[0] == 1
             assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
-
 
 @pytest.mark.asyncio
 async def test_concurrent_same_request_retries_serialize_registration_and_preserve_retry(

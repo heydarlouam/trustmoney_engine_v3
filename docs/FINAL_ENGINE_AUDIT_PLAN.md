@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/order-idempotency-replay` (Draft PR #26 stacked on Draft PR #25 and Draft PR #24; not merged or deployed)  
+Current branch: `fix/closed-market-margin-liquidation` (Draft PR #28 stacked on the updated PR #26, PR #25, and PR #24; not merged or deployed)  
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (order HTTP lifecycle coverage).  
 Supabase: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
@@ -166,9 +166,9 @@ RPC only in a separate reviewed migration.
   Supabase intent RPC only when local registration is still unconfirmed.
 - A previously rejected/failed local intent is not resurrected by an ordinary
   client replay. Ambiguous registration timeouts remain retryable with the
-  same request ID. Different payload reuse remains a 409 conflict.
-- Engine CI push run 47706941708 and PR run 47706947088 on final code commit
-  09e3d741ee22aedf9d1f1e3aedbecd46c2199aab passed 166 tests, Ruff, and Mypy.
+  same request ID. A per-request lock now serializes receipt creation and the Supabase reservation for concurrent identical deliveries without blocking distinct request IDs. Ambiguous registration failure remains retryable; different payload reuse remains a 409 conflict.
+- Engine CI push run 47732599507 and PR run 47732608313 on integrated code commit
+  020f977a9f13b483359679fdb5bc269cdb76c80e passed 168 tests, Ruff, and Mypy.
   The tests also prove a completed Intake request replay cannot reapply its
   account/order transition or create a second Outbox event.
 - Existing live PostgREST run 47644175627 covers exact order-intent and order
@@ -226,3 +226,36 @@ simultaneously for 30 continuous seconds.
 
 Partial Close, Cloudflare Order Worker, and any new Supabase tables remain
 deferred unless explicitly approved.
+
+
+### Closed-market margin and liquidation — implemented on review branch
+
+- Closed-market open positions retain used margin; pending orders retain pending
+  margin; last-valid marks remain in floating PnL/equity; other open symbols
+  continue processing.
+- Ordinary cancel/close/modify requests are rejected while closed and safely
+  deferred without consuming retry attempts if the market closes after request
+  acceptance but before local processing.
+- Account-wide liquidation is the explicit exception: it closes every open
+  position using live quotes for open markets and retained last-valid Bid/Ask
+  for closed markets, cancels pending orders, and records price provenance.
+- SQLite-backed tests cover closed-market reservations and mixed open/closed
+  account liquidation. Final branch head 1adbcb7029843cd58f4d91bc96e6606eb7f8a3c7
+  passed Engine CI push run 47712260204 and PR run 47712254289: 170 tests,
+  Ruff, and Mypy (26 source files). One Starlette/httpx deprecation warning
+  remains. No production, Supabase, or Worker changes were made.
+
+
+## Phase closure and next phase — 2026-12-07
+
+- Closed-market margin and liquidation phase: **CLOSED — user approved**.
+  Final verification: 170 tests, Ruff, Mypy (26 source files), Push CI
+  `47712364401`, and PR CI `47712368697`, all successful. The sole warning
+  is a non-blocking Starlette/httpx TestClient deprecation notice.
+- PR #28 remains Draft/open/unmerged in the stacked chain; this phase closure
+  does not authorize merge or deployment.
+- Next: **Tick Queue Backpressure**. First perform a read-only architecture and
+  code audit of the unbounded `asyncio.Queue` in `MarketTickProcessor`,
+  its producers/consumers, per-symbol ordering, overload and stale-tick
+  handling, and interactions with account processing and liquidation.
+  Then write the acceptance criteria and targeted test matrix before coding.
