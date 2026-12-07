@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
-import inspect
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -496,7 +496,8 @@ class PriceFeedClient:
 
         async def persist_then_ack() -> None:
             result = callback(quote, event_id, sequence, stream_epoch)
-            persisted = await result if inspect.isawaitable(result) else result
+            if inspect.isawaitable(result):
+                await result
             # A source replay may be an exact duplicate already present in
             # SQLite. It is still safe to ACK after the durable cursor confirms it.
             if self.state.market_status(quote.symbol) != "closed":
