@@ -21,7 +21,7 @@ does not interrupt the production Worker.
 Engine-side feed-status consumption, mixed-market readiness, durable valuation
 marks, atomic liquidation gates, and first-live-price execution behavior are
 implemented in the current review chain. The later Tick Queue Backpressure
-Engine implementation is on Draft PR #29; see
+Engine implementation is integrated into `production-readiness`; PR #29 is the historical implementation PR. See
 [`TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md) for its journal,
 per-symbol processing, recovery, and Worker integration boundary. PR #29 CI
 run `47730611352` passed 197 tests, Ruff, and Mypy (26 source files).
@@ -203,14 +203,15 @@ Final validation: 170 tests, Ruff, Mypy (26 source files), Push CI
 `47712364401`, and PR CI `47712368697` passed. PR #28 remains Draft and
 unmerged; no Production, Supabase, or Worker changes were made.
 
-Tick Queue Backpressure — Engine implementation is complete and CI-verified
-on Draft PR #29. The separate Price Worker durable ACK/Replay protocol remains
-open; see [`TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
+Tick Queue Backpressure — Engine implementation is integrated into
+`production-readiness` and CI-verified. The separate Price Worker durable
+ACK/Replay protocol remains open; see
+[`TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
 
 
 ## Tick queue durability and processing — Engine PR #29
 
-Status: implemented on `fix/tick-queue-backpressure-engine` and verified by CI. Draft PR #29 remains open, unmerged, and undeployed.
+Status: implemented, CI-verified, and integrated into `production-readiness`. Draft PR #29 is the historical implementation PR; this does not mean the separate Worker delivery protocol is complete or that deployment is authorized.
 
 - Each accepted live Tick is committed to the Engine-local SQLite journal before its symbol consumer is woken. The journal stores a local monotonically increasing per-symbol sequence, the Decimal quote, the Engine receive time, and the market state observed when the Tick entered the journal.
 - Seven independent sequential symbol consumers process their own journals. The in-memory wake-up events do not hold Tick payloads or full market snapshots. SQLite journal rows and ingested/processed cursors survive restart.
