@@ -292,7 +292,6 @@ async def main() -> None:
 
         test_token = os.getenv("PRICE_WORKER_TEST_TOKEN", "")
         if test_token:
-            counts_before_disconnect = live_tick_counts.copy()
             async with httpx.AsyncClient(timeout=15.0) as http:
                 response = await http.post(
                     f"{BASE_URL}/admin/test-disconnect",

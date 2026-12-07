@@ -414,18 +414,17 @@ class SQLiteStore:
             raise ValueError("market_tick_requires_open_market_state")
         source_values = (source_event_id, source_sequence, source_stream_epoch)
         has_source_metadata = any(value is not None for value in source_values)
-        if has_source_metadata:
-            if (
-                not isinstance(source_event_id, str)
-                or not source_event_id
-                or isinstance(source_sequence, bool)
-                or not isinstance(source_sequence, int)
-                or source_sequence < 1
-                or isinstance(source_stream_epoch, bool)
-                or not isinstance(source_stream_epoch, int)
-                or source_stream_epoch < 1
-            ):
-                raise ValueError("market_source_event_identity_invalid")
+        if has_source_metadata and (
+            not isinstance(source_event_id, str)
+            or not source_event_id
+            or isinstance(source_sequence, bool)
+            or not isinstance(source_sequence, int)
+            or source_sequence < 1
+            or isinstance(source_stream_epoch, bool)
+            or not isinstance(source_stream_epoch, int)
+            or source_stream_epoch < 1
+        ):
+            raise ValueError("market_source_event_identity_invalid")
         source_payload_hash = ""
         if has_source_metadata:
             source_payload = _json_dumps({

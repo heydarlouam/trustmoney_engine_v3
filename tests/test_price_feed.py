@@ -1032,8 +1032,8 @@ def test_market_readiness_excludes_recovery_required_symbols_but_keeps_healthy_l
         )
         quote = MarketQuote(
             symbol=symbol,
-            bid=Decimal("100"),
-            ask=Decimal("101"),
+            bid=Decimal(100),
+            ask=Decimal(101),
             timestamp=now,
             received_at=now,
         )
@@ -1208,8 +1208,8 @@ def test_market_readiness_includes_local_recovery_pending_symbols() -> None:
     state.set_market_state("ETHUSD", "open", checked_at=now - timedelta(seconds=1))
     quote = MarketQuote(
         symbol="ETHUSD",
-        bid=Decimal("100"),
-        ask=Decimal("101"),
+        bid=Decimal(100),
+        ask=Decimal(101),
         timestamp=now,
         received_at=now,
     )
