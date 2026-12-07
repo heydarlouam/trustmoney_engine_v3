@@ -115,16 +115,16 @@
 
 ### بسته A4 — بازبینی مستندات Engine
 
-<badge>بسته تکمیل شد</badge>
+<badge color="warning">در انتظار CI نهایی</badge>
 
-**وضعیت نهایی:** اصلاح مستندات جاری انجام شد؛ PR #23 فقط به‌عنوان منبع بررسی شد و Merge نشد.
+**وضعیت:** اصلاحات مستندات انجام و Commit شده‌اند؛ بستن رسمی A4 به اجرای موفق CI روی آخرین HEAD مستندات وابسته است. PR #23 فقط به‌عنوان منبع بررسی شد و Merge نشد.
 
 - [x] مستندات اصلی با کد و وضعیت شاخه `production-readiness` تطبیق داده شدند.
 - [x] ادعاهای منسوخ درباره Worker مالی Engine اصلاح شد؛ `financial_events` دفتر داخلی Audit/Idempotency در Supabase است و Engine آن را Poll نمی‌کند.
 - [x] مستندات Tick Queue با Journal پایدار SQLite و Backpressure فعلی هماهنگ شدند؛ محدودیت‌های ACK/Replay سمت Price Worker همچنان باز و صریح باقی ماندند.
 - [x] PR #23 به‌صورت مرجع بررسی شد؛ باز و Mergeنشده باقی ماند و هیچ تغییری از آن کورکورانه Merge نشد.
 
-**تست/پذیرش بسته:** CI روی SHA نهایی `9009ff135d4a665ef0ecbd0fe8945cec7c0b4e94` با Run [47769169008](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769169008) موفق شد؛ هر چهار Job Passed هستند.
+**تست/پذیرش بسته:** Run [47769169008](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769169008) روی SHA `9009ff135d4a665ef0ecbd0fe8945cec7c0b4e94` سبز شد؛ اما اجرای CI روی HEAD مستندات `e352fe314684e094f6d7e9812d80ab58b4ab32c1` با Run [47769335355](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769335355) پیش از ایجاد Jobها Cancelled شد. بنابراین بسته تا CI سبز روی آخرین HEAD باز می‌ماند.
 
 **خروجی و گزارش:** [گزارش ممیزی مستندات A4](docs/A4_DOCUMENTATION_AUDIT_REPORT.md). فایل‌های اصلاح‌شده: README، SUPABASE_CONTRACT، SUPABASE_APPLIED_STATE، FINAL_ENGINE_AUDIT_PLAN، IMPLEMENTATION_STATUS، MARKET_STATE_CONTRACT و TICK_QUEUE_BACKPRESSURE.
 
