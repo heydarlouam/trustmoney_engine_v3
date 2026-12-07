@@ -1386,7 +1386,7 @@ def test_protocol_tick_append_persists_source_cursor_and_duplicate_is_noop(
         )
 
         assert accepted is True
-        assert duplicate is False
+        assert duplicate is True
         assert processor.symbol_states["XAUUSD"] == "LIVE"
         assert store.pending_market_tick_count("XAUUSD") == 1
         assert store.market_source_cursors()["XAUUSD"] == {

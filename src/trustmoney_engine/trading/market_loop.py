@@ -254,7 +254,9 @@ class AccountMarketProcessor:
                     }
                     else "LIVE"
                 )
-            return False
+            # The exact source identity/payload is already durable. Returning
+            # True lets the protocol client ACK this at-least-once duplicate.
+            return is_source_event
         if self._symbol_states.get(quote.symbol) == "INGESTING":
             self._symbol_states[quote.symbol] = (
                 previous_symbol_state
