@@ -67,7 +67,7 @@ Instruments remain readable to authenticated users; wallets remain visible under
 The isolated PostgREST management RLS workflow passed on 2026-12-06 (run `47661633400`). It provisioned disposable user, Admin, and Deputy identities, obtained role-specific JWTs, and verified:
 
 1. Active Admin and Deputy can SELECT all seven global management tables for another user.
-2. Ordinary users cannot read other users' profiles, accounts, orders, or balance history, and cannot read financial/order/liquidation event tables.
+2. Ordinary users cannot read other users' profiles, accounts, orders, or balance history. The live policy catalog has no ordinary-user SELECT policy on financial/order/liquidation event tables.
 3. Deputy cannot INSERT, UPDATE, or DELETE management records.
 4. Admin retains authorized management mutation paths.
 5. Disposable identities and test rows are cleaned up.
