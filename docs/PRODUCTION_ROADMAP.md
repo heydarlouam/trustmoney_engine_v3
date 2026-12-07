@@ -42,7 +42,7 @@ Related repositories:
 | Order-intent replay/idempotency | Reconciled; ready for merge review | PR #26 head `07d29d708ae2eaf993660fad4c6f48182f1c1212`; CI run `47749585915`: 175 tests, Ruff and Mypy passed; PR #27 remains superseded; mergeable and Ready for Review |
 | Closed-market margin/liquidation | Reconciled; ready for merge review | PR #28 head `71f85833e21782e9c4521b4f5f8041e5444d4808`; CI run `47749634499`: 179 tests, Ruff and Mypy passed; mergeable and Ready for Review |
 | Engine Tick journal/backpressure | Reconciled; ready for merge review | PR #29 head `f3754a454265d0c886a7741ec304de01717e1f09`; CI run `47749677641`: 209 tests, Ruff and Mypy passed; mergeable and Ready for Review |
-| Price Worker durable Tick delivery | Worker protocol implemented; Engine integration under CI | Worker PR #4 contains durable per-symbol sequence/epoch, ACK/replay and gap recovery. Engine PR #30 is now based on PR #29; latest head `b7e1e44a2b0e62647c473b9c3692fff56d4d17c1`; CI run `47750237683` pending. Live cross-service acceptance remains open |
+| Price Worker durable Tick delivery | Worker protocol implemented; Engine integration under CI | Worker PR #4 contains durable per-symbol sequence/epoch, ACK/replay and gap recovery. Engine PR #30 is now based on PR #29; latest head `59767b802be9ed8a642e6368704a143665092470`; CI run `47750598157` queued after fixing Mypy protocol-metadata typing errors. Live cross-service acceptance remains open |
 | Order Worker hardening | Implemented on two open PRs | PR #1 and stacked PR #2; latest PR reports 34 tests and CI green; both remain Draft/open |
 | Engine deployment | Not deployed / not verified | No Production Engine HTTPS endpoint or persistent runtime acceptance evidence |
 | Flutter integration | Not verified from an accessible Flutter repository | Flutter source repository was not present in the connected GitHub repositories available for this review |
@@ -75,10 +75,10 @@ Related repositories:
 
 Required dependency order:
 1. [x] PR #24 — Outbox account-version conflict recovery; complete persisted-order-state comparison hardened; 165 tests and live PostgREST recovery evidence.
-2. [x] PR #25 — account snapshot reconciliation; 164 tests.
-3. [x] PR #26 — durable order-intent replay/idempotency plus PR #27 concurrency behavior; 168 tests.
-4. [x] PR #28 — closed-market margin/liquidation; 172 tests; user-approved phase.
-5. [x] PR #29 — durable per-symbol Tick processing and continuity/closed-market gates; 202 tests.
+2. [x] PR #25 — account snapshot reconciliation; 171 tests.
+3. [x] PR #26 — durable order-intent replay/idempotency plus PR #27 concurrency behavior; 175 tests.
+4. [x] PR #28 — closed-market margin/liquidation; 179 tests; user-approved phase.
+5. [x] PR #29 — durable per-symbol Tick processing and continuity/closed-market gates; 209 tests.
 
 For each PR:
 - [ ] Re-read the complete diff against its intended parent, not only the PR description.
@@ -101,7 +101,7 @@ For each PR:
 - [x] PR #10 — closed without merge as stale/superseded; its snapshot had 7 policy definitions and no management-viewer helper versus the later live audit's 14 policies and helper. Regenerate after source reconciliation.
 - [x] Reconciled `docs/FINAL_ENGINE_AUDIT_PLAN.md`, `docs/PROJECT_ROADMAP.md`, `docs/IMPLEMENTATION_STATUS.md`, `docs/SUPABASE_APPLIED_STATE.md`, and `docs/SUPABASE_CONTRACT.md` against the current financial ownership and market-state contracts in PR #23.
 
-**Current merge preparation:** PR #23 and the dependent Engine stack #24→#25→#26→#28→#29 are reconciled with current main and their immediate parent branches. All six are open, non-Draft, mergeable, and have green CI on their exact current heads. PR #30 now targets PR #29 and contains the durable Price Worker protocol integration; its latest CI run `47750237683` is still running after fixes for two recovery-lane race failures on the previous head. Keep PR #30 Draft until that run passes and live Worker/Engine acceptance is completed. No PR has been merged in this phase and no deployment occurred.
+**Current merge preparation:** PR #23 and the dependent Engine stack #24→#25→#26→#28→#29 are reconciled with current main and their immediate parent branches. All six are open, non-Draft, mergeable, and have green CI on their exact current heads. PR #30 now targets PR #29 and contains the durable Price Worker protocol integration. Its latest head is `59767b802be9ed8a642e6368704a143665092470`; CI run `47750598157` is queued after fixing two recovery-lane race failures and five Mypy typing errors found on earlier heads. PR #30 is Ready for Review but must not be merged until this CI passes and live Worker/Engine acceptance is completed. No PR has been merged in this phase and no deployment occurred.
 
 ## 5. Price Worker — durable Tick delivery protocol
 
@@ -348,4 +348,4 @@ No automatic deployment, merge, or Production switch is implied by completion of
 | 2026-12-07 | Began Price Worker durable Tick protocol on Draft PR #4. Worker-side SQLite journal, per-symbol sequence/epoch, contiguous ACK/replay/high-watermark, fail-closed recovery, token auth, health metrics, and docs implemented. | Code head `2579728109eaa73dabaa3f0aea3b66cceb140a01`; 39 tests, TypeScript, Wrangler dry-run passed; no deployment. | Upgrade Engine PriceFeedClient and run end-to-end Durable Object acceptance; confirm Flutter WebSocket consumer compatibility. |
 | 2026-12-07 | Repository cleanup: Engine PR #22 merged to `main`; stale PR #10 closed without merge. | PR #22 merge `0d0c43a9fccfd2217b62c65eaf979c11ff752124`; no deployment. | Reconcile remaining PR stack with main. |
 | 2026-12-07 | Reconciled Engine PR #23 and stacked PRs #24→#25→#26→#28→#29 with current main and their dependency ancestry. Updated roadmap and Supabase contract docs; retained PR #22 Admin/Deputy audit files. | #23 `b70b1adead2ccf59fb911d06a7410e8aaa52704f` — Engine CI + PostgREST/RLS pass. #24 `77ec5d473e4c3da174486f5bc47e434a6a2b5a4a` — 165 tests; #25 `397175bd955559a9a0ae152f9149698f823a7b30` — 171; #26 `07d29d708ae2eaf993660fad4c6f48182f1c1212` — 175; #28 `71f85833e21782e9c4521b4f5f8041e5444d4808` — 179; #29 `f3754a454265d0c886a7741ec304de01717e1f09` — 209. All green, mergeable, Ready for Review; none merged. | Merge #23 independently, then merge #24→#25→#26→#28→#29 in dependency order using merge commits to preserve stacked ancestry. Keep Production deployment separate. |
-| 2026-12-07 | Engine Price Worker protocol integration PR #30 rebased onto the reconciled PR #29 branch; fixed two recovery-lane race defects found by CI in its previous head. | PR #30 head `b7e1e44a2b0e62647c473b9c3692fff56d4d17c1`; CI `47750237683` pending. No merge/deploy. | Await CI, then run real Worker/Engine durable ACK/replay acceptance. |
+| 2026-12-07 | Engine Price Worker protocol integration PR #30 rebased onto PR #29. CI exposed two recovery-lane race failures and five Mypy typing errors; the recovery race and type-narrowing fixes are committed to the latest head. | PR #30 head `59767b802be9ed8a642e6368704a143665092470`; CI `47750598157` queued. No merge/deploy. | Verify latest CI, then run real Worker/Engine durable ACK/replay acceptance. |
