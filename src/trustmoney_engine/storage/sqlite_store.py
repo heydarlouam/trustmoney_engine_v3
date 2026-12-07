@@ -427,6 +427,11 @@ class SQLiteStore:
             raise ValueError("market_source_event_identity_invalid")
         source_payload_hash = ""
         if has_source_metadata:
+            # The validation above guarantees these protocol fields are present
+            # whenever source metadata is supplied; assert for static narrowing.
+            assert isinstance(source_event_id, str)
+            assert isinstance(source_sequence, int) and not isinstance(source_sequence, bool)
+            assert isinstance(source_stream_epoch, int) and not isinstance(source_stream_epoch, bool)
             source_payload = _json_dumps({
                 "symbol": quote.symbol,
                 "bid": quote.bid,
