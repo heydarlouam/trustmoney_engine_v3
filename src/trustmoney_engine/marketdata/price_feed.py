@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import inspect
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,22 @@ EXPECTED_PROVIDER: Final[str] = "BiQuote"
 
 class PriceFeedPayloadError(ValueError):
     """A worker message does not match the documented price-feed contract."""
+
+
+def _integer(value: object, field: str, *, minimum: int = 0) -> int:
+    if isinstance(value, bool):
+        raise PriceFeedPayloadError(f"{field}_must_be_integer")
+    if isinstance(value, Decimal):
+        if not value.is_finite() or value != value.to_integral_value():
+            raise PriceFeedPayloadError(f"{field}_must_be_integer")
+        result = int(value)
+    elif isinstance(value, int):
+        result = value
+    else:
+        raise PriceFeedPayloadError(f"{field}_must_be_integer")
+    if result < minimum:
+        raise PriceFeedPayloadError(f"{field}_below_minimum")
+    return result
 
 
 def _decimal(value: object, field: str) -> Decimal:
@@ -84,6 +101,24 @@ def parse_tick_payload(payload: object, *, allow_closed: bool = False) -> Market
 
 
 
+def parse_tick_event_payload(
+    payload: object,
+) -> tuple[MarketQuote, str, int, int]:
+    if not isinstance(payload, dict) or payload.get("type") != "tick_event":
+        raise PriceFeedPayloadError("message_must_be_tick_event_object")
+    if payload.get("protocolVersion") != 1:
+        raise PriceFeedPayloadError("unsupported_tick_protocol_version")
+    event_id = payload.get("eventId")
+    if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 256:
+        raise PriceFeedPayloadError("tick_event_id_invalid")
+    sequence = _integer(payload.get("sequence"), "tick_sequence", minimum=1)
+    stream_epoch = _integer(payload.get("streamEpoch"), "tick_stream_epoch", minimum=1)
+    tick_payload = dict(payload)
+    tick_payload["type"] = "tick"
+    quote = parse_tick_payload(tick_payload)
+    return quote, event_id, sequence, stream_epoch
+
+
 def parse_market_state_payload(payload: object) -> tuple[str, MarketStatus, datetime]:
     if not isinstance(payload, dict) or payload.get("type") != "market_state":
         raise PriceFeedPayloadError("message_must_be_market_state_object")
@@ -113,6 +148,10 @@ class PriceFeedClient:
         backoff_max: float = 30.0,
         on_quote: Callable[[MarketQuote], Awaitable[None] | None] | None = None,
         on_market_state: Callable[[str, MarketStatus], Awaitable[None] | None] | None = None,
+        price_feed_token: str | None = None,
+        source_cursors: Callable[[], dict[str, dict[str, int]]] | None = None,
+        on_tick_event: Callable[[MarketQuote, str, int, int], Awaitable[bool] | bool] | None = None,
+        on_recovery_required: Callable[[str, str], Awaitable[None] | None] | None = None,
     ) -> None:
         if not url.strip():
             raise ValueError("price_feed_url_must_not_be_empty")
@@ -126,7 +165,21 @@ class PriceFeedClient:
         self._backoff_max = backoff_max
         self._on_quote = on_quote
         self._on_market_state = on_market_state
+        self._price_feed_token = price_feed_token
+        self._source_cursors = source_cursors or (
+            lambda: {
+                symbol: {"sequence": 0, "streamEpoch": 0}
+                for symbol in SUPPORTED_SYMBOLS
+            }
+        )
+        self._on_tick_event = on_tick_event
+        self._on_recovery_required = on_recovery_required
+        self._require_protocol_v1 = price_feed_token is not None
         self._pending_callbacks: list[Awaitable[None]] = []
+        self._pending_acks: list[dict[str, object]] = []
+        self._resume_requested = False
+        self._replay_complete_symbols: set[str] = set()
+        self._recovery_required_symbols: dict[str, str] = {}
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
         self._connected = False
@@ -146,6 +199,16 @@ class PriceFeedClient:
     @property
     def is_handshaken(self) -> bool:
         return self._handshaken
+
+    @property
+    def is_protocol_ready(self) -> bool:
+        if not self._require_protocol_v1:
+            return self._handshaken
+        return self._handshaken and self._replay_complete_symbols == set(SUPPORTED_SYMBOLS)
+
+    @property
+    def recovery_required_symbols(self) -> dict[str, str]:
+        return dict(self._recovery_required_symbols)
 
     @property
     def connection_attempts(self) -> int:
@@ -174,6 +237,9 @@ class PriceFeedClient:
         self._connected = False
         self._handshaken = False
         self._feed_status = "disconnected"
+        self._replay_complete_symbols.clear()
+        self._pending_acks.clear()
+        self._resume_requested = False
         self.state.mark_all_unknown()
 
     def handle_message(self, message: object, *, local_received_at: datetime | None = None) -> bool:
@@ -190,6 +256,9 @@ class PriceFeedClient:
             return False
         message_type = payload.get("type")
         if message_type == "connected":
+            if self._require_protocol_v1 and payload.get("protocolVersion") != 1:
+                logger.error("price_feed_protocol_version_required")
+                return False
             valid = payload.get("service") == EXPECTED_SERVICE and payload.get("provider") == EXPECTED_PROVIDER
             if not valid:
                 logger.error("price_feed_invalid_handshake")
@@ -248,7 +317,64 @@ class PriceFeedClient:
                             extra={"symbol": symbol},
                         )
             self._handshaken = True
+            self._replay_complete_symbols.clear()
+            self._recovery_required_symbols.clear()
+            self._resume_requested = self._require_protocol_v1
             return True
+        if message_type == "resume_required":
+            if payload.get("protocolVersion") != 1:
+                raise PriceFeedPayloadError("unsupported_resume_protocol_version")
+            self._replay_complete_symbols.clear()
+            self._resume_requested = True
+            return False
+        if message_type == "resume_state":
+            if payload.get("protocolVersion") != 1:
+                raise PriceFeedPayloadError("unsupported_resume_state_protocol_version")
+            symbol = payload.get("symbol")
+            if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
+                raise PriceFeedPayloadError("resume_state_symbol_invalid")
+            _integer(payload.get("acknowledgedSequence"), "resume_acknowledged_sequence")
+            _integer(payload.get("highWatermark"), "resume_high_watermark")
+            _integer(payload.get("earliestRetainedSequence"), "resume_earliest_retained_sequence", minimum=1)
+            _integer(payload.get("streamEpoch"), "resume_stream_epoch")
+            if not isinstance(payload.get("recoveryRequired"), bool):
+                raise PriceFeedPayloadError("resume_recovery_state_invalid")
+            return False
+        if message_type == "replay_complete":
+            if payload.get("protocolVersion") != 1:
+                raise PriceFeedPayloadError("unsupported_replay_complete_protocol_version")
+            symbol = payload.get("symbol")
+            if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
+                raise PriceFeedPayloadError("replay_complete_symbol_invalid")
+            _integer(payload.get("highWatermark"), "replay_high_watermark")
+            if not isinstance(payload.get("recoveryRequired"), bool):
+                raise PriceFeedPayloadError("replay_recovery_state_invalid")
+            self._replay_complete_symbols.add(symbol)
+            return False
+        if message_type == "recovery_required":
+            if payload.get("protocolVersion") != 1:
+                raise PriceFeedPayloadError("unsupported_recovery_protocol_version")
+            symbol = payload.get("symbol")
+            reason = payload.get("reason")
+            if not isinstance(symbol, str) or symbol not in SUPPORTED_SYMBOLS:
+                raise PriceFeedPayloadError("recovery_symbol_invalid")
+            if not isinstance(reason, str) or not reason.strip():
+                raise PriceFeedPayloadError("recovery_reason_invalid")
+            self._recovery_required_symbols[symbol] = reason
+            if self._on_recovery_required is not None:
+                result = self._on_recovery_required(symbol, reason)
+                if result is not None:
+                    self._pending_callbacks.append(result)
+            return False
+        if message_type == "protocol_error":
+            code = payload.get("code")
+            raise PriceFeedPayloadError(
+                f"worker_protocol_error:{code if isinstance(code, str) else 'unknown'}"
+            )
+        if message_type == "ack_confirmed":
+            if payload.get("protocolVersion") != 1:
+                raise PriceFeedPayloadError("unsupported_ack_confirmation_version")
+            return False
         if message_type == "feed_status":
             feed_status = payload.get("feed")
             if feed_status not in {
@@ -281,6 +407,16 @@ class PriceFeedClient:
                 self._dispatch_market_state_callback(symbol, status)
             except (PriceFeedPayloadError, ValueError) as exc:
                 logger.warning("price_feed_drop_invalid_market_state", extra={"reason": str(exc)})
+            return False
+        if message_type == "tick_event":
+            if not self._require_protocol_v1 or not self._handshaken:
+                raise PriceFeedPayloadError("tick_event_before_protocol_handshake")
+            quote, event_id, sequence, stream_epoch = parse_tick_event_payload(payload)
+            if self._on_tick_event is None:
+                raise PriceFeedPayloadError("tick_event_persistence_callback_missing")
+            self._dispatch_tick_event_callback(
+                quote, event_id, sequence, stream_epoch, local_received_at
+            )
             return False
         if message_type != "tick":
             return False
@@ -328,6 +464,41 @@ class PriceFeedClient:
             logger.warning("price_feed_drop_invalid_tick", extra={"reason": str(exc)})
         return False
 
+    def _dispatch_tick_event_callback(
+        self,
+        quote: MarketQuote,
+        event_id: str,
+        sequence: int,
+        stream_epoch: int,
+        local_received_at: datetime | None,
+    ) -> None:
+        callback = self._on_tick_event
+        if callback is None:
+            raise PriceFeedPayloadError("tick_event_persistence_callback_missing")
+
+        async def persist_then_ack() -> None:
+            result = callback(quote, event_id, sequence, stream_epoch)
+            persisted = await result if inspect.isawaitable(result) else result
+            # A source replay may be an exact duplicate already present in
+            # SQLite. It is still safe to ACK after the durable cursor confirms it.
+            if self.state.market_status(quote.symbol) != "closed":
+                local_time = local_received_at or self._clock()
+                if local_time.tzinfo is None or local_time.utcoffset() is None:
+                    raise PriceFeedPayloadError(
+                        "engine_receive_time_must_be_timezone_aware"
+                    )
+                self.state.update(quote, local_received_at=local_time)
+            self._pending_acks.append({
+                "type": "ack",
+                "protocolVersion": 1,
+                "symbol": quote.symbol,
+                "sequence": sequence,
+                "streamEpoch": stream_epoch,
+                "eventId": event_id,
+            })
+
+        self._pending_callbacks.append(persist_then_ack())
+
     def _dispatch_quote_callback(self, quote: MarketQuote) -> None:
         if self._on_quote is None:
             return
@@ -367,12 +538,41 @@ class PriceFeedClient:
         if first_error is not None:
             raise first_error
 
+    async def _send_protocol_messages(self, websocket: object) -> None:
+        if self._resume_requested:
+            cursors = self._source_cursors()
+            if set(cursors) != set(SUPPORTED_SYMBOLS):
+                raise PriceFeedPayloadError("engine_source_cursor_symbol_set_invalid")
+            await websocket.send(json.dumps({
+                "type": "resume",
+                "protocolVersion": 1,
+                "cursors": cursors,
+            }, separators=(",", ":")))
+            self._resume_requested = False
+        pending_acks = self._pending_acks
+        self._pending_acks = []
+        for acknowledgement in pending_acks:
+            await websocket.send(json.dumps(acknowledgement, separators=(",", ":")))
+
     async def _run(self) -> None:
         backoff = self._backoff_initial
         while not self._stopping:
             self._connection_attempts += 1
             try:
-                async with connect(self.url, open_timeout=self._connect_timeout) as websocket:
+                if self._require_protocol_v1 and (
+                    not isinstance(self._price_feed_token, str)
+                    or len(self._price_feed_token) < 32
+                ):
+                    raise RuntimeError("price_feed_token_missing_or_too_short")
+                headers = (
+                    {"Authorization": f"Bearer {self._price_feed_token}"}
+                    if self._price_feed_token is not None else None
+                )
+                async with connect(
+                    self.url,
+                    open_timeout=self._connect_timeout,
+                    additional_headers=headers,
+                ) as websocket:
                     self._connected = True
                     self._handshaken = False
                     async for message in websocket:
@@ -382,6 +582,7 @@ class PriceFeedClient:
                         if self.handle_message(message, local_received_at=local_time):
                             backoff = self._backoff_initial
                         await self._flush_quote_callbacks()
+                        await self._send_protocol_messages(websocket)
             except asyncio.CancelledError:
                 raise
             except (OSError, TimeoutError, ValueError, WebSocketException) as exc:
@@ -400,6 +601,9 @@ class PriceFeedClient:
                 self._connected = False
                 self._handshaken = False
                 self._feed_status = "disconnected"
+                self._replay_complete_symbols.clear()
+                self._pending_acks.clear()
+                self._resume_requested = False
                 self.state.mark_all_unknown()
                 if not self._stopping and self._on_market_state is not None:
                     for symbol in SUPPORTED_SYMBOLS:
