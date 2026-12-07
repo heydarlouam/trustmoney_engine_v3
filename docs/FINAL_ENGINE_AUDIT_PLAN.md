@@ -1,35 +1,42 @@
-# TrustMoney Engine V3 — completion and release audit
+# TrustMoney Engine V3 — historical completion/release audit (superseded)
 
-Audit date: 2026-12-07  
+> **Historical snapshot — not the current release checklist.** This document
+> preserves an earlier audit assembled on 2026-12-07 around the
+> `fix/order-idempotency-replay` review branch and its then-open stacked PRs.
+> Its branch names, PR states, CI runs, migration counts, and remaining-gate
+> descriptions are historical and must not be used to determine current status.
+> The authoritative current status, branch, acceptance evidence, and next
+> actions are maintained in the root
+> [`PRODUCTION_ROADMAP.md`](../PRODUCTION_ROADMAP.md). The chronological
+> implementation record is in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md).
+
+Audit snapshot date: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `fix/order-idempotency-replay` (Draft PR #26 stacked on Draft PR #25 and Draft PR #24; not merged or deployed)  
-Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (order HTTP lifecycle coverage).  
-Supabase: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
-
-This is the current release checklist. Historical checkpoints remain in
-`docs/IMPLEMENTATION_STATUS.md`; this document describes the current state.
+Historical review branch: `fix/order-idempotency-replay`  
+Supabase project reference: `jjzrgbbobhpjjduegeal`
 
 ## 1. Completed and verified
 
-### Financial ownership
+### Financial ownership — current contract reference
 
-- Supabase owns deposit, withdrawal debit/refund, approval/rejection, and admin
-  balance-adjustment mutations through `engine_apply_financial_event_v1`.
-- Applied migrations 26–28. The function is SECURITY DEFINER with empty
-  `search_path`; execute is revoked from PUBLIC, anon, and authenticated and
-  granted only to service_role.
-- Engine sends request ID, worker lease owner, expected account version, and
-  only the local-first withdrawal-order rejection fact. It does not submit a
-  computed balance delta or account snapshot.
-- Supabase locks Account → Transaction → Financial Event, validates lease,
-  active admin identity, linked transaction, transaction amount, withdrawal
-  network/destination, and decision type; then atomically computes balance,
-  equity, free margin, margin level, account version, transaction state,
-  balance history, and idempotent event result.
-- Financial mutations are synchronous Supabase RPC transactions. The Engine
-  has no financial-event polling/lease worker; `financial_events` remains an
-  internal Supabase audit/idempotency ledger. Engine bootstrap and order-sync
-  Outbox responsibilities remain separate from financial mutation.
+This archived audit originally mixed the pre-cutover Engine financial queue
+model with the later Supabase-owned execution model. The current contract is
+maintained in [`SUPABASE_CONTRACT.md`](SUPABASE_CONTRACT.md), not in the
+historical notes below this heading.
+
+Current ownership is synchronous and Supabase-owned: authenticated financial
+RPCs create/reuse `financial_events` audit/idempotency/result records and
+apply the financial operation within the same Supabase transaction. The Engine
+does not poll, claim, lease, retry, or consume `financial_events`. The legacy
+Engine-facing financial claim/complete/fail/renew/apply RPCs have their API-role
+EXECUTE grants revoked. The private Supabase helper performs the internal
+application; no financial worker or Engine-side financial receipt flow exists.
+
+The cutover and local-first order-intent registration were introduced by
+`20261206112321_supabase_direct_financial_and_order_intents`, followed by
+`20261206112802_fix_order_intent_client_request_type`. The read-only audit
+script is `scripts/engine_financial_removal_audit.sql`. Refer to the current
+Supabase contract for the complete lifecycle and invariants.
 
 ### Order lifecycle HTTP coverage
 
