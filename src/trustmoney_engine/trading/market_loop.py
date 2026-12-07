@@ -54,6 +54,7 @@ class AccountMarketProcessor:
         self._processing_failures_by_task: dict[asyncio.Task[Any], int] = {}
         self._pending_ticks = 0
         self._symbol_states = {symbol: "LIVE" for symbol in self._symbols}
+        self._pending_recovery_reasons: dict[str, str] = {}
         self._symbol_metrics = {
             symbol: {
                 "processed_ticks": 0,
@@ -131,11 +132,15 @@ class AccountMarketProcessor:
             "recovery_required_symbols": sum(
                 state == "RECOVERY_REQUIRED" for state in self.symbol_states.values()
             ),
+            "recovery_pending_symbols": sum(
+                state == "RECOVERY_PENDING" for state in self.symbol_states.values()
+            ),
         }
 
     async def _mark_symbol_recovery_required(
         self, symbol: str, reason: str, occurred_at: str
     ) -> None:
+        self._pending_recovery_reasons.pop(symbol, None)
         self._symbol_states[symbol] = "RECOVERY_REQUIRED"
         self._last_error = reason
         self._coherent_snapshot_pending = True
@@ -194,7 +199,8 @@ class AccountMarketProcessor:
             self._coherent_wakeup.set()
             return True
         if (
-            self._symbol_states.get(quote.symbol) == "RECOVERY_REQUIRED"
+            self._symbol_states.get(quote.symbol)
+            in {"RECOVERY_REQUIRED", "RECOVERY_PENDING"}
             and not is_source_event
         ):
             return False
@@ -202,7 +208,9 @@ class AccountMarketProcessor:
         if wakeup is None:
             raise ValueError("unsupported_market_tick_symbol")
         previous_symbol_state = self._symbol_states.get(quote.symbol, "LIVE")
-        if previous_symbol_state != "RECOVERY_REQUIRED":
+        if previous_symbol_state not in {
+            "RECOVERY_REQUIRED", "RECOVERY_PENDING"
+        }:
             self._symbol_states[quote.symbol] = "INGESTING"
         try:
             # The Worker event's marketState=open is its arrival-time fact.
@@ -239,14 +247,18 @@ class AccountMarketProcessor:
             if self._symbol_states.get(quote.symbol) == "INGESTING":
                 self._symbol_states[quote.symbol] = (
                     previous_symbol_state
-                    if previous_symbol_state in {"BACKPRESSURED", "REPLAYING"}
+                    if previous_symbol_state in {
+                        "BACKPRESSURED", "REPLAYING", "RECOVERY_PENDING"
+                    }
                     else "LIVE"
                 )
             return False
         if self._symbol_states.get(quote.symbol) == "INGESTING":
             self._symbol_states[quote.symbol] = (
                 previous_symbol_state
-                if previous_symbol_state in {"BACKPRESSURED", "REPLAYING"}
+                if previous_symbol_state in {
+                    "BACKPRESSURED", "REPLAYING", "RECOVERY_PENDING"
+                }
                 else "LIVE"
             )
         self._pending_ticks += 1
@@ -264,12 +276,60 @@ class AccountMarketProcessor:
             )
         return True
 
+    async def mark_external_recovery_pending(
+        self, symbol: str, reason: str
+    ) -> None:
+        """Block new work while allowing the retained, accepted Tick prefix to drain."""
+        if symbol not in self._wakeups:
+            raise ValueError("unsupported_market_tick_symbol")
+        current_state = self._symbol_states.get(symbol, "LIVE")
+        if current_state == "RECOVERY_REQUIRED":
+            try:
+                persisted = await asyncio.to_thread(
+                    self.store.market_tick_recovery_required_symbols
+                )
+            except (sqlite3.Error, OSError, ValueError):
+                return
+            existing_reason = persisted.get(symbol)
+            replayable_reasons = {
+                "upstream_feed_disconnected",
+                "worker_restart_during_active_feed",
+                "unacknowledged_retention_limit_reached",
+                "durable_tick_append_failed",
+                "tick_journal_state_unavailable",
+                "upstream_feed_disconnected_without_replay",
+            }
+            if existing_reason not in replayable_reasons:
+                return
+            await asyncio.to_thread(
+                self.store.clear_market_tick_recovery, symbol
+            )
+        self._pending_recovery_reasons[symbol] = reason
+        if self._symbol_states.get(symbol) != "RECOVERY_REQUIRED":
+            self._symbol_states[symbol] = "RECOVERY_PENDING"
+        self._wakeups[symbol].set()
+        self._coherent_snapshot_pending = True
+        self._coherent_wakeup.set()
+
     async def mark_external_recovery_required(
         self, symbol: str, reason: str
     ) -> None:
-        """Persist a Worker-reported continuity failure for only this symbol."""
+        """Promote a symbol to terminal recovery after its durable Tick prefix drains."""
         if symbol not in self._wakeups:
             raise ValueError("unsupported_market_tick_symbol")
+        current_state = self._symbol_states.get(symbol, "LIVE")
+        if current_state == "RECOVERY_REQUIRED":
+            return
+        self._pending_recovery_reasons[symbol] = reason
+        pending = await asyncio.to_thread(
+            self.store.pending_market_tick_count, symbol
+        )
+        if pending > 0:
+            self._symbol_states[symbol] = "RECOVERY_PENDING"
+            self._wakeups[symbol].set()
+            self._coherent_snapshot_pending = True
+            self._coherent_wakeup.set()
+            return
         await self._mark_symbol_recovery_required(
             symbol, reason, datetime.now(UTC).isoformat()
         )
@@ -293,12 +353,12 @@ class AccountMarketProcessor:
                 )
             else:
                 if requires_replay:
-                    await self._mark_symbol_recovery_required(
-                        symbol,
-                        "upstream_feed_disconnected_without_replay",
-                        datetime.now(UTC).isoformat(),
+                    await self.mark_external_recovery_pending(
+                        symbol, "upstream_feed_disconnected_without_replay"
                     )
-                elif current_state not in {"BACKPRESSURED", "REPLAYING", "INGESTING"}:
+                elif current_state not in {
+                    "BACKPRESSURED", "REPLAYING", "INGESTING", "RECOVERY_PENDING"
+                }:
                     self._symbol_states[symbol] = "FEED_UNAVAILABLE"
         elif status == "closed" and current_state == "FEED_UNAVAILABLE":
             # A confirmed closed market is a known state only when there is no
@@ -316,6 +376,7 @@ class AccountMarketProcessor:
         if wakeup is None:
             raise ValueError("unsupported_market_tick_symbol")
         await asyncio.to_thread(self.store.clear_market_tick_recovery, symbol)
+        self._pending_recovery_reasons.pop(symbol, None)
         pending = await asyncio.to_thread(
             self.store.pending_market_tick_count, symbol
         )
@@ -420,11 +481,26 @@ class AccountMarketProcessor:
                     retry_delay = min(retry_delay * 2, 2.0)
                     continue
                 if event is None:
-                    if (
+                    pending_count = await asyncio.to_thread(
+                        self.store.pending_market_tick_count, symbol
+                    )
+                    if self._symbol_states[symbol] == "RECOVERY_PENDING":
+                        reason = self._pending_recovery_reasons.get(symbol)
+                        if pending_count == 0 and reason is not None:
+                            await self._mark_symbol_recovery_required(
+                                symbol, reason, datetime.now(UTC).isoformat()
+                            )
+                            continue
+                        if pending_count > 0:
+                            await self._mark_symbol_recovery_required(
+                                symbol,
+                                "recovery_pending_tick_journal_gap",
+                                datetime.now(UTC).isoformat(),
+                            )
+                            continue
+                    elif (
                         self._symbol_states[symbol] in {"BACKPRESSURED", "REPLAYING"}
-                        and await asyncio.to_thread(
-                            self.store.pending_market_tick_count, symbol
-                        ) == 0
+                        and pending_count == 0
                     ):
                         self._symbol_states[symbol] = "LIVE"
                     await wakeup.wait()
@@ -476,12 +552,19 @@ class AccountMarketProcessor:
                     self.store.pending_market_tick_count, symbol
                 )
                 if remaining_symbol_ticks == 0:
-                    self._symbol_states[symbol] = "LIVE"
-                elif self._symbol_states[symbol] != "REPLAYING":
+                    if self._symbol_states[symbol] == "RECOVERY_PENDING":
+                        wakeup.set()
+                    else:
+                        self._symbol_states[symbol] = "LIVE"
+                elif self._symbol_states[symbol] not in {
+                    "REPLAYING", "RECOVERY_PENDING"
+                }:
                     # A normal durable backlog is not itself a capacity failure.
                     self._symbol_states[symbol] = "LIVE"
                 if not any(
-                    state in {"BACKPRESSURED", "RECOVERY_REQUIRED"}
+                    state in {
+                        "BACKPRESSURED", "RECOVERY_PENDING", "RECOVERY_REQUIRED"
+                    }
                     for state in self._symbol_states.values()
                 ):
                     self._last_error = None
@@ -697,7 +780,9 @@ class AccountMarketProcessor:
         effective_backlogged_symbols.update(
             symbol
             for symbol, state in self._symbol_states.items()
-            if state in {"BACKPRESSURED", "REPLAYING", "RECOVERY_REQUIRED"}
+            if state in {
+                "BACKPRESSURED", "REPLAYING", "RECOVERY_PENDING", "RECOVERY_REQUIRED"
+            }
         )
 
         # Affected symbols use their last persisted mark for valuation only.
@@ -737,7 +822,8 @@ class AccountMarketProcessor:
                 live_quote_is_latest = True
             valuation_quote: MarketQuote | None = None
             if (
-                self._symbol_states.get(symbol) == "RECOVERY_REQUIRED"
+                self._symbol_states.get(symbol)
+                in {"RECOVERY_PENDING", "RECOVERY_REQUIRED"}
                 or (
                     symbol in effective_backlogged_symbols
                     and symbol != processing_symbol
@@ -785,7 +871,8 @@ class AccountMarketProcessor:
             if symbol in open_symbols:
                 continue
             if (
-                self._symbol_states.get(symbol) == "RECOVERY_REQUIRED"
+                self._symbol_states.get(symbol)
+                in {"RECOVERY_PENDING", "RECOVERY_REQUIRED"}
                 or processing_symbol is None
                 or symbol != processing_symbol
             ):
