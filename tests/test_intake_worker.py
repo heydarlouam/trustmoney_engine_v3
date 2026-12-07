@@ -42,6 +42,7 @@ def _setup(tmp_path: Path) -> tuple[SQLiteStore, RuntimeManager, MarketState, Or
     market = MarketState(5)
     now = datetime.now(UTC)
     market.update(MarketQuote("XAUUSD", D(2000), D("2000.5"), now, now))
+    market.set_market_state("XAUUSD", "open", checked_at=now)
     bootstrap = FakeBootstrap(runtime)
     worker = OrderIntakeWorker(
         store=store,
