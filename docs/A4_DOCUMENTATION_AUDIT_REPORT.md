@@ -1,58 +1,117 @@
 # A4 — Engine documentation audit
 
-**Status:** Documentation corrections completed; final CI acceptance pending  
+**Status:** Documentation reconciliation implemented; final CI acceptance pending.  
 **Branch:** `production-readiness`  
-**Documentation-correction checkpoint:** `9009ff135d4a665ef0ecbd0fe8945cec7c0b4e94` (all four CI jobs passed in [Run 47769169008](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769169008)).  
-**Latest docs-only HEAD:** `e352fe314684e094f6d7e9812d80ab58b4ab32c1`. Its CI run [47769335355](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769335355) was cancelled by workflow concurrency before jobs were created; final acceptance requires a successful rerun on this latest HEAD.
+**Audited HEAD before this report update:** `dc289a733446de03666773720514925f72ac58e5`  
+**Scope:** Documentation-only changes. No Engine source, tests, SQL migration, Supabase state, Worker, secret, deployment, or PR merge was changed.
 
-## Scope
+## Objective
 
-Read-only comparison of the active Engine branch, current architecture contracts, operational documentation, and PR #23 as a historical/reference source. Corrections were limited to Markdown documentation.
+Reconcile primary Engine documentation with the current `production-readiness`
+branch, especially financial ownership, market-state acceptance evidence,
+Tick Queue boundaries, historical snapshots, and the authoritative release
+roadmap. This is not a code implementation or live-service change.
 
-## Findings corrected
+## Corrections completed
 
-1. **README roadmap link and status**
-   - Replaced the stale `docs/PROJECT_ROADMAP.md` link with the root `PRODUCTION_ROADMAP.md`.
-   - Removed the misleading old phase/PR framing from the current status paragraph.
-   - Updated the Tick Queue release note: Engine-local SQLite journaling is integrated; Worker ACK/Replay remains open.
+1. **Supabase financial ownership — `docs/SUPABASE_CONTRACT.md`**
+   - Removed the contradictory description of Engine financial-event claiming,
+     leasing, and applying.
+   - Documented the current synchronous Supabase model: authenticated financial
+     RPCs create/reuse `financial_events` audit/idempotency/result records and
+     apply mutations within the same Supabase transaction.
+   - Explicitly stated that Engine does not poll, claim, lease, retry, or consume
+     `financial_events`; legacy Engine-facing financial RPC grants are revoked.
+   - Added the current Engine order-intent registration/rejection RPCs to the
+     service-role contract.
 
-2. **Financial ownership**
-   - `docs/SUPABASE_CONTRACT.md` no longer describes the legacy Engine financial claim/lease/apply functions as active Engine RPCs.
-   - `financial_events` is now described as an internal Supabase audit/idempotency/result ledger, not a queue polled by Engine.
-   - Bootstrap's legacy unresolved-financial-events compatibility field is explicitly distinguished from current Engine behavior.
-   - `docs/SUPABASE_APPLIED_STATE.md` carries a historical-snapshot warning for its 2026-12-06 catalog and migration counts, and its current-contract section reflects the post-cutover ownership model.
+2. **Historical release audit — `docs/FINAL_ENGINE_AUDIT_PLAN.md`**
+   - Reclassified the stale branch/PR-specific checklist as a historical,
+     superseded audit snapshot.
+   - Replaced its incorrect financial ownership section with a pointer to the
+     current Supabase contract and a concise current-state statement.
+   - The root `PRODUCTION_ROADMAP.md` is identified as the sole current release
+     checklist.
 
-3. **Tick Queue / Backpressure**
-   - `docs/FINAL_ENGINE_AUDIT_PLAN.md` no longer lists the old unbounded in-memory `asyncio.Queue` audit as a future task.
-   - `docs/TICK_QUEUE_BACKPRESSURE.md` and `docs/MARKET_STATE_CONTRACT.md` now describe the Engine journal as integrated into `production-readiness`; PR #29 is identified as the historical implementation PR.
-   - The documents continue to state that Worker-originated event identity/sequence/epoch, durable retention, ACK, replay/high-watermark handoff, and retention-gap recovery are not proven by Engine-local journaling and remain separate release gates.
+3. **Market-state outage evidence — `docs/MARKET_STATE_CONTRACT.md`**
+   - Separated the controlled local Worker + Engine disconnect/reconnect test
+     from the deployed Worker mixed-market smoke.
+   - Verified local run
+     [47675679509](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47675679509):
+     job logs contain both `ENGINE_FEED_DISCONNECT_INVALIDATION_PASS` and
+     `ENGINE_FEED_RECONNECT_PASS`.
+   - Verified deployed mixed-market run
+     [47675679527](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47675679527):
+     mixed-market readiness passed, but the job log explicitly says
+     `ENGINE_FEED_DISCONNECT_TEST_SKIPPED` because
+     `PRICE_WORKER_TEST_TOKEN` was not configured for that run.
+   - Therefore local outage/reconnect acceptance is passed; deployed outage
+     injection remains unaccepted. No secret was inspected, created, or changed.
 
-4. **Historical implementation log**
-   - `docs/IMPLEMENTATION_STATUS.md` now identifies itself as a chronological historical log and points readers to the root roadmap for authoritative current status.
-   - Old dated branch/PR descriptions are retained as history rather than silently rewritten as if they were current.
+4. **README currentness**
+   - Clarified that embedded run IDs and inventory counts are historical
+     verification snapshots, not the current branch HEAD.
+   - Updated the Tick Queue release gate to say Engine-local journaling is
+     integrated into `production-readiness`; PR #29 is historical.
+   - Kept the roadmap as the authoritative source for current status.
 
-## Files updated
+5. **Supabase applied-state inventory**
+   - Preserved the 2026-12-06 catalog as an explicitly historical snapshot.
+   - Added the later roadmap-recorded inventory: 33 registered migrations,
+     17 tracked SQL sources, and 16 original historical sources still missing.
+     These counts are labelled as recorded project inventory, not as a fresh
+     live catalog query.
+   - Clarified that migrations 26–28 initially introduced the financial apply
+     implementation, but the later direct-financial cutover revoked API-role
+     execution of the legacy Engine-facing RPCs.
+   - Added the two cutover migrations and later tracked SQL source files.
+
+6. **Tick Queue and implementation history**
+   - `docs/TICK_QUEUE_BACKPRESSURE.md` already correctly distinguishes the
+     integrated Engine-local SQLite journal from the unimplemented Worker
+     source sequence/event identity/epoch, durable retention, contiguous ACK,
+     replay/high-watermark handoff, and retention-gap recovery. No change was
+     needed during this pass.
+   - `docs/IMPLEMENTATION_STATUS.md` already labels dated entries as a
+     chronological log and points to the root roadmap for current status. No
+     change was needed during this pass.
+
+## Files changed in this pass
 
 - `README.md`
 - `docs/SUPABASE_CONTRACT.md`
 - `docs/SUPABASE_APPLIED_STATE.md`
 - `docs/FINAL_ENGINE_AUDIT_PLAN.md`
-- `docs/IMPLEMENTATION_STATUS.md`
 - `docs/MARKET_STATE_CONTRACT.md`
-- `docs/TICK_QUEUE_BACKPRESSURE.md`
+
+The root roadmap and this report are being updated as the final A4 bookkeeping
+step after the document corrections.
 
 ## PR #23 disposition
 
-PR #23 (`docs: reconcile Engine and Supabase contracts with live implementation`) was inspected as a reference only. It is still an open PR targeting `main`; it was **not merged**. Its documentation changes were not treated as automatically authoritative. Relevant current-contract corrections were independently checked against the active `production-readiness` branch and applied only where supported.
+PR #23 was used as a historical/reference source only. It was not merged as
+part of A4. No merge to `main` was performed.
 
-## Verification and safety
+## Remaining boundaries — not A4 failures
 
-- The final CI run on the exact final SHA completed successfully.
-- Dependency audit, Python 3.11/3.12/3.13 quality jobs all passed.
-- No Engine source code, dependency, SQL migration, Supabase schema/data, Cloudflare Worker, GitHub secret, or Production deployment was changed.
-- `main` was not modified.
-- Historical migration counts in `docs/SUPABASE_APPLIED_STATE.md` remain explicitly historical; a fresh live Supabase catalog audit belongs to the later read-only Supabase audit package and is not claimed by A4.
+- Worker-originated ACK/Replay and retention-gap recovery remain an open
+  integration gate; Engine-local journaling does not prove end-to-end no-loss
+  delivery.
+- A deployed Worker disconnect/reconnect injection remains unaccepted because
+  the recorded live smoke skipped the protected test.
+- The latest recorded Supabase inventory is not a fresh live catalog audit.
+- Sixteen original historical SQL migration sources remain missing; they must
+  be recovered verbatim or replaced by a clearly labelled canonical baseline
+  on an isolated database. No historical SQL has been invented.
+- Flutter contract confirmation, security review, runtime/backup/monitoring,
+  chaos testing, capacity/soak testing, and deployment remain separate roadmap
+  gates.
 
-## Acceptance
+## Verification
 
-A4 documentation corrections are implemented and committed. Formal package closure is pending a successful CI run on the latest docs-only HEAD (`e352fe314684e094f6d7e9812d80ab58b4ab32c1`). Remaining Worker delivery guarantees, live Supabase catalog re-verification, Flutter contract confirmation, and deployment evidence remain separate roadmap packages and are not represented as completed by this documentation audit.
+- Documentation changes are committed on `production-readiness`.
+- Final Engine CI acceptance has **not yet been run on the final A4 bookkeeping
+  HEAD**. A4 must remain open until the exact latest HEAD receives a successful
+  required CI run and the SHA/run are recorded here and in the roadmap.
+- No code, dependency, migration, Supabase schema/data, Cloudflare Worker,
+  GitHub secret, production deployment, or `main` branch change was made.
