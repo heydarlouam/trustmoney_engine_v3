@@ -146,7 +146,7 @@ class PriceFeedClient:
         connect_timeout: float = 10.0,
         backoff_initial: float = 0.5,
         backoff_max: float = 30.0,
-        on_quote: Callable[[MarketQuote], Awaitable[None] | None] | None = None,
+        on_quote: Callable[[MarketQuote], Awaitable[object] | None] | None = None,
         on_market_state: Callable[[str, MarketStatus], Awaitable[None] | None] | None = None,
         price_feed_token: str | None = None,
         source_cursors: Callable[[], dict[str, dict[str, int]]] | None = None,
@@ -175,7 +175,7 @@ class PriceFeedClient:
         self._on_tick_event = on_tick_event
         self._on_recovery_required = on_recovery_required
         self._require_protocol_v1 = price_feed_token is not None
-        self._pending_callbacks: list[Awaitable[None]] = []
+        self._pending_callbacks: list[Awaitable[object]] = []
         self._pending_acks: list[dict[str, object]] = []
         self._resume_requested = False
         self._replay_complete_symbols: set[str] = set()
@@ -204,7 +204,8 @@ class PriceFeedClient:
     def is_protocol_ready(self) -> bool:
         if not self._require_protocol_v1:
             return self._handshaken
-        return self._handshaken and self._replay_complete_symbols == set(SUPPORTED_SYMBOLS)
+        resolved = self._replay_complete_symbols | set(self._recovery_required_symbols)
+        return self._handshaken and resolved == set(SUPPORTED_SYMBOLS)
 
     @property
     def recovery_required_symbols(self) -> dict[str, str]:
@@ -516,7 +517,7 @@ class PriceFeedClient:
             self._pending_callbacks.append(result)
 
     @staticmethod
-    def _close_pending_callbacks(callbacks: list[Awaitable[None]]) -> None:
+    def _close_pending_callbacks(callbacks: list[Awaitable[object]]) -> None:
         for callback in callbacks:
             close = getattr(callback, "close", None)
             if callable(close):
