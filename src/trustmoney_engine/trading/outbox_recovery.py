@@ -12,9 +12,11 @@ _ACCOUNT_FIELDS = (
 )
 _ORDER_FIELDS = (
     "id", "account_id", "user_id", "symbol", "side", "order_type",
-    "size", "status", "pending_price", "entry_price", "take_profit",
-    "stop_loss", "leverage", "margin", "commission", "version",
-    "liquidation_id", "execution_request_id", "client_request_id",
+    "size", "status", "pending_price", "entry_price", "exit_price",
+    "take_profit", "stop_loss", "leverage", "margin", "commission",
+    "pnl", "version", "liquidation_id", "close_reason", "cancel_reason",
+    "reject_reason", "closed_at", "filled_at", "execution_request_id",
+    "client_request_id",
 )
 
 
@@ -47,8 +49,10 @@ def _same_order(left: dict[str, typing.Any], right: dict[str, typing.Any]) -> bo
         if field not in left and field not in right:
             continue
         a, b = left.get(field), right.get(field)
-        if field in {"size", "pending_price", "entry_price", "take_profit",
-                     "stop_loss", "margin", "commission"}:
+        if field in {
+            "size", "pending_price", "entry_price", "exit_price",
+            "take_profit", "stop_loss", "margin", "commission", "pnl",
+        }:
             if a is None or b is None:
                 if a is not b:
                     return False

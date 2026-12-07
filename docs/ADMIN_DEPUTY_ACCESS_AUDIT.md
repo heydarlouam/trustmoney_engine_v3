@@ -1,151 +1,77 @@
-# Admin / Deputy Access Audit
+# Admin / Deputy Authorization Audit
 
-**Audit date:** 2026-12-06  
-**Target:** Active Supabase project `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)  
-**Scope:** RLS, table grants, SECURITY DEFINER RPCs, schema usage, triggers, and role enforcement.  
-**No production schema or data was changed during this audit.**
+Date: 2026-12-06
+Project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
-## Executive result
+## Confirmed policy decision
 
-The live database already enforces the most important mutation boundary:
+- Active Admin: may perform authorized management mutations and financial reviews.
+- Active Deputy: read-only across the management surface. Deputy may view all users' profiles, trading accounts, open/closed orders, balance history, transactions, and financial/order/liquidation event history, but cannot approve/reject, adjust balances, retry events, initiate deposits/withdrawals, trade, or directly write table rows.
+- Ordinary users: may read their own rows and submit their own supported deposit/withdrawal requests.
+- Supabase is the enforcement boundary. Flutter visibility controls are not treated as authorization.
 
-- Active `admin` is required by the three administrative financial mutation functions:
-  - `private.admin_review_transaction_v1`
-  - `private.admin_retry_failed_financial_event_v1`
-  - `private.admin_enqueue_balance_adjustment_v1`
-- Both deposit and withdrawal request functions reject the `deputy` role with `Deputy role is read-only`.
-- Authenticated users have no direct `INSERT`, `UPDATE`, or `DELETE` table privileges on any of the 10 public tables audited.
-- All 10 public tables have RLS enabled. No anonymous table SELECT privilege was found.
-- The `transactions_select_own_or_admin` policy intentionally grants active Admin and Deputy users read access to all transactions.
-- The `ensure_rls` DDL event trigger is enabled.
+## Live migration history
 
-## Live access inventory
+The following migrations are recorded as applied in the live `supabase_migrations.schema_migrations` table:
 
-### Public tables
+- `20261206083008_admin_deputy_read_only_access`
+- `20261206083221_deputy_read_only_request_guard`
+- `20261206143317_admin_deputy_management_read_access`
 
-| Table | RLS | Authenticated SELECT | Authenticated DML | Current row scope |
-|---|---:|---:|---:|---|
-| profiles | on | yes | no | own profile |
-| trading_accounts | on | yes | no | own account |
-| orders | on | yes | no | own orders |
-| balance_history | on | yes | no | own history |
-| transactions | on | yes | no | own rows + all rows for active Admin/Deputy |
-| instruments | on | yes | no | all rows |
-| wallets | on | yes | no | active wallets |
-| financial_events | on | no | no | no authenticated policy |
-| order_events | on | no | no | no authenticated policy |
-| liquidation_events | on | no | no | no authenticated policy |
+The first restricts private Admin financial mutation RPCs and Engine financial apply to active Admin, while exposing the global transaction SELECT surface to active Admin and Deputy.
+The second blocks Deputy deposit/withdrawal requests and prevents Deputy trading eligibility through Engine bootstrap.
+The third adds global management SELECT policies for profiles, trading accounts, orders, balance history, and financial/order/liquidation event history, using the SECURITY DEFINER management-viewer helper.
 
-RLS is enabled but not forced on these tables. Direct authenticated table writes remain blocked by missing grants; privileged RPCs are the controlled write path.
+No new live database changes were made during the read-only audit. The live project currently reports 33 registered migrations; 17 migration source files are tracked in this repository.
 
-### RPC execution
+## Live read-only audit
 
-Authenticated execution is granted only for user-facing request functions and the three admin RPC wrappers/private implementations. The admin implementation functions independently verify:
+Executed the updated `scripts/admin_deputy_security_audit.sql` against live Supabase. The DO block completed without an exception; the audit summary returned:
 
-`profiles.id = auth.uid()`, `is_active = true`, and `role = 'admin'`.
+| Check | Result |
+|---|---:|
+| Audit result | PASS |
+| Public/private functions inspected | 28 |
+| Public RLS policies | 14 |
+| Public tables with RLS enabled | 10 / 10 |
+| Authenticated SELECT table grants | 10 |
+| Direct authenticated/anon INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER grants | 0 |
+| Active `ensure_rls` DDL event trigger | Present |
+| Management viewer helper | SECURITY DEFINER, empty search_path, row_security=off |
+| Management viewer helper EXECUTE | authenticated yes; anon no |
+| Deputy financial mutation access | Denied |
+| Deputy trading eligibility | Denied |
+| Global management SELECT policies | 7 of 7 present and restricted to authenticated |
 
-The public `admin_*` wrappers are SECURITY INVOKER wrappers. Their private implementations are SECURITY DEFINER and perform the role check before mutation. The private schema currently grants USAGE to authenticated; direct calls to the private implementations are therefore possible at the SQL privilege layer, but the same active-admin check protects them.
+The global management SELECT policies use `private.is_active_management_viewer_v1()`, which returns true only for the caller's active Admin or Deputy profile.
 
-The request functions `request_deposit_v1` and `request_withdrawal_v1` require an active profile and reject Deputy. The profiles role constraint limits roles to `user`, `deputy`, and `admin`.
+## Live read-only visibility boundaries
 
-Engine bootstrap, order-intent, and trading synchronization RPCs are restricted to service_role or the database owner; no anon/authenticated execution was found for those service endpoints. The five legacy Engine financial claim/complete/fail/renew/apply RPCs are intentionally revoked from service_role, anon, and authenticated by the applied financial cutover migration. The internal `private.apply_financial_event_now_v1` helper is executable only by its owner and is called from SECURITY DEFINER Supabase request/admin RPCs. Do not restore Engine access to the legacy financial queue.
+The current live policies provide:
 
-### Event triggers and table triggers
+| Table | Ordinary user | Active Admin | Active Deputy |
+|---|---|---|---|
+| `profiles` | Own rows | All rows | All rows |
+| `trading_accounts` | Own rows | All rows | All rows |
+| `orders` | Own rows | All rows | All rows |
+| `balance_history` | Own rows | All rows | All rows |
+| `transactions` | Own rows | All rows | All rows |
+| `financial_events` | None | All rows | All rows |
+| `order_events` | None | All rows | All rows |
+| `liquidation_events` | None | All rows | All rows |
 
-The `ensure_rls` DDL event trigger is enabled. Standard updated-at triggers are installed on all applicable public tables. Orders also have the local-first transition validation trigger for INSERT/UPDATE.
+Instruments remain readable to authenticated users; wallets remain visible under their active-wallet policy. Ordinary users have no SELECT policy on financial_events, order_events, or liquidation_events. Management SELECT policies do not grant any write access.
 
-## Gap: Deputy read-only visibility is narrower than Admin visibility
+## Dynamic JWT / PostgREST tests
 
-The live database currently gives Deputy global visibility only on `transactions`. For `profiles`, `trading_accounts`, `orders`, and `balance_history`, the current policies are own-row only. Authenticated users have no SELECT access to `financial_events`, `order_events`, or `liquidation_events`.
+The isolated PostgREST management RLS workflow passed on 2026-12-06 (run `47661633400`). It provisioned disposable user, Admin, and Deputy identities, obtained role-specific JWTs, and verified:
 
-Therefore, if the product requirement is that Deputy can inspect the same administration/account-management information as Admin but cannot change anything, the current read policies do **not** fully implement that requirement. This is a read-scope gap, not a confirmed mutation bypass.
+1. Active Admin and Deputy can SELECT all seven global management tables for another user.
+2. Ordinary users cannot read other users' profiles, accounts, orders, or balance history. The live policy catalog has no ordinary-user SELECT policy on financial/order/liquidation event tables.
+3. Deputy cannot INSERT, UPDATE, or DELETE management records.
+4. Admin retains authorized management mutation paths.
+5. Disposable identities and test rows are cleaned up.
 
-## Confirmed Deputy visibility scope
+The financial/order PostgREST integration also passed on the Engine phase-3 branch (run `47675684507`), covering bootstrap, order/pending-fill/liquidation, direct financial requests, review, adjustments, retries, and idempotency.
 
-The product owner confirmed that Deputy must see the same management data as Admin, while remaining completely read-only. This includes all profiles, trading accounts, orders, balance history, transactions, and financial/order/liquidation event queues and results.
-
-The proposed migration adds a narrowly scoped SECURITY DEFINER predicate that checks only the caller's active profile role. It uses an empty search_path and disables row_security only inside that helper, owned by postgres, to avoid recursive RLS when the profiles table itself is queried. The helper is read-only and executable by authenticated users; it grants no table mutation privilege. The legacy Engine financial claim/apply/complete/fail/renew RPCs are intentionally revoked from service_role by the applied financial cutover migration and must not be re-granted.
-
-## Required target policy
-
-- Admin: may read the full administration/account-management dataset and may invoke only explicitly authorized admin mutation RPCs.
-- Deputy: may read the same approved administration/account-management dataset, including transactions, but must never mutate.
-- User: retains own-row reads and own deposit/withdrawal request actions only.
-- Engine service role: retains only backend bootstrap/order/liquidation synchronization permissions required by the Engine.
-- No direct authenticated table DML grants are to be added.
-- Do not expose service_role credentials to Flutter.
-- Do not add tables for this access-control work.
-
-Before adding global read policies, confirm the approved Deputy view scope for financial/order/liquidation event payloads. Those payloads can contain internal operational details and are currently not exposed to authenticated users.
-
-## Security test checklist
-
-Run these against a disposable local Supabase database or a dedicated test project with seeded active Admin, Deputy, and User accounts. Do not run mutation-success tests against production.
-
-1. **RLS enabled:** assert all 10 public tables have `relrowsecurity = true`.
-2. **No direct writes:** assert authenticated has no INSERT/UPDATE/DELETE privilege on all 10 public tables.
-3. **User isolation:** under User JWT, profiles/accounts/orders/history/transactions return only rows owned by `auth.uid()`.
-4. **Deputy transaction read:** under Deputy JWT, transaction SELECT includes cross-user rows.
-5. **Deputy mutation denial:** under Deputy JWT, each of the following must raise the expected authorization error before any write:
-   - `admin_review_transaction_v1`
-   - `admin_retry_failed_financial_event_v1`
-   - `admin_enqueue_balance_adjustment_v1`
-   - `request_deposit_v1`
-   - `request_withdrawal_v1`
-6. **Admin mutation authorization:** under active Admin JWT, validate permission using disposable test transactions/accounts and verify idempotency and audit attribution.
-7. **Inactive Admin denial:** deactivate the seeded Admin in the disposable database and verify all three admin mutation RPCs reject it.
-8. **Service boundary:** anon/authenticated cannot execute Engine service-only RPCs; service_role can execute only the documented Engine endpoints.
-9. **No unsafe SECURITY DEFINER:** every SECURITY DEFINER function in public/private must have an empty or fixed safe search_path, explicit grants, and an authorization check appropriate to its caller.
-10. **Regression:** verify the `ensure_rls` event trigger remains enabled after migration.
-
-## Read-only verification queries
-
-```sql
--- RLS and authenticated write privileges
-SELECT c.relname, c.relrowsecurity,
-       has_table_privilege('authenticated', c.oid, 'INSERT') AS can_insert,
-       has_table_privilege('authenticated', c.oid, 'UPDATE') AS can_update,
-       has_table_privilege('authenticated', c.oid, 'DELETE') AS can_delete
-FROM pg_class c
-JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public' AND c.relkind = 'r'
-ORDER BY c.relname;
-
--- Policies
-SELECT schemaname, tablename, policyname, roles, cmd, qual, with_check
-FROM pg_policies
-WHERE schemaname IN ('public', 'private')
-ORDER BY schemaname, tablename, policyname;
-
--- SECURITY DEFINER grants and search_path
-SELECT n.nspname, p.proname,
-       pg_get_function_identity_arguments(p.oid) AS args,
-       p.proconfig,
-       p.proacl,
-       has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec,
-       has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_exec,
-       has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_exec
-FROM pg_proc p
-JOIN pg_namespace n ON n.oid = p.pronamespace
-WHERE n.nspname IN ('public', 'private') AND p.prosecdef
-ORDER BY n.nspname, p.proname;
-```
-
-## Current decision
-
-The live migration history confirms that the Admin/Deputy mutation guard migrations (20261206083008 and 20261206083221) and the direct financial cutover migrations (20261206112321 and 20261206112802) are already applied. The remaining access gap is global management SELECT visibility for Deputy and Admin on profiles, accounts, orders, balance history, and the three event tables. The proposed read-only migration is staged in this PR but has not been applied to production.
-
-
-## GitHub Actions isolated JWT/PostgREST regression
-
-The branch now includes an isolated PostgreSQL + PostgREST integration harness:
-
-- `scripts/admin_deputy_rls_fixture.sql` creates a disposable schema and three synthetic active identities (Admin, Deputy, User) in the GitHub Actions PostgreSQL service container.
-- The job applies the **exact** `20261206120000_admin_deputy_management_read_access.sql` migration to that disposable database only.
-- `scripts/supabase_admin_deputy_rls_postgrest_smoke.py` signs short-lived HS256 JWTs and calls the local PostgREST HTTP endpoint.
-- Admin and Deputy must each read all three fixture rows from all seven management tables.
-- User must read only their own profile, account, order, and balance-history rows, and must see no rows in the three management event tables.
-- Deputy INSERT/UPDATE/DELETE must be rejected on all seven tables.
-- This job does not connect to or mutate the live Supabase project. The existing production PostgREST smoke job remains separate.
-
-This test is intended to verify the migration's RLS behavior through actual signed JWTs over HTTP, not merely catalog metadata. The run result must be green before merging PR #15.
+This closes the Admin / Deputy global read-only access gate. No further policy widening is pending.
