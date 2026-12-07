@@ -73,3 +73,22 @@ No secret values were accessed or exposed.
 The initial report incorrectly stated that `workflow_dispatch` was not configured. Re-reading the exact workflow file confirmed that manual dispatch was already present. The actual gap was only the missing `production-readiness` push branch filter. This was corrected in commit `2ac214628255952569bc63bd340ba61961e61306`.
 
 The corrected workflow was re-read from GitHub and contains both `main` and `production-readiness` under `push.branches`, while preserving `pull_request` and `workflow_dispatch`. GitHub Actions did not expose a run for the new commit at the time of verification; the most recent listed Engine CI run remains on the older SHA `7221795c581cbdd4eef24ca6c3dac675815c523e`. Therefore the workflow change is committed, but the CI execution gate remains unverified and A2 stays open.
+
+
+## Final verification and closure (2026-12-07)
+
+The workflow trigger fix was committed as `2ac214628255952569bc63bd340ba61961e61306`. The latest branch HEAD was then tested by Engine CI:
+
+- Run: [47758643621](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47758643621)
+- Branch: `production-readiness`
+- Tested SHA: `44401bdf62b4c3409c063bfeed09aba3a833bbae`
+- Event: `push`
+- Overall conclusion: `success`
+- Install package and development tools: success
+- `pytest`: success
+- `ruff check .`: success
+- `mypy src`: success
+
+All mandatory steps in the Engine CI quality job completed successfully; none were skipped. **A2 is closed for the mandatory Engine CI gate.** This does not claim that live Supabase, Price Worker, Order Worker, Flutter, or end-to-end integration workflows passed. Those remain separate acceptance work and must not be inferred from this CI run.
+
+No secrets were accessed or changed, and no Supabase, Cloudflare, deployment, merge, or production operation was performed.
