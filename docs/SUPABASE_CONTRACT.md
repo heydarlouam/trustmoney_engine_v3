@@ -1,150 +1,127 @@
-# Supabase contract — Engine-first V3
+# Supabase contract — Engine V3 (verified live)
 
-Target project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`).
+Last verified: 2026-12-06  
+Target project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)  
+Engine main: `d321dfff979abcb08a21c7074b48d43526abc82c`
 
-## Engine-only RPCs
+This contract is based on the live PostgreSQL catalog and the current Engine adapter/source. It supersedes earlier queue-driven financial workflow descriptions.
 
-- `engine_bootstrap_account_v1(p_user_id)`: cold-start reconciliation. Returns
-  profile, account, open/pending orders, unresolved financial events, and
-  `can_trade` in one statement snapshot.
-- `sync_engine_order_result_v1(p_sync_payload)`: placement, pending modification,
-  protection modification, cancel, close, and pending rejection synchronization.
+## Ownership boundaries
+
+- Supabase owns users, profiles, trading accounts, instruments, financial transactions, balance mutations, balance history, and synchronized order history.
+- Python Engine owns trading calculations, market execution, order lifecycle decisions, margin/PnL, and account-level liquidation decisions.
+- SQLite is the Engine's durable operational store for account snapshots, active orders, intake, idempotency receipts, market valuation marks, and synchronization Outbox.
+- Prices flow BiQuote → Cloudflare Price Worker / Durable Object → Engine. Supabase does not store market prices.
+- Flutter calls authenticated Supabase financial RPCs directly. Financial operations do not depend on Engine availability.
+- Cloudflare Order Worker remains deferred and, when implemented, is an order-only gateway.
+
+## Current RPC contracts
+
+### Engine service-role endpoints
+
+The current Engine client calls exactly these six RPCs:
+
+- `engine_bootstrap_account_v1(p_user_id)`: returns profile, account snapshot, active orders and trading eligibility.
+- `engine_register_order_intent_v1(p_intent)`: records a pending `place_order` reservation in the existing `order_events` table.
+- `engine_reject_order_intent_v1(p_request_id, p_user_id, p_error)`: marks an unrecoverable local intent rejected.
+- `sync_engine_order_result_v1(p_sync_payload)`: placement, pending modification, protection modification, cancel, close and pending rejection synchronization.
 - `sync_engine_pending_fill_v1(p_sync_payload)`: pending-to-open fill synchronization.
-- `sync_engine_liquidation_result_v1(p_sync_payload)`: one atomic account-level
-  liquidation result.
-- `engine_claim_financial_events_v1`, `engine_renew_financial_event_v1`,
-  `engine_fail_financial_event_v1`, and
-  `engine_apply_financial_event_v1`: delivery/lease and Supabase-owned atomic
-  financial application. The legacy `engine_complete_financial_event_v1` remains
-  temporarily for rollback compatibility; current Engine code does not call it.
+- `sync_engine_liquidation_result_v1(p_sync_payload)`: one atomic account-level liquidation result.
 
-All Engine RPCs require the server-side `service_role` key. It must never be
-present in Flutter or Cloudflare Worker code.
+These six functions are SECURITY DEFINER with a fixed empty search_path and are executable by service_role. They are not executable by anon/authenticated.
 
-## Order synchronization invariants
+The bootstrap response retains a legacy `unresolved_financial_events` compatibility field. Current Engine code deliberately ignores it; it does not restore a financial-event worker.
 
-- A pending order may change `size` and/or `pending_price`. Supabase validates
-  instrument min/max/step, persists the new size, and validates the recalculated
-  pending-margin snapshot.
-- An open order cannot change size or entry price through `modify_order`.
-- Size remains immutable during pending fill, cancel, rejection, and close.
-- Stop Loss/Take Profit modification remains supported for open and pending orders.
-- The Engine checks free margin before changing a pending reservation. Supabase
-  independently checks the new size bounds and expected margin/account snapshot.
-- Order identity, side, type, leverage, account, and user remain immutable.
+### Authenticated financial endpoints
 
-## Engine sync event payload rules
+- `request_deposit_v1`: active authenticated user creates a pending deposit transaction. Balance is unchanged until Admin review.
+- `request_withdrawal_v1`: active authenticated user requests a withdrawal. The account is locked, eligibility/flatness/balance are checked, and the debit is applied synchronously within Supabase.
+- `admin_review_transaction_v1`: active Admin only; deposit/withdrawal approval or rejection.
+- `admin_enqueue_balance_adjustment_v1`: active Admin only; applies the signed balance adjustment synchronously.
+- `admin_retry_failed_financial_event_v1`: active Admin only; retries an eligible failed legacy event under current account/order guards.
 
-- `sync_order` outbox rows call `sync_engine_order_result_v1` with
-  `place_order`, `modify_order`, `cancel_order`, `close_order`, or
-  `reject_pending_order`.
-- `sync_pending_fill` rows call `sync_engine_pending_fill_v1`; the order retains
-  its original pending price and client request ID, and carries a unique execution
-  request ID plus filled timestamp.
-- `sync_liquidation` rows call `sync_engine_liquidation_result_v1` once per
-  account. The payload contains every active order exactly once, one liquidation
-  UUID, one numeric account snapshot, and quote provenance. For closed markets,
-  provenance records `last_known_closed_market`, bid/ask, source, quote timestamp,
-  Worker receive timestamp, and Engine receive timestamp.
-- The liquidation RPC persists the submitted JSON payload in the existing
-  liquidation event record. No additional table or column is required.
-- Account snapshot monetary fields are JSON numbers, not quoted decimal strings.
-  The Engine serializes Decimal values as exact JSON numeric tokens.
-- An Outbox event is marked delivered only after validating request ID, account
-  version, event type, order/account identity, and terminal status. An ambiguous
-  timeout retries the exact same request ID and payload.
+Public wrappers are SECURITY INVOKER functions. Their private SECURITY DEFINER implementations enforce caller identity, active status, and role. Deputy is read-only and cannot submit deposit/withdrawal requests or invoke administrative mutations.
 
-## User/admin financial RPCs — current ownership
+## Account-version sequencing
 
-- `request_deposit_v1`: authenticated user creates a pending deposit request.
-- `request_withdrawal_v1`: authenticated user creates a withdrawal request and
-  durable `withdrawal_request` event only if no Open or Pending order exists.
-- `admin_review_transaction_v1`: active admin/deputy queues approval or rejection.
-- `admin_enqueue_balance_adjustment_v1`: active admin/deputy queues a balance adjustment.
-- `admin_retry_failed_financial_event_v1`: active admin/deputy requeues a failed event.
+The account version is shared by the Engine Outbox and Supabase financial workflows. Each successful `sync_engine_order_result_v1`, `sync_engine_pending_fill_v1`, and `sync_engine_liquidation_result_v1` increments it once. Direct financial mutations increment it when they change the authoritative balance snapshot; status-only transaction approval/rejection does not. Consequently, an external financial mutation can invalidate the expected version of an already queued Engine Outbox event, and the Engine must rebase the ordered local event ledger safely before retrying.
 
-**Current implementation:** `financial_events` remains the durable Supabase
-queue. The Engine claims/leases events and checks local-first order intent, but
-does not calculate or submit a balance delta or account snapshot. It calls
-`engine_apply_financial_event_v1` with request ID, worker lease owner, expected
-account version, and (only for a pre-request local order) a rejection reason.
-Supabase locks Account → Transaction → Event, validates the lease and event,
-calculates balance/equity/free margin/margin level, writes balance history and
-transaction status, increments account version only for a balance mutation, and
-stores an idempotent result in one transaction. The authoritative snapshot is
-returned to Engine for SQLite reconciliation.
+## Financial ownership after cutover
 
-The new RPC is applied as migrations `20261205205746`, `20261205210421`, and
-`20261205211011`, SECURITY DEFINER with an
-empty search_path, and executable only by `service_role`. The legacy
-`engine_complete_financial_event_v1` remains temporarily for rollback and older
-deployed instances; the current adapter uses only the new RPC.
+The current Engine contains no FinancialEventWorker, financial-event polling/claim/lease loop, or local financial-event receipt table.
 
-Direct authenticated writes to accounts, orders, financial events, and transactions
-are not part of this contract.
+- Deposit request creates a pending transaction; it does not change balance.
+- Deposit approval applies the credit synchronously in Supabase; rejection is status-only.
+- Withdrawal request creates the transaction and internal financial event, applies the debit synchronously, and returns the resulting account snapshot/version.
+- Withdrawal approval is status-only; rejection refunds the exact prior debit once and is guarded against active orders at decision time.
+- Admin balance adjustment is applied synchronously.
+- `financial_events` remains as an internal audit/idempotency/result ledger. New financial RPCs process their internal event in the same database transaction. The current Engine does not consume this table.
+- Five legacy Engine financial claim/complete/fail/renew/apply RPC definitions remain for controlled compatibility/history, but their API-role EXECUTE grants are revoked. The internal apply function is owner-only and is called inside Supabase SECURITY DEFINER functions.
 
-## Withdrawal lifecycle invariants
+Financial snapshot formulas:
 
-- A request is refused if even one Open or Pending order exists at registration.
-  Engine never auto-closes or auto-cancels orders for withdrawal.
-- The request-time check runs under the `trading_accounts` row lock, the same
-  serialization boundary used by Engine order-sync RPCs. Engine also checks
-  local-first order-intent timestamps so a previously accepted but unsynchronized
-  order cannot slip through.
-- The Supabase apply RPC applies the debit before admin review. Trading is
-  allowed after the debit; there is no review-period trading hold.
-- Admin approval is status-only and balance-neutral. It is allowed even if the
-  user opened new orders after the withdrawal request.
-- Admin rejection is allowed only when no Open or Pending order exists at the
-  decision point. The exact debited amount is refunded once. Orders accepted
-  after the rejection decision are preserved and never auto-closed.
-- Financial completion replay cannot apply a second debit or refund. Retrying a
-  failed rejection rechecks flatness under the account lock and uses a new
-  decision timestamp.
+- `equity = balance + floating_pnl`
+- `free_margin = equity - used_margin - pending_margin`
+- `margin_level = equity / used_margin * 100`, or NULL when used_margin is zero.
 
-## Market state contract
+Supabase increments `account_version` for every successful Engine order, pending-fill, and account-level liquidation synchronization because each commits an authoritative account snapshot. Direct financial mutations also increment it when the balance snapshot changes; status-only approval/rejection operations do not increment it.
 
-The Engine now consumes `market_state` events and requires a live tick to declare
-`marketState: "open"`. It retains the last valid quote for a closed market, defers
-that symbol's Pending triggers and SL/TP, and uses the retained quote only for
-account valuation and account-wide liquidation. Market orders and manual close
-requests are rejected for closed/unknown markets; pending placement and
-cancellation/protection changes can continue.
+## Order intent and synchronization semantics
 
-The Price Worker has not yet been updated to emit this contract. Do not deploy the
-current Engine branch until the Worker sends the handshake `marketStates` map,
-`market_state` events, and `marketState: "open"` on live ticks. See
-`docs/MARKET_STATE_CONTRACT.md`.
+- The Engine first persists a local place-order request, then calls `engine_register_order_intent_v1` before returning HTTP 202 to its upstream caller or allowing the intake worker to claim it.
+- `order_events` stores this pending place-order reservation. It is not a general queue polled by Engine.
+- The matching sync RPC converts the reservation into a completed order synchronization receipt. Rejection uses the same existing event record.
+- Supabase withdrawal request and withdrawal rejection lock the account and check the registered pending place-order reservation. The lock serializes the Supabase-visible reservation with financial mutation.
+- `order_events` and `liquidation_events` are synchronization/reservation records, not user order-history tables. Durable order history is in `orders`.
 
-## Applied migrations and live tests
+Order sync event types accepted by the current Engine adapter are `place_order`, `modify_order`, `cancel_order`, `close_order`, and `reject_pending_order`; pending fills and liquidation use their dedicated RPCs.
 
-Live Supabase has 28 registered migrations. Migrations 22–23 fix financial
-completion request-id references; migrations 24–25 enable pending-order
-size/entry-price modification; migrations 26–28 add and harden the
-Supabase-owned financial apply RPC. Their SQL sources are committed under `supabase/migrations`.
-No new tables or columns were added.
+## Trading data contract
 
-Latest verification:
-- Engine CI: 138 tests passed, Ruff passed, Mypy passed (run `47570828507`).
-- PostgREST HTTP integration: order and financial lifecycle, pending size/price
-  modification, protection modification, stale-version rejection, manual close,
-  cancel, liquidation, exact replay, history query, financial retries, payload
-  validation, and cleanup passed (run `47570828448`).
-- Live Supabase has 28 registered migrations; repository contains 12 migration
-  SQL sources and 16 original historical sources remain missing.
-- Post-test row counts: profiles 0, accounts 0, orders 0, transactions 0,
-  financial_events 0, order_events 0, liquidation_events 0, balance_history 0,
-  wallets 0; instruments remains 7.
-- Latest Supabase warning-threshold scan returned no Warning-level issues.
-- The full schema-only DDL export awaits the GitHub repository secret
-  `SUPABASE_DB_URL`.
-## Ownership rules
+The live seven instrument rows match Engine's static definitions:
 
-- Order ingress: Flutter → future Cloudflare Order Worker → Engine HTTP API → SQLite.
-- Prices: BiQuote → Cloudflare Price Worker → Engine.
-- Supabase is not an order-intake queue and does not calculate trades.
-- `order_events` and `liquidation_events` are completed synchronization receipts.
-- `financial_events` is the current Supabase-to-Engine financial queue.
-- SQLite account snapshots persist after RAM Runtime eviction.
-- Closed/cancelled/rejected local order rows are deleted only after matching
-  Supabase synchronization acknowledgement; idempotency receipts remain.
+| Symbol | Contract | Min/max/step | Precision |
+|---|---:|---|---:|
+| XAUUSD | 100 | 0.01 / 1.00 / 0.01 | 2 |
+| XAGUSD | 100 | 0.01 / 1.00 / 0.01 | 3 |
+| BTCUSD | 1 | 0.01 / 1.00 / 0.01 | 2 |
+| ETHUSD | 1 | 0.01 / 1.00 / 0.01 | 2 |
+| UKOIL | 1000 | 0.01 / 1.00 / 0.01 | 3 |
+| USOIL | 1000 | 0.01 / 1.00 / 0.01 | 3 |
+| US30 | 1 | 0.01 / 1.00 / 0.01 | 2 |
+
+The values currently match, but they are duplicated between Supabase seed/data and Engine static configuration. Future changes must update both and include a comparison test.
+
+Account/order monetary values are stored as `numeric(24,8)`; size as `numeric(12,4)`. Engine calculations use Decimal and serializes numeric JSON tokens without binary-float conversion.
+
+## Market-state contract
+
+The Worker main emits a connected handshake with a seven-symbol `marketStates` map, `feed_status` transitions, `market_state` transitions, and live ticks with `marketState: "open"`. The Worker invalidates market state while upstream SignalR is unhealthy and accepts ticks only when BiQuote REST reports the symbol open.
+
+Engine PR #21 is merged into main. Engine consumes feed status and market state, retains per-symbol valuation marks in SQLite, defers pending triggers and SL/TP while closed/unknown, and uses the first fresh live price after reopen. Account-level liquidation remains atomic; stale/unknown open-position symbols block liquidation.
+
+## RLS and table access
+
+- All 10 public tables have RLS enabled.
+- Authenticated has SELECT but no direct table DML grants.
+- Admin and Deputy have the approved global management read scope.
+- Regular users remain own-row scoped except shared instruments and active wallets.
+- Financial/order/liquidation event tables are visible only to active management viewers.
+- Admin financial mutations are RPC-only and active-Admin-only.
+- No anon table read access was found.
+
+## Live migration and test state
+
+- Live Supabase has 33 registered migrations.
+- The repository tracks 17 applied migration source files; 16 original historical SQL sources remain missing.
+- Engine CI on main `d321dfff`: run `47676310913`, success.
+- PostgREST and management JWT/RLS integration on the same main commit: run `47676310905`, success.
+- No new tables or columns were introduced by the latest Engine market-state phase.
+
+## Known release gap — account-version conflict with unresolved Outbox
+
+A financial balance mutation can increment Supabase `account_version` while an Engine order-sync Outbox event is pending. The order-sync RPC then rejects the stale expected version. Current Outbox code retries the exact old payload, while `AccountSnapshotReconciler` skips accounts with unresolved Outbox work. There is no verified automatic rebase/reconciliation path for this case yet. Do not describe this recovery path as complete; add deterministic fault/race coverage and an explicit safe recovery design before release.
+
+## Explicit non-goals
+
+No price storage in Supabase, no Engine financial-event worker, no new financial tables, no multi-Engine deployment, no Partial Close, and no Cloudflare Order Worker until the Single Engine release gates are approved.
