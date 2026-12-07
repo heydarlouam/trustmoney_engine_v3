@@ -42,6 +42,10 @@ The bootstrap response retains a legacy `unresolved_financial_events` compatibil
 
 Public wrappers are SECURITY INVOKER functions. Their private SECURITY DEFINER implementations enforce caller identity, active status, and role. Deputy is read-only and cannot submit deposit/withdrawal requests or invoke administrative mutations.
 
+## Account-version sequencing
+
+The account version is shared by the Engine Outbox and Supabase financial workflows. Each successful `sync_engine_order_result_v1`, `sync_engine_pending_fill_v1`, and `sync_engine_liquidation_result_v1` increments it once. Direct financial mutations increment it when they change the authoritative balance snapshot; status-only transaction approval/rejection does not. Consequently, an external financial mutation can invalidate the expected version of an already queued Engine Outbox event, and the Engine must rebase the ordered local event ledger safely before retrying.
+
 ## Financial ownership after cutover
 
 The current Engine contains no FinancialEventWorker, financial-event polling/claim/lease loop, or local financial-event receipt table.
@@ -60,7 +64,7 @@ Financial snapshot formulas:
 - `free_margin = equity - used_margin - pending_margin`
 - `margin_level = equity / used_margin * 100`, or NULL when used_margin is zero.
 
-Supabase increments `account_version` only when a balance mutation changes the account snapshot. Status-only approval/rejection operations do not increment it.
+Supabase increments `account_version` for every successful Engine order, pending-fill, and account-level liquidation synchronization because each commits an authoritative account snapshot. Direct financial mutations also increment it when the balance snapshot changes; status-only approval/rejection operations do not increment it.
 
 ## Order intent and synchronization semantics
 
