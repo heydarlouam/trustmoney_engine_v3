@@ -184,6 +184,7 @@ class PriceFeedClient:
         self._pending_acks: list[dict[str, object]] = []
         self._resume_requested = False
         self._resume_state_symbols: set[str] = set()
+        self._resume_recovery_reasons: dict[str, str] = {}
         self._replay_complete_symbols: set[str] = set()
         self._recovery_required_symbols: dict[str, str] = {}
         self._task: asyncio.Task[None] | None = None
@@ -330,6 +331,7 @@ class PriceFeedClient:
                         )
             self._handshaken = True
             self._resume_state_symbols.clear()
+            self._resume_recovery_reasons.clear()
             self._replay_complete_symbols.clear()
             self._recovery_required_symbols.clear()
             self._resume_requested = self._require_protocol_v1
@@ -338,6 +340,7 @@ class PriceFeedClient:
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_resume_protocol_version")
             self._resume_state_symbols.clear()
+            self._resume_recovery_reasons.clear()
             self._replay_complete_symbols.clear()
             self._resume_requested = True
             return False
@@ -353,6 +356,11 @@ class PriceFeedClient:
             _integer(payload.get("streamEpoch"), "resume_stream_epoch")
             if not isinstance(payload.get("recoveryRequired"), bool):
                 raise PriceFeedPayloadError("resume_recovery_state_invalid")
+            recovery_reason = payload.get("recoveryReason")
+            if recovery_reason is not None and not isinstance(recovery_reason, str):
+                raise PriceFeedPayloadError("resume_recovery_reason_invalid")
+            if isinstance(recovery_reason, str):
+                self._resume_recovery_reasons[symbol] = recovery_reason
             self._resume_state_symbols.add(symbol)
             return False
         if message_type == "replay_complete":
@@ -367,6 +375,15 @@ class PriceFeedClient:
             if symbol not in self._resume_state_symbols:
                 raise PriceFeedPayloadError("replay_complete_before_resume_state")
             self._replay_complete_symbols.add(symbol)
+            if payload.get("recoveryRequired") is True:
+                reason = self._resume_recovery_reasons.get(
+                    symbol, "worker_reported_recovery_required"
+                )
+                self._recovery_required_symbols[symbol] = reason
+                if self._on_recovery_required is not None:
+                    result = self._on_recovery_required(symbol, reason)
+                    if result is not None:
+                        self._pending_callbacks.append(result)
             return False
         if message_type == "recovery_required":
             if payload.get("protocolVersion") != 1:
@@ -429,6 +446,8 @@ class PriceFeedClient:
             if not self._require_protocol_v1 or not self._handshaken:
                 raise PriceFeedPayloadError("tick_event_before_protocol_handshake")
             quote, event_id, sequence, stream_epoch = parse_tick_event_payload(payload)
+            if quote.symbol in self._recovery_required_symbols:
+                raise PriceFeedPayloadError("tick_event_after_recovery_required")
             if self._on_tick_event is None:
                 raise PriceFeedPayloadError("tick_event_persistence_callback_missing")
             self._dispatch_tick_event_callback(
@@ -632,6 +651,7 @@ class PriceFeedClient:
                 self._handshaken = False
                 self._feed_status = "disconnected"
                 self._resume_state_symbols.clear()
+                self._resume_recovery_reasons.clear()
                 self._replay_complete_symbols.clear()
                 self._pending_acks.clear()
                 self._resume_requested = False
