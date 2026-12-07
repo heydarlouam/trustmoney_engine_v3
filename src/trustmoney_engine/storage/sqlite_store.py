@@ -581,12 +581,14 @@ class SQLiteStore:
             ).fetchone()
             if cursor is not None and int(cursor["ingested_sequence"]) > 0:
                 return True
-            active_order = db.execute(
-                """SELECT 1 FROM orders
-                   WHERE symbol=? AND status IN ('open','pending') LIMIT 1""",
-                (symbol,),
-            ).fetchone()
-            return active_order is not None
+            active_orders = db.execute(
+                """SELECT order_json FROM orders
+                   WHERE status IN ('open','pending')"""
+            ).fetchall()
+            return any(
+                str(_load_json_object(str(row["order_json"])).get("symbol", "")) == symbol
+                for row in active_orders
+            )
 
     def market_tick_cursors(self) -> dict[str, tuple[int, int]]:
         with self.reader() as db:

@@ -59,6 +59,33 @@ class OrderIntent(BaseModel):
         return self
 
 
+class _RequestLockRegistry:
+    """Serialize retries of one request ID without blocking unrelated orders."""
+
+    def __init__(self) -> None:
+        self._guard = asyncio.Lock()
+        self._entries: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    @asynccontextmanager
+    async def hold(self, request_id: str) -> AsyncIterator[None]:
+        async with self._guard:
+            current = self._entries.get(request_id)
+            lock = current[0] if current is not None else asyncio.Lock()
+            users = current[1] + 1 if current is not None else 1
+            self._entries[request_id] = (lock, users)
+        try:
+            async with lock:
+                yield
+        finally:
+            async with self._guard:
+                current = self._entries.get(request_id)
+                if current is not None:
+                    if current[1] <= 1:
+                        self._entries.pop(request_id, None)
+                    else:
+                        self._entries[request_id] = (lock, current[1] - 1)
+
+
 def create_app(
     database_path: Path,
     worker_token: str,
@@ -73,6 +100,7 @@ def create_app(
     if max_concurrent_accounts < 1 or max_concurrent_accounts > 32:
         raise ValueError("max_concurrent_accounts_invalid")
     store = SQLiteStore(database_path)
+    request_locks = _RequestLockRegistry()
     market_state = MarketState(price_staleness_seconds)
     runtimes = RuntimeManager(store)
     order_processor = OrderProcessor(INSTRUMENTS, price_staleness_seconds)
