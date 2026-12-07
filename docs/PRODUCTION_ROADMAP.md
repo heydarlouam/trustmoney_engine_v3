@@ -111,7 +111,7 @@ For each PR:
 - PR #4: [feat: durable Tick delivery protocol](https://github.com/heydarlouam/trustmoney-price-feed/pull/4), Draft/open/unmerged/undeployed.
 - Code head: `2579728109eaa73dabaa3f0aea3b66cceb140a01`.
 - Documentation head: `cfde7720997184423b123bcb4971500892940e88`.
-- CI: run [47738628475](https://github.com/heydarlouam/trustmoney-price-feed/actions/runs/47738628475) and final documentation-head run [47738733328](https://github.com/heydarlouam/trustmoney-price-feed/actions/runs/47738733328) passed **39 tests**, TypeScript checks, and Wrangler deploy dry-run.
+- CI: run [47738628475](https://github.com/heydarlouam/trustmoney-price-feed/actions/runs/47738628475) and final documentation-head run [47738853590](https://github.com/heydarlouam/trustmoney-price-feed/actions/runs/47738853590) passed **39 tests**, TypeScript checks, and Wrangler deploy dry-run.
 - The 39 tests exercise the Node SQLite adapter with the same journal schema/transaction semantics. They are not live Cloudflare Durable Object acceptance tests.
 - No Cloudflare deployment, production secret change, or live Worker configuration change has been made.
 
