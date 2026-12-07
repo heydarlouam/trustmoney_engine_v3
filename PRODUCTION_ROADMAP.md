@@ -114,13 +114,21 @@
 **نتیجه پذیرش:** CI نهایی روی HEAD مستندشده `9a71bc77bb50e8fdcda18260d31c0d6657a2d6f5` با Run `47763993973` سبز شد؛ سه Job کیفیت Python 3.11/3.12/3.13 و اسکن امنیتی همگی Passed هستند. Smoke Test در Python 3.11 Passed و در 3.12/3.13 طبق طراحی Skip شده است. بسته A3 بسته شد.
 
 ### بسته A4 — بازبینی مستندات Engine
-- [ ] مستندات فعلی با کد برنچ فعال تطبیق داده شوند.
-- [ ] ادعاهای قدیمی درباره Worker مالی Engine حذف/اصلاح شوند.
-- [ ] مستندات Tick Queue قدیمی با Journal پایدار و Backpressure جدید تطبیق داده شوند.
-- [ ] PR #23 فقط به‌صورت منبع بررسی شود؛ بخش‌های متناقض آن کورکورانه Merge نشوند.
 
-**تست/پذیرش بسته:** هیچ سند اصلی معماری یا عملیات، رفتار منسوخ را به‌عنوان رفتار جاری معرفی نکند.  
-**خروجی:** فهرست اسناد اصلاح‌شده و مواردی که عمداً به تعویق افتاده‌اند.
+<badge>بسته تکمیل شد</badge>
+
+**وضعیت نهایی:** اصلاح مستندات جاری انجام شد؛ PR #23 فقط به‌عنوان منبع بررسی شد و Merge نشد.
+
+- [x] مستندات اصلی با کد و وضعیت شاخه `production-readiness` تطبیق داده شدند.
+- [x] ادعاهای منسوخ درباره Worker مالی Engine اصلاح شد؛ `financial_events` دفتر داخلی Audit/Idempotency در Supabase است و Engine آن را Poll نمی‌کند.
+- [x] مستندات Tick Queue با Journal پایدار SQLite و Backpressure فعلی هماهنگ شدند؛ محدودیت‌های ACK/Replay سمت Price Worker همچنان باز و صریح باقی ماندند.
+- [x] PR #23 به‌صورت مرجع بررسی شد؛ باز و Mergeنشده باقی ماند و هیچ تغییری از آن کورکورانه Merge نشد.
+
+**تست/پذیرش بسته:** CI روی SHA نهایی `9009ff135d4a665ef0ecbd0fe8945cec7c0b4e94` با Run [47769169008](https://github.com/heydarlouam/trustmoney_engine_v3/actions/runs/47769169008) موفق شد؛ هر چهار Job Passed هستند.
+
+**خروجی و گزارش:** [گزارش ممیزی مستندات A4](docs/A4_DOCUMENTATION_AUDIT_REPORT.md). فایل‌های اصلاح‌شده: README، SUPABASE_CONTRACT، SUPABASE_APPLIED_STATE، FINAL_ENGINE_AUDIT_PLAN، IMPLEMENTATION_STATUS، MARKET_STATE_CONTRACT و TICK_QUEUE_BACKPRESSURE.
+
+**محدودیت ثبت‌شده:** شمارنده‌های قدیمی Supabase در سند Applied State به‌عنوان Snapshot تاریخی برچسب خوردند؛ ممیزی زنده و تازه Supabase در بسته مستقل خودش انجام می‌شود.
 
 ## گروه B — صحت محاسبات و Instrumentها
 
