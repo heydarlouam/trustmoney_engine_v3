@@ -1772,3 +1772,58 @@ def test_protocol_v1_malformed_feed_status_fails_closed() -> None:
     assert client._resume_requested is False
     assert client._resume_state_symbols == set()
     assert state.market_status("BTCUSD") == "unknown"
+
+
+def test_resume_required_discards_pending_acks_before_new_resume() -> None:
+    async def persist(
+        quote: MarketQuote, event_id: str, sequence: int, stream_epoch: int
+    ) -> bool:
+        return True
+
+    now = datetime.now(UTC)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(max_age_seconds=5),
+        price_feed_token="x" * 32,
+        clock=lambda: now,
+        on_tick_event=persist,
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 0,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": False,
+    }))
+    event = tick()
+    event.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "tick-pending-ack",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+    client.handle_message(json.dumps(event))
+    asyncio.run(client._flush_quote_callbacks())
+    assert len(client._pending_acks) == 1
+
+    client.handle_message(json.dumps({
+        "type": "resume_required",
+        "protocolVersion": 1,
+        "reason": "upstream_feed_disconnected",
+    }))
+    assert client._pending_acks == []
+    assert client._resume_state_symbols == set()
+    assert client._resume_high_watermarks == {}
+    assert client._resume_stream_epochs == {}
+    assert client._resume_requested is True
