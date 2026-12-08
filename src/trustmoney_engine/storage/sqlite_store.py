@@ -869,6 +869,33 @@ class SQLiteStore:
             ).fetchall()
             return [json.loads(row["order_json"], parse_float=Decimal) for row in rows]
 
+    def get_request_receipt(
+        self,
+        request_id: str,
+        user_id: str,
+        operation: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Return a prior receipt only when request identity and payload match."""
+        with self.reader() as db:
+            row = db.execute(
+                """SELECT r.user_id,r.operation,r.response_json,q.payload_json
+                   FROM request_receipts AS r
+                   LEFT JOIN intake_queue AS q ON q.request_id=r.request_id
+                   WHERE r.request_id=?""",
+                (request_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        if row["user_id"] != user_id or row["operation"] != operation:
+            raise ValueError("request_id_reused_with_different_identity")
+        if row["payload_json"] is None:
+            raise ValueError("request_receipt_payload_unavailable")
+        previous_payload = json.loads(row["payload_json"], parse_float=Decimal)
+        if previous_payload != payload:
+            raise ValueError("request_id_reused_with_different_payload")
+        return _load_json_object(row["response_json"])
+
     def has_request_receipt(self, request_id: str) -> bool:
         """Return whether this idempotency key has already been durably accepted."""
         with self.reader() as db:
