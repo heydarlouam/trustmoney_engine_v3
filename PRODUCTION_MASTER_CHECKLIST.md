@@ -223,7 +223,7 @@
 |---|---|---|
 | `main` | شاخه پیش‌فرض؛ مبنای نسخه‌های ادغام‌شده PRهای اولیه | مرجع اصلی انتشار؛ فعلاً بدون تغییر |
 | `production-readiness` | تجمیع اصلاحات PRهای 24 تا 29 و پایهٔ مناسب‌تر برای Engine | مبنای شاخه یکپارچه‌سازی |
-| `integration/engine-refactor` | شاخه کاری فعلی؛ 53 commit جلو و 0 عقب نسبت به `production-readiness` در آخرین مقایسه | نسخه‌های منتخب PR #30، اصلاحات قرارداد SL/TP، اولویت Liquidation، Recovery و اسناد منتخب Supabase در این شاخه جمع شده‌اند؛ هنوز تست/CI اجرا نشده و Merge نشده است |
+| `integration/engine-refactor` | شاخه کاری فعلی؛ بر پایه `production-readiness` و بدون commit عقب‌افتاده نسبت به آن | نسخه‌های منتخب PR #30، اصلاحات قرارداد SL/TP، اولویت Liquidation، Recovery و اسناد منتخب Supabase در این شاخه جمع شده‌اند؛ هنوز تست/CI اجرا نشده و Merge نشده است |
 | `feat/engine-price-feed-protocol-v1` | پروتکل v1، احراز هویت، Source Cursor، Replay و ACK؛ 50 commit جلو و 69 عقب نسبت به production-readiness | فایل‌های کد و تست مربوط به پروتکل به‌صورت انتخابی منتقل شدند؛ شاخه اصلی حفظ شد |
 | `fix/outbox-account-version-recovery` | اصلاح بازیابی تعارض نسخه حساب؛ PR #24 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
 | `fix/account-snapshot-reconciliation` | Reconciliation حساب‌های دارای سفارش و حساب‌های Idle؛ PR #25 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
