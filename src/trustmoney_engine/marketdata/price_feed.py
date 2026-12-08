@@ -358,7 +358,10 @@ class PriceFeedClient:
             self._replay_complete_symbols.clear()
             self._recovery_pending_symbols.clear()
             self._recovery_required_symbols.clear()
-            self._resume_requested = self._require_protocol_v1
+            self._resume_requested = (
+                self._require_protocol_v1
+                and self._feed_status in {"live", "subscribed"}
+            )
             return True
         if message_type == "resume_required":
             if payload.get("protocolVersion") != 1:
@@ -366,9 +369,11 @@ class PriceFeedClient:
             self._resume_state_symbols.clear()
             self._resume_recovery_reasons.clear()
             self._replay_complete_symbols.clear()
-            self._resume_requested = True
+            self._resume_requested = self._feed_status in {"live", "subscribed"}
             return False
         if message_type == "resume_state":
+            if self._feed_status not in {"live", "subscribed"}:
+                raise PriceFeedPayloadError("resume_state_while_feed_unhealthy")
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_resume_state_protocol_version")
             resume_symbol = payload.get("symbol")
@@ -404,6 +409,8 @@ class PriceFeedClient:
             self._resume_state_symbols.add(resume_symbol)
             return False
         if message_type == "replay_complete":
+            if self._feed_status not in {"live", "subscribed"}:
+                raise PriceFeedPayloadError("replay_complete_while_feed_unhealthy")
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_replay_complete_protocol_version")
             replay_symbol = payload.get("symbol")
@@ -495,6 +502,11 @@ class PriceFeedClient:
             self._feed_status = feed_status
             if feed_status not in {"live", "subscribed"}:
                 self._feed_discontinuity_seen = True
+                self._resume_requested = False
+                self._resume_state_symbols.clear()
+                self._resume_recovery_reasons.clear()
+                self._replay_complete_symbols.clear()
+                self._recovery_pending_symbols.clear()
                 self.state.mark_all_unknown()
                 for symbol in SUPPORTED_SYMBOLS:
                     self._dispatch_market_state_callback(symbol, "unknown")
@@ -504,6 +516,7 @@ class PriceFeedClient:
                 self._resume_state_symbols.clear()
                 self._resume_recovery_reasons.clear()
                 self._replay_complete_symbols.clear()
+                self._recovery_pending_symbols.clear()
             return False
 
         if message_type == "market_state":
@@ -520,6 +533,8 @@ class PriceFeedClient:
                 logger.warning("price_feed_drop_invalid_market_state", extra={"reason": str(exc)})
             return False
         if message_type == "tick_event":
+            if self._feed_status not in {"live", "subscribed"}:
+                raise PriceFeedPayloadError("tick_event_while_feed_unhealthy")
             if not self._require_protocol_v1 or not self._handshaken:
                 raise PriceFeedPayloadError("tick_event_before_protocol_handshake")
             quote, event_id, sequence, stream_epoch = parse_tick_event_payload(payload)
@@ -671,7 +686,7 @@ class PriceFeedClient:
             raise first_error
 
     async def _send_protocol_messages(self, websocket: _WebSocketSender) -> None:
-        if self._resume_requested:
+        if self._resume_requested and self._feed_status in {"live", "subscribed"}:
             cursors = self._source_cursors()
             if set(cursors) != set(SUPPORTED_SYMBOLS):
                 raise PriceFeedPayloadError("engine_source_cursor_symbol_set_invalid")
