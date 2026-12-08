@@ -1495,6 +1495,7 @@ def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume()
 
     now = datetime.now(UTC)
     state = MarketState(max_age_seconds=5)
+    state.set_market_state("XAUUSD", "open", checked_at=now)
     client = PriceFeedClient(
         "wss://example.invalid/ws",
         state,
