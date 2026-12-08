@@ -195,6 +195,8 @@ class PriceFeedClient:
         self._pending_acks: list[dict[str, object]] = []
         self._resume_requested = False
         self._resume_state_symbols: set[str] = set()
+        self._resume_high_watermarks: dict[str, int] = {}
+        self._resume_stream_epochs: dict[str, int] = {}
         self._resume_recovery_reasons: dict[str, str] = {}
         self._replay_complete_symbols: set[str] = set()
         self._recovery_pending_symbols: dict[str, str] = {}
@@ -270,7 +272,11 @@ class PriceFeedClient:
         self._handshaken = False
         self._feed_status = "disconnected"
         self._resume_state_symbols.clear()
+        self._resume_high_watermarks.clear()
+        self._resume_stream_epochs.clear()
+        self._resume_recovery_reasons.clear()
         self._replay_complete_symbols.clear()
+        self._recovery_pending_symbols.clear()
         self._pending_acks.clear()
         self._resume_requested = False
         self.state.mark_all_unknown()
@@ -357,6 +363,8 @@ class PriceFeedClient:
                         )
             self._handshaken = True
             self._resume_state_symbols.clear()
+            self._resume_high_watermarks.clear()
+            self._resume_stream_epochs.clear()
             self._resume_recovery_reasons.clear()
             self._replay_complete_symbols.clear()
             self._recovery_pending_symbols.clear()
@@ -370,6 +378,8 @@ class PriceFeedClient:
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_resume_protocol_version")
             self._resume_state_symbols.clear()
+            self._resume_high_watermarks.clear()
+            self._resume_stream_epochs.clear()
             self._resume_recovery_reasons.clear()
             self._replay_complete_symbols.clear()
             self._resume_requested = self._feed_status in {"live", "subscribed"}
@@ -382,15 +392,34 @@ class PriceFeedClient:
             resume_symbol = payload.get("symbol")
             if not isinstance(resume_symbol, str) or resume_symbol not in SUPPORTED_SYMBOLS:
                 raise PriceFeedPayloadError("resume_state_symbol_invalid")
-            _integer(payload.get("acknowledgedSequence"), "resume_acknowledged_sequence")
-            _integer(payload.get("highWatermark"), "resume_high_watermark")
-            _integer(payload.get("earliestRetainedSequence"), "resume_earliest_retained_sequence", minimum=1)
-            _integer(payload.get("streamEpoch"), "resume_stream_epoch")
+            acknowledged_sequence = _integer(
+                payload.get("acknowledgedSequence"), "resume_acknowledged_sequence"
+            )
+            high_watermark = _integer(
+                payload.get("highWatermark"), "resume_high_watermark"
+            )
+            _integer(
+                payload.get("earliestRetainedSequence"),
+                "resume_earliest_retained_sequence",
+                minimum=1,
+            )
+            stream_epoch = _integer(
+                payload.get("streamEpoch"), "resume_stream_epoch", minimum=1
+            )
+            if acknowledged_sequence > high_watermark:
+                raise PriceFeedPayloadError("resume_acknowledged_sequence_ahead_of_high_watermark")
             if not isinstance(payload.get("recoveryRequired"), bool):
                 raise PriceFeedPayloadError("resume_recovery_state_invalid")
             recovery_reason = payload.get("recoveryReason")
             if recovery_reason is not None and not isinstance(recovery_reason, str):
                 raise PriceFeedPayloadError("resume_recovery_reason_invalid")
+            if resume_symbol in self._resume_state_symbols and (
+                self._resume_high_watermarks.get(resume_symbol) != high_watermark
+                or self._resume_stream_epochs.get(resume_symbol) != stream_epoch
+            ):
+                raise PriceFeedPayloadError("resume_state_conflict")
+            self._resume_high_watermarks[resume_symbol] = high_watermark
+            self._resume_stream_epochs[resume_symbol] = stream_epoch
             if isinstance(recovery_reason, str):
                 self._resume_recovery_reasons[resume_symbol] = recovery_reason
             if payload.get("recoveryRequired") is True:
@@ -422,12 +451,18 @@ class PriceFeedClient:
             high_watermark = _integer(
                 payload.get("highWatermark"), "replay_high_watermark"
             )
-            _integer(payload.get("streamEpoch"), "replay_stream_epoch")
+            stream_epoch = _integer(
+                payload.get("streamEpoch"), "replay_stream_epoch", minimum=1
+            )
             recovery_required = payload.get("recoveryRequired")
             if not isinstance(recovery_required, bool):
                 raise PriceFeedPayloadError("replay_recovery_state_invalid")
             if replay_symbol not in self._resume_state_symbols:
                 raise PriceFeedPayloadError("replay_complete_before_resume_state")
+            if self._resume_high_watermarks.get(replay_symbol) != high_watermark:
+                raise PriceFeedPayloadError("replay_complete_high_watermark_mismatch")
+            if self._resume_stream_epochs.get(replay_symbol) != stream_epoch:
+                raise PriceFeedPayloadError("replay_complete_stream_epoch_mismatch")
             if not recovery_required:
                 source_cursor = self._source_cursors().get(replay_symbol)
                 if (
@@ -436,6 +471,14 @@ class PriceFeedClient:
                 ):
                     raise PriceFeedPayloadError(
                         "replay_complete_source_cursor_mismatch"
+                    )
+                source_epoch = source_cursor.get("streamEpoch")
+                if (
+                    not isinstance(source_epoch, int)
+                    or source_epoch > stream_epoch
+                ):
+                    raise PriceFeedPayloadError(
+                        "replay_complete_source_cursor_epoch_regression"
                     )
             self._replay_complete_symbols.add(replay_symbol)
             self._recovery_pending_symbols.pop(replay_symbol, None)
@@ -507,6 +550,8 @@ class PriceFeedClient:
                 self._feed_discontinuity_seen = True
                 self._resume_requested = False
                 self._resume_state_symbols.clear()
+                self._resume_high_watermarks.clear()
+                self._resume_stream_epochs.clear()
                 self._resume_recovery_reasons.clear()
                 self._replay_complete_symbols.clear()
                 self._recovery_pending_symbols.clear()
@@ -517,6 +562,8 @@ class PriceFeedClient:
                 self._feed_discontinuity_seen = False
                 self._resume_requested = True
                 self._resume_state_symbols.clear()
+                self._resume_high_watermarks.clear()
+                self._resume_stream_epochs.clear()
                 self._resume_recovery_reasons.clear()
                 self._replay_complete_symbols.clear()
                 self._recovery_pending_symbols.clear()
@@ -753,6 +800,8 @@ class PriceFeedClient:
                 self._feed_status = "disconnected"
                 self._feed_discontinuity_seen = True
                 self._resume_state_symbols.clear()
+                self._resume_high_watermarks.clear()
+                self._resume_stream_epochs.clear()
                 self._resume_recovery_reasons.clear()
                 self._replay_complete_symbols.clear()
                 self._pending_acks.clear()
