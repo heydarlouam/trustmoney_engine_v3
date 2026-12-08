@@ -523,6 +523,8 @@ class PriceFeedClient:
             if not self._require_protocol_v1 or not self._handshaken:
                 raise PriceFeedPayloadError("tick_event_before_protocol_handshake")
             quote, event_id, sequence, stream_epoch = parse_tick_event_payload(payload)
+            if quote.symbol not in self._resume_state_symbols:
+                raise PriceFeedPayloadError("tick_event_before_resume_state")
             if quote.symbol in self._recovery_required_symbols:
                 raise PriceFeedPayloadError("tick_event_after_recovery_required")
             if self._on_tick_event is None:
