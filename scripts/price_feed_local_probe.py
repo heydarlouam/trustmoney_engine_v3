@@ -78,7 +78,7 @@ async def main() -> int:
         while loop.time() < deadline and len(replay_complete) < len(SYMBOLS):
             try:
                 message = json.loads(await asyncio.wait_for(socket.recv(), 5))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
             kind = str(message.get("type"))
             counts[kind] = counts.get(kind, 0) + 1
@@ -115,12 +115,12 @@ async def main() -> int:
     if resume_states:
         print(
             "RESUME_STATE_SAMPLE",
-            json.dumps(resume_states[sorted(resume_states)[0]], sort_keys=True),
+            json.dumps(resume_states[min(resume_states)], sort_keys=True),
         )
     if replay_complete:
         print(
             "REPLAY_COMPLETE_SAMPLE",
-            json.dumps(replay_complete[sorted(replay_complete)[0]], sort_keys=True),
+            json.dumps(replay_complete[min(replay_complete)], sort_keys=True),
         )
     if protocol_errors:
         print("PROTOCOL_ERRORS", json.dumps(protocol_errors, sort_keys=True))
