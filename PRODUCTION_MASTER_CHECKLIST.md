@@ -441,7 +441,7 @@
 - Worker sequence/epoch و event identity در SQLite به‌صورت durable نگهداری می‌شوند؛ duplicate دقیق ACK مجدد می‌گیرد و conflict/gap به recovery می‌رود.
 - Tick و source cursor در یک transaction ثبت می‌شوند؛ ACK فقط پس از موفقیت persistence صادر می‌شود.
 - هر نماد قبل از Tick به resume_state نیاز دارد؛ replay_complete فقط وقتی recovery را پاک می‌کند که streamEpoch و highWatermark با cursor پایدار SQLite برابر باشند.
-- `feed_status` در Engine پشتیبانی می‌شود؛ وضعیت upstream ناسالم همه بازارها را unknown می‌کند. مستندات Engine اکنون الزام Worker برای broadcast transition و توقف stale-sweep هنگام upstream disconnect را ثبت می‌کنند.
+- `feed_status` در Engine پشتیبانی می‌شود؛ وضعیت upstream ناسالم همه بازارها را unknown می‌کند. در این دور، resume/replay authorization قبلی در لحظه قطع Feed باطل شد، resume تا healthy شدن Feed متوقف شد و `resume_state`، `replay_complete` و `tick_event` در بازه ناسالم رد می‌شوند. تست‌های regression برای outage و handshake اولیه اضافه شدند. مستندات Engine الزام Worker برای broadcast transition و توقف stale-sweep هنگام upstream disconnect را ثبت می‌کنند.
 - Readiness به وضعیت feed و بازارها وابسته است؛ یک نماد باز و تازه می‌تواند سرویس را آماده نگه دارد، درحالی‌که نمادهای دیگر مستقل recovery می‌شوند؛ اگر همه بازارها صریحاً بسته باشند سرویس در حالت امن آماده است.
 
 #### Trading و Liquidation
@@ -480,3 +480,5 @@
 - Push workflow برای HEAD فعلی اجرا نشده؛ Workflow اصلی CI روی push به شاخه integration فعال نیست.
 - هیچ PR، Merge به main، Deploy یا تغییر Schema/Data انجام نشده است.
 - این شاخه بهترین نسخهٔ تجمیع‌شدهٔ فعلی برای ادامه است؛ هنوز نباید آن را «تأییدشده برای Production» نامید. اجرای یک‌بارهٔ تست‌ها و تعیین تکلیف migration source mismatch دو Gate باز هستند.
+
+- `MarketLoop.notify_quote` توضیح duplicate ACK اصلاح شد؛ source duplicate دقیق پس از تأیید cursor پایدار، قابل ACK مجدد است. در `scripts/price_feed_smoke.py` نیز callback برای duplicate دقیق durable به‌درستی `True` برمی‌گرداند تا smoke harness با قرارداد production یکسان باشد.
