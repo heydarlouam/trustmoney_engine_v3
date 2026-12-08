@@ -1261,3 +1261,89 @@ def test_feed_reconnect_requests_new_durable_resume() -> None:
     assert client._resume_state_symbols == set()
     assert client._replay_complete_symbols == set()
     assert client.is_protocol_ready is False
+
+
+
+def test_replay_complete_clears_local_recovery_only_when_worker_confirms_continuity() -> None:
+    completed: list[str] = []
+    terminal: list[tuple[str, str]] = []
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        on_replay_complete=lambda symbol: completed.append(symbol),
+        on_recovery_required=lambda symbol, reason: terminal.append((symbol, reason)),
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "acknowledgedSequence": 4,
+        "highWatermark": 5,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 2,
+        "recoveryRequired": False,
+        "recoveryReason": None,
+    }))
+
+    client.handle_message(json.dumps({
+        "type": "replay_complete",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "highWatermark": 5,
+        "streamEpoch": 2,
+        "recoveryRequired": False,
+    }))
+
+    assert completed == ["XAUUSD"]
+    assert terminal == []
+    assert "XAUUSD" not in client.recovery_required_symbols
+
+
+def test_replay_complete_keeps_local_recovery_blocked_when_worker_reports_gap() -> None:
+    completed: list[str] = []
+    terminal: list[tuple[str, str]] = []
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        on_replay_complete=lambda symbol: completed.append(symbol),
+        on_recovery_required=lambda symbol, reason: terminal.append((symbol, reason)),
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "BTCUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 5,
+        "earliestRetainedSequence": 10,
+        "streamEpoch": 2,
+        "recoveryRequired": True,
+        "recoveryReason": "worker_retention_gap",
+    }))
+    client.handle_message(json.dumps({
+        "type": "replay_complete",
+        "protocolVersion": 1,
+        "symbol": "BTCUSD",
+        "highWatermark": 5,
+        "streamEpoch": 2,
+        "recoveryRequired": True,
+    }))
+
+    assert completed == []
+    assert terminal == [("BTCUSD", "worker_retention_gap")]
+    assert client.recovery_required_symbols == {"BTCUSD": "worker_retention_gap"}
