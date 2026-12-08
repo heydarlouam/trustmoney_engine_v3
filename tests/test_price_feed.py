@@ -1567,3 +1567,31 @@ def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume()
 
     assert persisted == [1]
     assert client._pending_acks[-1]["sequence"] == 1
+
+
+def test_unhealthy_handshake_defers_resume_until_feed_subscribed() -> None:
+    now = datetime.now(UTC)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(max_age_seconds=5),
+        price_feed_token="x" * 32,
+        clock=lambda: now,
+    )
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "connecting",
+        "timestamp": now.isoformat(),
+    }))
+    assert client._resume_requested is False
+    assert client._resume_state_symbols == set()
+
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "protocolVersion": 1,
+        "feed": "subscribed",
+        "timestamp": (now + timedelta(seconds=1)).isoformat(),
+    }))
+    assert client._resume_requested is True
