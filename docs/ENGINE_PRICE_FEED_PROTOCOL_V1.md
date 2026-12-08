@@ -60,7 +60,7 @@ The Engine-side handler is implemented. The matching Worker broadcast/sweep beha
 
 ## 6. Closed-market and interruption handling
 
-A Worker `tick_event` is an event accepted while its market was open. If it is replayed after the Engine has observed a later close/disconnect, the Engine still appends it with arrival-time `market_state=open`; it does not rewrite a valid pre-close event as a closed-market execution quote. Current closed-market state continues to gate new order mutations and execution.
+A Worker `tick_event` is an event accepted while its market was open. If it is replayed after the Engine has observed a later close/disconnect, the Engine still appends it with arrival-time `market_state=open`; it does not rewrite a valid pre-close event as a closed-market execution quote. A confirmed closed-market state rejects every new order placement and order mutation. A request accepted while the market was open but reaching Intake after the close is deferred without consuming an attempt until reopen. Existing pending orders retain their reservation and are not triggered until the first fresh live tick.
 
 If the symbol is already locally `RECOVERY_REQUIRED`, retained Worker events may still be durably appended and ACKed so source continuity is not lost again. The local processing lane remains blocked by its recovery marker; those retained rows are not executed until an explicitly verified recovery handoff is performed. This is intentionally fail-closed.
 
