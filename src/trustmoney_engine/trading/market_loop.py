@@ -186,7 +186,8 @@ class AccountMarketProcessor:
 
         Worker protocol-v1 events carry source identity. The source cursor and
         local Tick journal are committed together before the caller may ACK.
-        An exact duplicate returns False and is still safe to ACK.
+        An exact durable source duplicate returns True so the caller may ACK it
+        again without appending a second local Tick.
         """
         is_source_event = source_event_id is not None
         if self._stopping:
