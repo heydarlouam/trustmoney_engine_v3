@@ -116,7 +116,7 @@
 | شناسه | کار | وضعیت | خروجی مورد انتظار |
 |---|---|---|---|
 | W1 | بازبینی مسیرهای HTTP، احراز هویت، اعتبارسنجی و Idempotency | [~] | کد موجود و PRهای قبلی؛ تطبیق با Engine فعلی |
-| W2 | محدود نگه‌داشتن Worker به Gateway سفارش | [~] | هیچ Deposit/Withdrawal/Admin Financial Workflow در Worker نباشد |
+| W2 | محدود نگه‌داشتن Worker به Gateway سفارش | [~] | کد Worker سفارش‌محور است؛ README آن هنوز یک عبارت قدیمی درباره پردازش `financial_events` توسط Engine دارد و باید در مخزن Worker اصلاح شود |
 | W3 | تطبیق API Request/Response با Intake و Order Intent Engine | [ ] | قرارداد نسخه‌بندی‌شده و خطاهای استاندارد |
 | W4 | مدیریت Timeout، Retry و درخواست‌های تکراری بدون سفارش تکراری | [ ] | Retry امن و شناسه درخواست پایدار |
 | W5 | تکمیل Observability، Rate Limit، Abuse Protection و Runbook | [ ] | لاگ امن، بدون Token و اطلاعات حساس |
@@ -216,12 +216,14 @@
 **تاریخ ممیزی:** 2026-12-08  
 **مخزن:** `heydarlouam/trustmoney_engine_v3`  
 **شاخه کاری یکپارچه‌سازی:** `integration/engine-refactor`  
+**تعداد برنچ‌ها:** 32 برنچ در ممیزی اولیه؛ با ایجاد شاخه یکپارچه‌سازی اکنون 33 برنچ  
 **مبنای انتخاب:** `production-readiness`؛ در مقایسه با `main` در زمان ممیزی 174 commit جلو و 5 commit عقب بود. مقایسه‌ها بر اساس GitHub Compare و PRهای ثبت‌شده انجام شدند. هیچ شاخه‌ای حذف یا Merge نشده است.
 
 | برنچ | حوزه / نتیجه ممیزی | تصمیم |
 |---|---|---|
 | `main` | شاخه پیش‌فرض؛ مبنای نسخه‌های ادغام‌شده PRهای اولیه | مرجع اصلی انتشار؛ فعلاً بدون تغییر |
 | `production-readiness` | تجمیع اصلاحات PRهای 24 تا 29 و پایهٔ مناسب‌تر برای Engine | مبنای شاخه یکپارچه‌سازی |
+| `integration/engine-refactor` | شاخه کاری فعلی؛ 53 commit جلو و 0 عقب نسبت به `production-readiness` در آخرین مقایسه | نسخه‌های منتخب PR #30، اصلاحات قرارداد SL/TP، اولویت Liquidation، Recovery و اسناد منتخب Supabase در این شاخه جمع شده‌اند؛ هنوز تست/CI اجرا نشده و Merge نشده است |
 | `feat/engine-price-feed-protocol-v1` | پروتکل v1، احراز هویت، Source Cursor، Replay و ACK؛ 50 commit جلو و 69 عقب نسبت به production-readiness | فایل‌های کد و تست مربوط به پروتکل به‌صورت انتخابی منتقل شدند؛ شاخه اصلی حفظ شد |
 | `fix/outbox-account-version-recovery` | اصلاح بازیابی تعارض نسخه حساب؛ PR #24 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
 | `fix/account-snapshot-reconciliation` | Reconciliation حساب‌های دارای سفارش و حساب‌های Idle؛ PR #25 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
@@ -278,7 +280,7 @@
 - اعتبارسنجی Precision قیمت‌های SL/TP در ایجاد سفارش و Protection Modification یکسان شد.
 - اسناد زنده Supabase از PR #23 به‌صورت انتخابی منتقل شدند؛ گزارش 33 Migration، 17 SQL source و 16 source تاریخی مفقود به‌عنوان آخرین inventory شناخته‌شده ثبت شد. PR #24 account-version recovery gap را بسته و در قرارداد Supabase منعکس شد.
 - تست‌های Regression متناظر اضافه/اصلاح شدند، اما عمداً اجرا نشده‌اند.
-- آخرین commit شاخه در زمان این ثبت: `0756974c2171d7daeefb767ddda4a1b07977d1c6`؛ تست یا CI روی این تغییرات اجرا نشده است.
+- آخرین commit شاخه در زمان این ثبت: `8944074c83cc83215a1aaf2bcb96a366b48ea36d`؛ تست یا CI روی این تغییرات اجرا نشده است.
 
 ### مواردی که هنوز انتقال یا تأیید نشده‌اند
 
