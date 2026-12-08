@@ -472,18 +472,20 @@
 - آخرین Supabase security issues scan در 2026-12-08 با وضعیت complete و بدون warning/critical finding بود؛ تنظیم Auth تغییر نکرد.
 
 
-### وضعیت نهایی شاخه در پایان این دور — 2026-12-08
+### وضعیت ادغام و پذیرش CI روی main — 2026-12-08
 
-### وضعیت ادغام در main — 2026-12-08
-
-- اختلاف اولیه: `main` پنج commit جلوتر بود؛ هر پنج commit فقط در پنج فایل مستنداتی تغییر داشتند و تغییر اجرایی جاافتاده‌ای وجود نداشت.
-- تعارض محتوایی با حفظ نسخه کامل‌تر شاخه یکپارچه‌سازی حل شد؛ یک merge commit با هر دو والد ساخته شد تا تاریخچه main نیز حفظ شود.
-- PR #32 با موفقیت Merge شد: https://github.com/heydarlouam/trustmoney_engine_v3/pull/32
-- Merge commit روی `main`: `5745e5ed255f09789c9da7ba6eaa575061da3b8a`.
-- `integration/engine-refactor` اکنون یک commit پشت `main` است؛ این همان merge commit روی main است و اختلاف محتوایی باقی نمانده است.
-- هیچ تستی در این مرحله اجرا نشد؛ طبق تصمیم پروژه، اجرای کامل تست‌ها و CI به مرحله بعد موکول است.
-- هیچ Deploy یا تغییر Schema/Data انجام نشد. مغایرت provenance فایل Migration و پذیرش زنده Price Worker همچنان Gateهای جداگانه‌اند.
-- وضعیت پروژه همچنان «در حال تکمیل» است و این Merge به‌تنهایی تأیید Production محسوب نمی‌شود.
+- اختلاف اولیه: `main` پنج commit جلوتر بود؛ هر پنج commit فقط مستنداتی بودند و تغییر اجرایی جاافتاده‌ای وجود نداشت. نسخه کامل‌تر مستندات شاخه یکپارچه‌سازی حفظ و تاریخچه هر دو شاخه ادغام شد.
+- PR #32: ادغام موفق شاخه یکپارچه‌سازی به `main`: https://github.com/heydarlouam/trustmoney_engine_v3/pull/32
+- PR #33: اصلاح هفت شکست تست، ادغام موفق به `main`: https://github.com/heydarlouam/trustmoney_engine_v3/pull/33
+- آخرین SHA شاخه `main`: `767812e54bf8129db3f6b9d5cd34233cf7059b60`.
+- Engine CI روی همین SHA موفق است: 242 تست از 242 تست در هر یک از Python 3.11، 3.12 و 3.13؛ Ruff، Mypy و Dependency Vulnerability Audit نیز موفق شدند.
+- API startup smoke در Python 3.11 موفق شد؛ در نسخه‌های 3.12 و 3.13 طبق تنظیم Workflow اجرا نشد.
+- Supabase PostgREST smoke موفق شد: bootstrap، order/pending-fill/liquidation sync، idempotency، مسیرهای مالی deposit/withdrawal، Admin review/adjustment/retry و کنترل دسترسی Deputy.
+- تمام Auth userها، Wallet و رکوردهای موقت ساخته‌شده برای تست مالی/معاملاتی حذف و پاک‌سازی آن‌ها تأیید شد.
+- تست مستقل Admin/Deputy/User RLS روی PostgreSQL/PostgREST ایزوله موفق شد.
+- هیچ Migration یا تغییر Schema روی Supabase اجرا نشد. تست‌های زنده فقط داده‌های موقت ساختند و پاک‌سازی آن‌ها را تأیید کردند.
+- Gateهای باقی‌مانده: تعیین provenance مغایرت Migration source، پذیرش زنده و سازگاری پروتکل Price Worker، و سایر Gateهای عملیاتی/انتشار در همین چک‌لیست.
+- این موفقیت CI به‌معنای تأیید Production یا Deploy نیست؛ وضعیت پروژه همچنان «در حال تکمیل» است.
 
 - `MarketLoop.notify_quote` توضیح duplicate ACK اصلاح شد؛ source duplicate دقیق پس از تأیید cursor پایدار، قابل ACK مجدد است. در `scripts/price_feed_smoke.py` نیز callback برای duplicate دقیق durable به‌درستی `True` برمی‌گرداند تا smoke harness با قرارداد production یکسان باشد.
 
