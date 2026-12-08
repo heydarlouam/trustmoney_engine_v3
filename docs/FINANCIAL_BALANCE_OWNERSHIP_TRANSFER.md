@@ -1,4 +1,6 @@
-# Financial balance ownership transfer — implementation design
+# Financial balance ownership transfer — archived pre-cutover design
+
+> **این سند شامل طرح تاریخی قبل از Cutover نهایی است و نباید مراحل اجرایی آن دنبال شود.** قرارداد فعال این است که Supabase عملیات مالی را مستقیماً و تراکنشی انجام می‌دهد؛ Engine هیچ FinancialEvent Worker، Poll، Claim، Lease یا Apply ندارد. برای قرارداد جاری به [`FINANCIAL_WORKFLOW_CUTOVER.md`](FINANCIAL_WORKFLOW_CUTOVER.md) و برای وضعیت پروژه به [`PRODUCTION_MASTER_CHECKLIST.md`](../PRODUCTION_MASTER_CHECKLIST.md) مراجعه شود.
 
 Status: implemented and applied to live Supabase on 2026-12-05/06. The
 existing financial queue and withdrawal invariants are preserved; no tables or
