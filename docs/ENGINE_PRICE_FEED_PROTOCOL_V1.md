@@ -8,6 +8,7 @@ Status: Engine-side protocol-v1 client and durable source-cursor integration hav
 - The token is configuration only; it is not logged or persisted in SQLite.
 - The Worker token must be at least 32 characters. Missing/short configuration fails closed; the Engine does not establish an unauthenticated protocol-v1 connection.
 - The first Worker message must identify `trustmoney-price-hub`, `BiQuote`, and `protocolVersion: 1`.
+- The protocol-v1 `connected` handshake must also include an explicit `feed` status (`live`, `subscribed`, `connecting`, `handshaking`, `disconnected`, or `error`). Missing/unknown status rejects the handshake; Engine requests resume only when the status is `live` or `subscribed`.
 - Legacy `tick` frames are not accepted as a protocol-v1 connection. The Worker and Engine must be upgraded together.
 
 ## 2. Durable resume cursor
