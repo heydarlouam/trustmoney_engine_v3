@@ -60,7 +60,7 @@ The protocol supports a Worker `feed_status` message with an ISO timestamp and o
 - The Worker must not classify stale cached prices as `closed` while the upstream feed is unhealthy. Stale-market sweeps should run only while the upstream status is `live` or `subscribed`; `live` should be established by a fresh open-market tick, not by replaying a stale cached quote.
 - Engine unit coverage exists for feed-status invalidation, ignoring closed sweeps during disconnection, and requiring a new resume after reconnection. These tests have not been run in the current integration pass.
 
-The Engine-side handler is implemented. The matching Worker broadcast/sweep behavior is an external protocol requirement and has not been revalidated or deployed as part of this Engine-only review.
+The Engine-side handler is implemented. A read-only compatibility check of Price Worker PR #4 confirms its draft branch emits the required `protocolVersion: 1`, explicit `feed` handshake field, timestamped `feed_status`, and matching resume/tick/replay fields. No Worker code was changed in this Engine-only review.
 
 ## 6. Closed-market and interruption handling
 
@@ -73,7 +73,7 @@ If the symbol is already locally `RECOVERY_REQUIRED`, retained Worker events may
 - Engine unit tests cover protocol parsing, authenticated-version handshake behavior, resume cursor construction, ACK-after-callback ordering, source sequence continuity, stream epoch progression, duplicate delivery, changed-payload rejection, SQLite restart persistence, and durable replay append while a symbol is recovery-blocked.
 - Tests for protocol parsing, durable cursor/ACK, replay, recovery handoff, and failure-to-ACK behavior have been added to the final test suite; they have intentionally not been run yet.
 - CI evidence: pending.
-- Worker protocol implementation is in Price Worker Draft PR #4. It has not been merged or deployed.
+- Current Price Worker `main` sends a `connected` handshake without `protocolVersion: 1`, so this strict Engine client will reject it. Draft Price Worker PR #4 adds the compatible protocol-v1 handshake and delivery messages, but it remains unmerged and undeployed.
 - Live Cloudflare Durable Object tests are still required; Node SQLite tests are not represented as a live Durable Object acceptance.
 - Engine and Worker protocol-v1 changes must be reviewed together. Do not deploy the Worker before this compatible Engine branch is integrated and the live replay/ACK/disconnect tests pass.
 - No Supabase schema/data change, Worker deployment, Engine deployment, or multi-Engine routing is included in this phase.
