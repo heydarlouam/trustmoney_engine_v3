@@ -1548,6 +1548,17 @@ def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume()
         PriceFeedPayloadError, match="resume_state_while_feed_unhealthy"
     ):
         client.handle_message(json.dumps(resume_state))
+    with pytest.raises(
+        PriceFeedPayloadError, match="replay_complete_while_feed_unhealthy"
+    ):
+        client.handle_message(json.dumps({
+            "type": "replay_complete",
+            "protocolVersion": 1,
+            "symbol": "XAUUSD",
+            "highWatermark": 0,
+            "streamEpoch": 1,
+            "recoveryRequired": False,
+        }))
     assert persisted == []
 
     client.handle_message(json.dumps({
