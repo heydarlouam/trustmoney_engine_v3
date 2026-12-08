@@ -118,9 +118,17 @@ Engine PR #21 is merged into main. Engine consumes feed status and market state,
 - PostgREST and management JWT/RLS integration on the same main commit: run `47676310905`, success.
 - No new tables or columns were introduced by the latest Engine market-state phase.
 
-## Known release gap — account-version conflict with unresolved Outbox
+## ## Account-version conflict recovery — implemented in Engine PR #24
 
-A financial balance mutation can increment Supabase `account_version` while an Engine order-sync Outbox event is pending. The order-sync RPC then rejects the stale expected version. Current Outbox code retries the exact old payload, while `AccountSnapshotReconciler` skips accounts with unresolved Outbox work. There is no verified automatic rebase/reconciliation path for this case yet. Do not describe this recovery path as complete; add deterministic fault/race coverage and an explicit safe recovery design before release.
+PR #24 added a fail-closed recovery path for explicit Supabase `P0001` account-version conflicts:
+
+- Engine fetches a fresh authoritative bootstrap while holding the per-account lock.
+- It replays every unresolved per-user FIFO Outbox transition against the remote active-order snapshot.
+- It validates identity, order versions and final states, balance deltas, margins, and account formulas.
+- It atomically rebases the local SQLite account snapshot and unresolved Outbox account versions without changing request IDs or order transitions.
+- Unsafe order/margin/version mismatches, malformed state, negative non-liquidation balance, and racing external balance changes during liquidation fail closed.
+
+A dedicated live PostgREST integration run passed the single market-placement conflict path with the production Supabase client, Outbox dispatcher, and SQLite store. Multi-event FIFO and fail-closed edge cases have unit regression coverage; full regression and cross-service acceptance remain in the final test stage.
 
 ## Explicit non-goals
 
