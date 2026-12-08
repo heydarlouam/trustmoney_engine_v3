@@ -21,6 +21,8 @@ Supabase is the authorization boundary. Flutter visibility controls are not auth
 
 The live project reports 33 registered migrations. The repository tracks 17 migration SQL files; 16 original historical sources remain missing. One tracked migration filename differs from the live registry (`20261205121420` live versus `20261205115000` in the repository). Do not apply or rename it until provenance is confirmed, and do not reconstruct the missing historical files.
 
+The tracked `withdrawal_review_policy_v2` source also differs from the current live `engine_complete_financial_event_v1` definition (`v_request_id` in the file versus `p_request_id` live); do not apply or rename it until provenance is confirmed.
+
 ## Read-only management enforcement
 
 - All 10 public application tables have RLS enabled.
