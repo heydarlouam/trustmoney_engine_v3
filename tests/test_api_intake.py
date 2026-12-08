@@ -295,6 +295,21 @@ def test_closed_market_rejects_market_and_mutations_but_accepts_pending_intent(
         assert pending_response.status_code == 202, pending_response.text
         assert store.order_intent_registration_state(pending_request_id) == 1
 
+        app.state.market_state.mark_all_unknown()
+        unknown_request_id = str(uuid4())
+        unknown_pending_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": unknown_request_id, "user_id": user_id,
+                "account_id": account_id, "operation": "place_order",
+                "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
+                "size": "0.01", "pending_price": "1900",
+            },
+            headers={"X-Worker-Token": token},
+        )
+        assert unknown_pending_response.status_code == 409
+        assert unknown_pending_response.json()["detail"] == "market_state_unavailable"
+
     with store.reader() as db:
         queued = db.execute(
             "SELECT operation,order_intent_state FROM intake_queue WHERE request_id=?",
