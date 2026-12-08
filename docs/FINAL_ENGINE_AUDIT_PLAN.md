@@ -7,7 +7,7 @@
 > descriptions are historical and must not be used to determine current status.
 > The authoritative current status, branch, acceptance evidence, and next
 > actions are maintained in the root
-> [`PRODUCTION_ROADMAP.md`](../PRODUCTION_ROADMAP.md). The chronological
+> [`PRODUCTION_MASTER_CHECKLIST.md`](../PRODUCTION_MASTER_CHECKLIST.md). The chronological
 > implementation record is in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md).
 
 Audit snapshot date: 2026-12-07  
