@@ -129,7 +129,7 @@ The five legacy Engine financial claim/complete/fail/renew/apply RPCs remain def
 
 ## Migration history and source gap
 
-Live `list_migrations` verification returned **33 registered migrations**. The repository currently tracks **17 applied SQL migration source files**, beginning with migration 17. Therefore **16 original historical SQL sources remain absent**. No missing SQL has been reconstructed or invented.
+Live `list_migrations` verification returned **33 registered migrations**. The repository tracks **17 migration SQL files**, beginning with migration 17; **16 original historical SQL sources remain absent**. One tracked filename does not match the live registry: the database records `20261205121420_withdrawal_review_policy_v2`, while the repository contains `supabase/migrations/20261205115000_withdrawal_review_policy_v2.sql`. No file with the live version prefix was found on the audited branches. Do not rename, apply, repair, or otherwise alter this migration until its provenance is confirmed. No missing SQL has been reconstructed or invented.
 
 ### All 33 live migration versions
 
