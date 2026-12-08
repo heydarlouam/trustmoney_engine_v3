@@ -707,6 +707,11 @@ def test_synced_rejected_order_intent_releases_user_fifo(tmp_path: Path) -> None
     store.mark_order_intent_rejected(first["request_id"])
     later = (now + timedelta(seconds=1)).isoformat()
     store.accept_request(second["request_id"], "u1", "place_order", second, later)
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE intake_queue SET next_attempt_at=? WHERE request_id=?",
+            (now.isoformat(), second["request_id"]),
+        )
 
     claimed = store.claim_intake()
 
