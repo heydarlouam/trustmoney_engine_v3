@@ -30,7 +30,7 @@ and dependency vulnerability auditing.
 ```text
 BiQuote -> Cloudflare Price Worker / Durable Object -> Python Engine
 Flutter -> Supabase authenticated financial RPCs -> account/transaction state
-Flutter -> future Cloudflare Order Worker -> Python Engine API -> SQLite
+Flutter -> Cloudflare Order Worker -> Python Engine API -> SQLite
 Python Engine -> Supabase order / pending-fill / liquidation synchronization
 Python Engine -> Supabase account bootstrap and balance/version reconciliation
 ```
@@ -44,8 +44,9 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   records and the `financial_events` audit/result table remain in Supabase.
 - The Engine retains the minimum account bootstrap and account-version
   reconciliation needed to trade safely after an external balance change.
-- Cloudflare Order Worker is a future order-only gateway. It must not process
-  deposits or withdrawals.
+- Cloudflare Order Worker is the order-only gateway. Its code exists, but
+  Engine integration/E2E acceptance and deployment remain release gates. It must
+  never process deposits or withdrawals.
 - One active Engine process uses one durable SQLite database. Multi-Engine,
   horizontal scaling, and distributed multi-host fencing are deferred.
 
