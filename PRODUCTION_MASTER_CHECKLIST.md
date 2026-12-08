@@ -327,3 +327,52 @@
 - تطبیق نهایی همه فایل‌های شاخه‌های اصلی با درخت کامل شاخه هدف و ثبت فایل‌های حذف‌شده/اضافه‌شده
 
 **قانون ادامه:** اختلاف SHA یا تعداد commit به‌تنهایی معیار انتخاب نیست. برای هر فایل کاندید باید محتوای واقعی، وابستگی‌ها، قراردادهای مصرف‌کننده و اثر آن بر معماری فعلی بررسی شود. فقط بعد از این بررسی می‌توان فایل را منتقل یا رد کرد. تست‌ها همچنان فقط در مرحله نهایی اجرا می‌شوند.
+
+
+### دور دوم ممیزی محتوایی و اصلاحات — 2026-12-08
+
+#### اصلاح قرارداد Pending در بازار بسته
+
+- PR #21، مستندات `MARKET_STATE_CONTRACT.md` و تست قدیمی `work/financial-http-acceptance` نشان دادند که Pending باید در بازار شناخته‌شدهٔ `closed` قابل ثبت باشد؛ اجرای آن تا اولین Tick تازه پس از بازگشایی متوقف می‌ماند.
+- API و Intake در شاخه هدف برخلاف این قرارداد، تمام `place_order`ها را در بازار بسته رد/تعویق می‌کردند.
+- `api/app.py` اصلاح شد: Market فقط در حالت `open` پذیرفته می‌شود؛ Pending در `open` یا `closed` پذیرفته می‌شود؛ `unknown` همچنان fail-closed است.
+- `trading/intake.py` در هر دو بررسی قبل و بعد از محاسبه اصلاح شد: Pending در بازار بسته بدون نیاز به Quote تازه ثبت می‌شود و Margin از `pending_price` محاسبه می‌شود؛ Market همچنان نیازمند بازار باز و Quote تازه است.
+- تست API اصلاح شد تا رد Market و mutationهای بازار بسته و پذیرش Pending را پوشش دهد. تست قدیمی Pending در بازار بسته از `work/financial-http-acceptance` به تست‌های Intake منتقل شد و تست «بازار پس از پذیرش بسته می‌شود» نیز با قرارداد جدید هم‌راستا شد.
+- این تغییرات هنوز تست نشده‌اند؛ اجرای تست‌ها به مرحله نهایی موکول است.
+
+#### بررسی Admin / Deputy و CI
+
+- Migration شمارهٔ `20261206143317_admin_deputy_management_read_access.sql` و فایل‌های Fixture/Audit/PostgREST در `work/admin-deputy-access-audit-v2` با فایل‌های شاخه هدف از نظر Blob SHA یکسان بودند.
+- Workflow شاخه هدف نسبت به نسخه قدیمی CI، triggerهای قدیمی/Stacked PR را حذف کرده و migration filename جدید را اجرا می‌کند. فایل `docs/CI_RLS_TEST_TRIGGER.md` صرفاً trigger موقت PR بوده و منتقل نشد.
+- Script امنیتی Admin/Deputy در شاخه‌های `work/admin-deputy-security-audit` و `security/admin-deputy-global-read-audit` عیناً با شاخه هدف یکسان بود؛ سند قدیمی `SECURITY_ADMIN_DEPUTY.md` در شاخه هدف به سیاست زندهٔ فعلی به‌روزرسانی شد.
+- نسخه‌های قدیمی‌تر migration با timestamp `20261206120000` همان محتوای SQL migration فعلی `20261206143317` را داشتند؛ فایل قدیمی جداگانه منتقل نشد.
+
+#### بررسی Backup، Schema Sync و PostgREST
+
+- Workflow رمزنگاری‌شدهٔ Backup در `ops/public-repo-encrypted-backup` با نسخه شاخه هدف یکسان است؛ مستندات شاخه هدف سه خط تکمیلی دربارهٔ وضعیت Migration و محرمانگی Artifact دارند.
+- Workflow و `supabase/config.toml` در `work/supabase-schema-sync` با شاخه هدف یکسان‌اند؛ سه migration مالی این شاخه نیز عیناً در شاخه هدف وجود دارند.
+- `database.types.ts` شاخه قدیمی 446 خط داشت؛ نسخه زنده تولیدشده 998 خط است و RPCهای `engine_register_order_intent_v1` و `engine_reject_order_intent_v1` را نیز دارد. فایل types شاخه هدف با خروجی read-only پروژه زنده جایگزین شد.
+- `migration_history.json` از خروجی read-only فهرست Migrationهای زنده بازتولید شد: 33 نسخه.
+- `supabase/snapshots/README.md` و اسناد وضعیت/قرارداد Sync با موجودی 33 Migration و 17 فایل SQL هماهنگ شدند.
+- Snapshot کامل `live_schema.sql` از PR #31 منتقل نشد: فایل 10,181 خطی شامل Schemaهای مدیریت‌شده `auth`، `storage` و `vault` و تعریف RPCهای legacy است؛ فایل schema-only است، اما Migration قابل اجرا نیست و موجودی 28 Migration آن از Snapshot جدید عقب‌تر است.
+
+#### مغایرت Migration که مانع پذیرش نهایی است
+
+- خروجی read-only Supabase، نسخهٔ زندهٔ `withdrawal_review_policy_v2` را `20261205121420` ثبت می‌کند.
+- تمام شاخه‌های بررسی‌شده فایل `supabase/migrations/20261205115000_withdrawal_review_policy_v2.sql` را دارند و هیچ فایلی با پیشوند نسخهٔ زنده `20261205121420` پیدا نشد.
+- این اختلاف صرفاً با Rename حدسی حل نمی‌شود. فایل فعلی دست‌نخورده باقی ماند و در اسناد ثبت شد.
+- تا تعیین منشأ اختلاف، اجرای `supabase db push` یا هر Migration replay ممنوع است.
+
+#### بررسی Market State و Outbox
+
+- تست‌های `work/phase-3-market-state-contract`، `work/phase-3-engine-resilience` و `work/market-state-worker-compat` در حوزه Market Loop/Price Feed قدیمی‌ترند؛ شاخه هدف تست‌های بیشتر و مسیرهای مستقل symbol lane، durable replay، recovery و coherent liquidation دارد.
+- تست‌های `feature/atomic-liquidation-outbox-recovery` در Outbox/Processor از نسخه فعلی محدودترند؛ شاخه هدف پوشش FIFO، rebase تعارض نسخه حساب، ACK مبهم، بازیابی runtime و Fail-Closed بیشتری دارد.
+- در `work/order-http-lifecycle-coverage`، نسخه شاخه هدف `supabase_postgrest_integration_smoke.py` شامل تابع اضافه `register_order_intent` و 33 خط بیشتر است؛ نسخه قدیمی منتقل نشد.
+- در `fix/order-intent-replay-idempotency`، تست قدیمی replay با تست‌های دقیق‌تر retry ثبت Intent و هم‌زمانی در شاخه هدف جایگزین شده است.
+
+#### وضعیت تست و اجرای خودکار
+
+- هیچ تستی در این دور اجرا نشده است.
+- Workflow اصلی CI فقط روی Push به `main` و `production-readiness`، Pull Request و اجرای دستی فعال است؛ شاخه integration به‌تنهایی trigger آن نیست.
+- اجرای Workflowهای زنده Supabase/Backup/Price Feed به‌صورت دستی انجام نشده است.
+- هیچ تغییر Schema/Data در Supabase و هیچ Deploy انجام نشده است.
