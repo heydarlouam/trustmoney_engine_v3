@@ -16,6 +16,8 @@ This directory contains read-only generated metadata for the live Supabase proje
 - 33 registered migrations, verified from the live project on 2026-12-08.
 - 17 migration SQL files are tracked in this repository; 16 original historical sources remain missing.
 - One tracked migration filename differs from the live registry version: live `20261205121420_withdrawal_review_policy_v2` versus repository file `20261205115000_withdrawal_review_policy_v2.sql`. Do not apply or rename it until provenance is confirmed.
+
+The body of that tracked file also differs from the current live `engine_complete_financial_event_v1` definition (`v_request_id` in the file versus `p_request_id` live). It is not safe to assume it is the exact applied source.
 - No Edge Functions, Storage buckets, Realtime-published tables, or application views were present in the last full audit.
 - Installed extensions: `pgcrypto`, `uuid-ossp`, `supabase_vault`, `pg_stat_statements`, and `plpgsql`.
 
