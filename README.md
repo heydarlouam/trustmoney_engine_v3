@@ -69,8 +69,7 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   continue independently; account-wide liquidation waits for a coherent quote
   cut. The Engine-side Price Worker protocol v1 now persists source cursors and
   exact Decimal ticks atomically, and sends ACK only after durable append. Replay
-  completion is the only normal recovery-clear handoff. The matching Worker PR
-  and live Durable Object acceptance remain release gates. See the
+  completion is the only normal recovery-clear handoff. See the
   [Tick Queue Backpressure contract](docs/TICK_QUEUE_BACKPRESSURE.md) and
   [Price Feed Protocol v1](docs/ENGINE_PRICE_FEED_PROTOCOL_V1.md).
 - **Market-state behavior:** The Price Worker now emits upstream
@@ -169,10 +168,16 @@ Do not copy mainline baseline counts forward as branch results.
    connected GitHub repositories, so this remains an external confirmation.
 2. Complete reliable Worker/Engine Tick delivery: the Engine-local durable
    per-symbol journal is integrated into `production-readiness` (PR #29 was the
-   historical implementation PR), but the Price Worker still needs source event
-   IDs/sequences/epochs, durable retention, contiguous ACK,
-   replay/high-watermark handoff, and retention-gap recovery. Then run
-   disconnect/reconnect and open/closed/reopen acceptance end-to-end.
+   historical implementation PR), and the Price Worker `main` now implements the
+   matching protocol v1 — durable per-symbol journal, source event IDs, sequences
+   and stream epochs, contiguous ACK, replay/high-watermark handoff and
+   retention-gap recovery (`src/protocol.ts`, `src/journal.ts`). The Engine half
+   is now covered by `tests/test_price_feed_conformance.py` and
+   `conformance/check_engine.py`, which run the Worker's real frames through the
+   real client. What remains is live acceptance: deploy the Worker with
+   `PRICE_FEED_TOKEN`, run the disconnect/reconnect and open/closed/reopen
+   scenarios, and record the results in
+   [`docs/INTEGRATION_CONTRACT_V1.md`](docs/INTEGRATION_CONTRACT_V1.md).
 3. Complete instrument boundary/precision cases and a true concurrent race between
    pending fill and SL/TP modification.
 4. Run network chaos, crash/recovery, sustained mixed load, and SQLite restore drills.
