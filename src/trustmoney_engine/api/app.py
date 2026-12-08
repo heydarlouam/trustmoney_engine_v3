@@ -291,17 +291,10 @@ def create_app(
                         )
                 if intent.operation == "place_order":
                     status = market_state.market_status(intent.symbol or "")
-                    if intent.order_type == "market":
-                        if status == "closed":
-                            raise HTTPException(status_code=409, detail="market_closed")
-                        if status != "open":
-                            raise HTTPException(
-                                status_code=409, detail="market_state_unavailable"
-                            )
-                    elif status not in {"open", "closed"}:
-                        raise HTTPException(
-                            status_code=409, detail="market_state_unavailable"
-                        )
+                    if status == "closed":
+                        raise HTTPException(status_code=409, detail="market_closed")
+                    if status != "open":
+                        raise HTTPException(status_code=409, detail="market_state_unavailable")
                 if intent.operation in {"close_order", "modify_order", "cancel_order"}:
                     try:
                         runtime = runtimes.get_or_load(user_id)
