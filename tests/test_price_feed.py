@@ -1347,3 +1347,36 @@ def test_replay_complete_keeps_local_recovery_blocked_when_worker_reports_gap() 
     assert completed == []
     assert terminal == [("BTCUSD", "worker_retention_gap")]
     assert client.recovery_required_symbols == {"BTCUSD": "worker_retention_gap"}
+
+
+
+def test_tick_event_is_not_acked_when_durable_append_is_not_confirmed() -> None:
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        on_tick_event=lambda quote, event_id, sequence, epoch: False,
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    event = tick()
+    event.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "not-durably-appended",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+    client.handle_message(json.dumps(event))
+
+    with pytest.raises(
+        PriceFeedPayloadError, match="tick_event_durable_append_not_confirmed"
+    ):
+        asyncio.run(client._flush_quote_callbacks())
+
+    assert client._pending_acks == []
