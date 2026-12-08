@@ -6,8 +6,7 @@ Current branch: `main`
 Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (order HTTP lifecycle coverage).  
 Supabase: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
-This is the current release checklist. Historical checkpoints remain in
-`docs/IMPLEMENTATION_STATUS.md`; this document describes the current state.
+> **Historical audit snapshot:** مرجع وضعیت جاری و کارهای باقیمانده فقط [`PRODUCTION_MASTER_CHECKLIST.md`](../PRODUCTION_MASTER_CHECKLIST.md) در ریشه مخزن است. این سند به‌عنوان شواهد و زمینه ممیزی تاریخی حفظ شده و نباید به‌عنوان رودمپ فعال استفاده شود.
 
 ## 1. Completed and verified
 
