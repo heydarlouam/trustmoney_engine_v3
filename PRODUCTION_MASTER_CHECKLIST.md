@@ -482,3 +482,10 @@
 - این شاخه بهترین نسخهٔ تجمیع‌شدهٔ فعلی برای ادامه است؛ هنوز نباید آن را «تأییدشده برای Production» نامید. اجرای یک‌بارهٔ تست‌ها و تعیین تکلیف migration source mismatch دو Gate باز هستند.
 
 - `MarketLoop.notify_quote` توضیح duplicate ACK اصلاح شد؛ source duplicate دقیق پس از تأیید cursor پایدار، قابل ACK مجدد است. در `scripts/price_feed_smoke.py` نیز callback برای duplicate دقیق durable به‌درستی `True` برمی‌گرداند تا smoke harness با قرارداد production یکسان باشد.
+
+
+#### مرز سازگاری Price Worker — بررسی فقط‌خواندنی
+
+- Price Worker شاخه `main` در handshake پیام `connected`، فیلد `protocolVersion: 1` را نمی‌فرستد؛ بنابراین Engine V1 عمداً آن را نمی‌پذیرد.
+- شاخه Draft با نام `feat/durable-tick-delivery-protocol` در مخزن Price Worker، handshake نسخه 1، feed status صریح، timestamped `feed_status` و فیلدهای resume/tick/replay موردنیاز Engine را دارد و با قرارداد فعلی سازگار است.
+- آن PR هنوز Draft و Merge/Deploy نشده است. در این دور هیچ تغییری در مخزن Price Worker انجام نشد؛ این فقط یک وابستگی بیرونی برای پذیرش نهایی Engine است.
