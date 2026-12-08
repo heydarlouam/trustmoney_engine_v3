@@ -28,7 +28,7 @@ For every `tick_event`:
 1. Validate protocol version, symbol, event ID, source sequence/epoch, bid/ask/mid, source and timestamps.
 2. Require the next contiguous source sequence. Reject gaps, sequence reuse with a different identity/payload, and epoch regression.
 3. In one SQLite transaction, append the exact Decimal Tick to `market_tick_events`, advance the local Tick cursor, and advance `market_source_cursors`.
-4. Only after that transaction succeeds does the client enqueue and send the Worker ACK.
+4. The persistence callback must explicitly return `True`; only then does the client enqueue and send the Worker ACK. A false/unknown callback result or exception fails closed.
 5. Exact duplicate delivery is idempotent: no second local Tick is created, but the already durable source identity may be ACKed again.
 6. If durable append fails or continuity is inconsistent, do not ACK; persist per-symbol `RECOVERY_REQUIRED` and fail closed.
 
@@ -39,6 +39,8 @@ The ACK boundary is durable Engine SQLite append, not completion of trading eval
 - The Engine tracks `resume_state` for all seven symbols.
 - Each symbol must reach either `replay_complete` or an explicit `recovery_required` state before the protocol handshake is considered resolved.
 - `resume_required` invalidates the previous resume/replay completion set and sends the current durable source cursors again.
+- A `tick_event` is rejected until that symbol's `resume_state` has been received.
+- A successful `replay_complete` is accepted only when the Engine's durable source sequence for that symbol exactly equals the Worker `highWatermark`; a mismatch cannot clear local recovery.
 - A symbol reported `recovery_required` is persisted in the Engine's existing local recovery marker and remains blocked. Reconnect, market-open state, or a latest quote cannot clear it; only `replay_complete` with `recoveryRequired: false` invokes the explicit local recovery handoff. If the Worker reports a remaining gap, the Engine persists terminal recovery and keeps that symbol blocked.
 - Other symbols remain independently eligible after their own replay/recovery state is resolved. A symbol with an unprovable gap is not treated as healthy merely because other symbols are ready.
 - Market readiness waits for the protocol handshake and the per-symbol resume/replay result, in addition to the existing market-state and fresh-quote checks.
