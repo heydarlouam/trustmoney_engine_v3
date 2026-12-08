@@ -115,6 +115,8 @@ Engine PR #21 is merged into main. Engine consumes feed status and market state,
 - Live Supabase has 33 registered migrations.
 - The repository tracks 17 migration SQL files; 16 original historical SQL sources remain missing.
 - One tracked migration filename differs from the live registry: live `20261205121420_withdrawal_review_policy_v2` versus repository `20261205115000_withdrawal_review_policy_v2.sql`. Do not apply or rename it until provenance is confirmed.
+
+The tracked `withdrawal_review_policy_v2` file also differs from the current live `engine_complete_financial_event_v1` body (`v_request_id` in the file versus `p_request_id` live); it must not be treated as the exact applied source until provenance is confirmed.
 - Engine CI on main `d321dfff`: run `47676310913`, success.
 - PostgREST and management JWT/RLS integration on the same main commit: run `47676310905`, success.
 - No new tables or columns were introduced by the latest Engine market-state phase.
