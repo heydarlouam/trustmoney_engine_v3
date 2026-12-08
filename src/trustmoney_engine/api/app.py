@@ -137,6 +137,7 @@ def create_app(
             ),
             on_recovery_required=market_processor.mark_external_recovery_required,
             on_recovery_pending=market_processor.mark_external_recovery_pending,
+            on_replay_complete=market_processor.complete_symbol_recovery_after_replay,
         )
         if price_feed_url.strip()
         else None
