@@ -162,7 +162,7 @@ def test_fastapi_lifespan_restores_durable_work_and_manages_workers(
     assert not outbox.is_running
 
 
-def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
+def test_closed_market_rejects_market_and_mutations_but_accepts_pending_intent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -200,6 +200,11 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
             self, *_args: object, **_kwargs: object
         ) -> list[dict[str, object]]:
             return []
+
+        async def register_order_intent(
+            self, _payload: dict[str, object]
+        ) -> dict[str, str]:
+            return {"status": "pending"}
 
     class ConnectedFeed:
         def __init__(self, _url: str, _state: object, **_kwargs: object) -> None:
@@ -268,12 +273,14 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
             },
             headers={"X-Worker-Token": token},
         )
+        pending_request_id = str(uuid4())
         pending_response = client.post(
             "/internal/v1/order-intents",
             json={
-                "request_id": str(uuid4()), "user_id": user_id, "account_id": account_id,
-                "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
-                "order_type": "limit", "size": "0.01", "pending_price": "1900",
+                "request_id": pending_request_id, "user_id": user_id,
+                "account_id": account_id, "operation": "place_order",
+                "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
+                "size": "0.01", "pending_price": "1900",
             },
             headers={"X-Worker-Token": token},
         )
@@ -285,11 +292,17 @@ def test_closed_market_rejects_market_order_and_manual_close_before_queueing(
         assert modify_response.json()["detail"] == "market_closed_order_mutation_not_allowed"
         assert market_response.status_code == 409, market_response.text
         assert market_response.json()["detail"] == "market_closed"
-        assert pending_response.status_code == 409, pending_response.text
-        assert pending_response.json()["detail"] == "market_closed"
+        assert pending_response.status_code == 202, pending_response.text
+        assert store.order_intent_registration_state(pending_request_id) == 1
 
     with store.reader() as db:
-        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0
+        queued = db.execute(
+            "SELECT operation,order_intent_state FROM intake_queue WHERE request_id=?",
+            (pending_request_id,),
+        ).fetchone()
+        assert queued is not None
+        assert tuple(queued) == ("place_order", 1)
+        assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 1
 
 
 def test_duplicate_order_request_replays_receipt_without_reregistering_or_market_gate(
