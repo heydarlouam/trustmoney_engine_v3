@@ -1,50 +1,58 @@
-# Admin / Deputy access contract — verified live
+# Admin / Deputy authorization contract
 
-Last verified: 2026-12-06  
-Supabase project: `trustmoney_tm`  
-Main commit: `d321dfff`
+Last full live audit: 2026-12-06  
+Migration inventory and generated public types revalidated: 2026-12-08  
+Project: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
 
-## Role boundary
+## Role boundaries
 
-- **Admin:** may perform explicitly authorized administrative mutations through Supabase RPCs.
-- **Deputy:** global management viewer, read-only. Deputy may inspect the same approved management data as Admin but cannot mutate financial records, submit financial requests, or trade.
-- **Regular user:** retains own-row reads and own deposit/withdrawal request flows.
-- Authorization is enforced in Supabase. Flutter control visibility is not an authorization boundary.
+- **Active Admin:** may read the full management surface and invoke only the explicitly authorized management mutation RPCs.
+- **Active Deputy:** read-only across the same global management surface as Admin. Deputy may inspect all profiles, trading accounts, orders, balance history, transactions, and financial/order/liquidation event history. Deputy cannot approve/reject, adjust balances, retry events, initiate deposits/withdrawals, trade, or directly mutate rows.
+- **Ordinary user:** may read their own rows and submit their own supported deposit/withdrawal requests.
+- **Engine service role:** retains only account bootstrap, order-intent registration/rejection, and order/pending-fill/liquidation synchronization access. It does not consume financial events.
 
-## Management read scope
+Supabase is the authorization boundary. Flutter visibility controls are not authorization.
 
-Active Admin and Deputy can read:
-- all profiles;
-- all trading accounts;
-- all orders;
-- all balance-history rows;
-- all transactions;
-- all financial-event records;
-- all order-event reservations/receipts;
-- all liquidation-event receipts.
+## Applied migrations
 
-All authenticated users can read instruments. Active wallets are visible to authenticated users. Regular users remain own-row scoped on their personal records and cannot read other users' event rows.
+- `20261206083008_admin_deputy_read_only_access`: restricts administrative financial mutation RPCs and Engine financial apply to active Admin, while preserving the approved global transaction read scope for Admin/Deputy.
+- `20261206083221_deputy_read_only_request_guard`: blocks Deputy deposit/withdrawal requests and prevents Deputy trading eligibility through Engine bootstrap.
+- `20261206143317_admin_deputy_management_read_access`: adds global management SELECT policies for profiles, trading accounts, orders, balance history, and financial/order/liquidation event history.
 
-## Mutation scope
+The live project reports 33 registered migrations. The repository tracks 17 applied migration SQL sources; 16 original historical sources remain missing. Do not reconstruct those historical files.
 
-Only active Admin can invoke:
-- `admin_review_transaction_v1`;
-- `admin_enqueue_balance_adjustment_v1`;
-- `admin_retry_failed_financial_event_v1`.
+## Read-only management enforcement
 
-Active users may invoke `request_deposit_v1` and `request_withdrawal_v1`, but Deputy is explicitly rejected. New Auth users receive profile role `user`; `raw_user_meta_data` is used only for display name, never for role assignment.
+- All 10 public application tables have RLS enabled.
+- Authenticated has SELECT grants but no direct INSERT/UPDATE/DELETE grants on the application tables.
+- The seven global management SELECT policies use `private.is_active_management_viewer_v1()`.
+- The helper is SECURITY DEFINER with an empty `search_path` and `row_security=off`; it returns true only for the caller's active Admin or Deputy profile.
+- Ordinary users retain own-row access to profiles, accounts, orders, balance history, and transactions. They do not receive access to financial/order/liquidation event rows.
+- Instruments remain readable to authenticated users; wallets remain limited by the active-wallet policy.
 
-Authenticated roles have SELECT table grants only. No direct INSERT/UPDATE/DELETE table privileges exist on the 10 application tables. Admin mutations are RPC-only.
+## Mutation and service-role enforcement
 
-## Engine boundary
+- The three administrative mutation RPCs independently require an active Admin:
+  - `admin_review_transaction_v1`
+  - `admin_retry_failed_financial_event_v1`
+  - `admin_enqueue_balance_adjustment_v1`
+- `request_deposit_v1` and `request_withdrawal_v1` reject Deputy.
+- Engine bootstrap denies trading eligibility to Deputy.
+- The five legacy Engine financial claim/complete/fail/renew/apply RPCs remain defined for compatibility/history but have no EXECUTE grant for `service_role`, `anon`, or `authenticated`.
+- The current Engine uses `engine_bootstrap_account_v1`, `engine_register_order_intent_v1`, `engine_reject_order_intent_v1`, `sync_engine_order_result_v1`, `sync_engine_pending_fill_v1`, and `sync_engine_liquidation_result_v1`.
+- Do not restore Engine access to the legacy financial queue and do not expose service-role credentials to Flutter.
 
-Engine service_role can invoke only the current bootstrap, order-intent, order-sync, pending-fill and liquidation endpoints. Legacy Engine financial claim/complete/fail/renew/apply functions remain defined but have no API-role EXECUTE grant. Deputy is also rejected by Engine account eligibility checks even if a stale bootstrap response incorrectly reports `can_trade=true`.
+## Verification evidence
 
-## Live verification
+- Live read-only security audit: `scripts/admin_deputy_security_audit.sql`; last recorded result PASS, with 10/10 public tables under RLS, 14 SELECT policies, no direct authenticated/anon table DML grants, and seven global management read policies.
+- Isolated Admin/Deputy/User JWT + PostgREST RLS workflow passed: run `47661633400`.
+- Financial/order PostgREST integration passed on the Engine phase-3 branch: run `47675684507`.
+- The current integration refactor has not rerun tests; final test execution remains deferred until all branch and file reviews are complete.
 
-- 10/10 public tables have RLS enabled.
-- 14 policies exist; all are SELECT policies.
-- 10 authenticated SELECT grants; zero authenticated direct DML grants.
-- Admin/Deputy/User JWT and PostgREST tests passed in GitHub Actions run `47676310905`.
-- Four advisor warnings concern multiple permissive SELECT policies on profiles, trading_accounts, orders and balance_history; they are performance findings, not mutation permissions.
+## Safety constraints
 
+- Do not widen access beyond the approved management read surface.
+- Do not add direct authenticated table DML grants.
+- Do not add tables for role-access changes.
+- Keep Deputy read-only at both RPC and RLS layers.
+- Keep financial balance mutation in Supabase; do not reintroduce an Engine financial-event worker.
