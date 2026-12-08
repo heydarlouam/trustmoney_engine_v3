@@ -165,6 +165,7 @@ class PriceFeedClient:
         on_tick_event: Callable[[MarketQuote, str, int, int], Awaitable[bool] | bool] | None = None,
         on_recovery_required: Callable[[str, str], Awaitable[None] | None] | None = None,
         on_recovery_pending: Callable[[str, str], Awaitable[None] | None] | None = None,
+        on_replay_complete: Callable[[str], Awaitable[None] | None] | None = None,
     ) -> None:
         if not url.strip():
             raise ValueError("price_feed_url_must_not_be_empty")
@@ -188,6 +189,7 @@ class PriceFeedClient:
         self._on_tick_event = on_tick_event
         self._on_recovery_required = on_recovery_required
         self._on_recovery_pending = on_recovery_pending
+        self._on_replay_complete = on_replay_complete
         self._require_protocol_v1 = price_feed_token is not None
         self._pending_callbacks: list[Awaitable[object]] = []
         self._pending_acks: list[dict[str, object]] = []
@@ -413,17 +415,20 @@ class PriceFeedClient:
             if replay_symbol not in self._resume_state_symbols:
                 raise PriceFeedPayloadError("replay_complete_before_resume_state")
             self._replay_complete_symbols.add(replay_symbol)
-            pending_reason = self._recovery_pending_symbols.pop(replay_symbol, None)
-            if payload.get("recoveryRequired") is True or pending_reason is not None:
-                reason = (
-                    pending_reason
-                    or self._resume_recovery_reasons.get(
-                        replay_symbol, "worker_reported_recovery_required"
-                    )
+            self._recovery_pending_symbols.pop(replay_symbol, None)
+            if payload.get("recoveryRequired") is True:
+                reason = self._resume_recovery_reasons.get(
+                    replay_symbol, "worker_reported_recovery_required"
                 )
                 self._recovery_required_symbols[replay_symbol] = reason
                 if self._on_recovery_required is not None:
                     result = self._on_recovery_required(replay_symbol, reason)
+                    if result is not None:
+                        self._pending_callbacks.append(result)
+            else:
+                self._recovery_required_symbols.pop(replay_symbol, None)
+                if self._on_replay_complete is not None:
+                    result = self._on_replay_complete(replay_symbol)
                     if result is not None:
                         self._pending_callbacks.append(result)
             return False
