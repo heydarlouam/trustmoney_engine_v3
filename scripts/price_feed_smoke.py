@@ -29,8 +29,6 @@ REQUIRED_CONTINUOUS_READINESS_SECONDS = float(
     os.getenv("PRICE_FEED_SMOKE_REQUIRED_READY_SECONDS", "30")
 )
 QUOTE_MAX_AGE_SECONDS = 5.0
-FEED_STATES = {"connecting", "handshaking", "subscribed", "live", "disconnected", "error"}
-
 
 async def fetch_market_states(client: httpx.AsyncClient) -> dict[str, str]:
     responses = await asyncio.gather(*(
@@ -159,8 +157,9 @@ async def main() -> None:
         )
         if local_sequence is not None:
             live_tick_counts[quote.symbol] += 1
-            return True
-        return False
+        # append_market_tick returns None only for an exact, already-durable
+        # duplicate. It is safe to ACK that event again.
+        return True
 
     price_client = TrackingPriceFeedClient(
         WS_URL,
