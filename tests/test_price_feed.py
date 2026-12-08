@@ -1523,6 +1523,19 @@ def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume()
     client.handle_message(json.dumps(resume_state))
     assert "XAUUSD" in client._resume_state_symbols
 
+    event = tick()
+    event.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "tick-1",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+    client.handle_message(json.dumps(event))
+    asyncio.run(client._flush_quote_callbacks())
+    assert persisted == [1]
+    assert client._pending_acks[-1]["sequence"] == 1
+
     client.handle_message(json.dumps({
         "type": "feed_status",
         "feed": "disconnected",
@@ -1531,16 +1544,11 @@ def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume()
     assert state.market_status("XAUUSD") == "unknown"
     assert client._resume_requested is False
     assert client._resume_state_symbols == set()
+    assert client._resume_high_watermarks == {}
+    assert client._resume_stream_epochs == {}
     assert client._replay_complete_symbols == set()
+    assert client._pending_acks == []
 
-    event = tick()
-    event.update({
-        "type": "tick_event",
-        "protocolVersion": 1,
-        "eventId": "tick-during-disconnect",
-        "sequence": 1,
-        "streamEpoch": 1,
-    })
     with pytest.raises(
         PriceFeedPayloadError, match="tick_event_while_feed_unhealthy"
     ):
@@ -1560,7 +1568,7 @@ def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume()
             "streamEpoch": 1,
             "recoveryRequired": False,
         }))
-    assert persisted == []
+    assert persisted == [1]
 
     client.handle_message(json.dumps({
         "type": "feed_status",
@@ -1573,14 +1581,14 @@ def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume()
     ):
         client.handle_message(json.dumps(event))
 
-    client.handle_message(json.dumps(resume_state))
+    replay_resume_state = {**resume_state, "highWatermark": 1}
+    client.handle_message(json.dumps(replay_resume_state))
     client.handle_message(json.dumps(event))
     asyncio.run(client._flush_quote_callbacks())
 
-    assert persisted == [1]
+    assert persisted == [1, 1]
+    assert len(client._pending_acks) == 1
     assert client._pending_acks[-1]["sequence"] == 1
-
-
 def test_unhealthy_handshake_defers_resume_until_feed_subscribed() -> None:
     now = datetime.now(UTC)
     client = PriceFeedClient(
