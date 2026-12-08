@@ -420,3 +420,52 @@
 - Migration mismatch با نسخه live `20261205121420` در برابر فایل `20261205115000` همچنان باز و مانع هرگونه `db push` است.
 
 **نتیجه این دور:** همه شاخه‌های فهرست اولیه از نظر درخت فایل/مسیرهای یکتا مقایسه شده‌اند؛ فایل‌های یکتای مهم یا منتقل/در مستندات فعلی ادغام شده‌اند، یا با دلیل روشن کنار گذاشته شده‌اند. بازبینی معنایی فایل‌های اجرایی در بخش‌های حساس انجام شده است؛ بازبینی نهایی diff کل شاخه و اجرای یک‌باره تست‌ها هنوز باقی است.
+
+
+### دور چهارم — بازبینی عمیق پوشه‌های اصلی Engine
+
+پوشه‌های `api`، `integrations`، `marketdata`، `runtime`، `storage` و `trading` به‌صورت ایستا مرور شدند؛ فایل‌های اجرایی و تست‌های متناظر از شاخه هدف خوانده شدند. این مرور جای اجرای تست را نمی‌گیرد.
+
+#### API و Integrations
+
+- API داخلی فقط برای Order Intent است؛ مسیرهای deposit/withdrawal یا مصرف `financial_events` در Engine وجود ندارد.
+- درخواست‌ها با Worker token مستقل از Supabase service-role محافظت می‌شوند.
+- Idempotency بر اساس request_id و payload/identity binding است؛ شناسهٔ یکسان با payload یا identity متفاوت conflict می‌شود.
+- Order Intent قبل از پردازش در Supabase ثبت می‌شود و replay همان receipt را برمی‌گرداند.
+- درخواست‌های جدید روی بازار بسته یا نامشخص رد می‌شوند؛ درخواست پذیرفته‌شده قبل از بسته‌شدن که به Intake برسد defer می‌شود.
+
+#### Market Data و Readiness
+
+- MarketState از ابتدا برای هر هفت نماد وضعیت مستقل دارد؛ freshness بر اساس زمان دریافت محلی Engine محاسبه می‌شود.
+- Worker sequence/epoch و event identity در SQLite به‌صورت durable نگهداری می‌شوند؛ duplicate دقیق ACK مجدد می‌گیرد و conflict/gap به recovery می‌رود.
+- Tick و source cursor در یک transaction ثبت می‌شوند؛ ACK فقط پس از موفقیت persistence صادر می‌شود.
+- هر نماد قبل از Tick به resume_state نیاز دارد؛ replay_complete فقط وقتی recovery را پاک می‌کند که streamEpoch و highWatermark با cursor پایدار SQLite برابر باشند.
+- `feed_status` در Engine پشتیبانی می‌شود؛ وضعیت upstream ناسالم همه بازارها را unknown می‌کند. مستندات Engine اکنون الزام Worker برای broadcast transition و توقف stale-sweep هنگام upstream disconnect را ثبت می‌کنند.
+- Readiness به وضعیت feed و بازارها وابسته است؛ یک نماد باز و تازه می‌تواند سرویس را آماده نگه دارد، درحالی‌که نمادهای دیگر مستقل recovery می‌شوند؛ اگر همه بازارها صریحاً بسته باشند سرویس در حالت امن آماده است.
+
+#### Trading و Liquidation
+
+- محاسبات با Decimal انجام می‌شوند؛ قیمت ورود Market برای Buy از Ask و Sell از Bid، خروج Buy از Bid و Sell از Ask است.
+- Margin بر اساس size × contract_size × price ÷ leverage و Commission بر اساس (size ÷ step_size) × 0.40 محاسبه می‌شود.
+- SL قبل از TP ارزیابی می‌شود؛ Limit/Stop triggerها از Bid/Ask صحیح استفاده می‌کنند.
+- Market Loop نمادها را در laneهای مستقل پردازش می‌کند و برای تصمیم liquidation از coherent account pass استفاده می‌کند.
+- وقتی equity به صفر یا کمتر برسد، اجرای symbol lane برای SL/TP و pending fill متوقف می‌شود تا تصمیم account-wide liquidation انجام شود.
+- اگر quote لازم برای هر پوزیشن باز تازه/قابل اتکا نباشد، liquidation fail-closed defer می‌شود؛ stale/unknown quote برای liquidation قابل استفاده نیست.
+- Pending-only symbol بدون quote نباید valuation یا پردازش پوزیشن‌های باز نمادهای دیگر را متوقف کند.
+- تست‌های موجود برای precision protection، margin، close contract، replay/recovery و account-wide liquidation در شاخه هدف کامل‌تر از شاخه‌های قدیمی‌اند؛ هنوز اجرا نشده‌اند.
+
+#### Runtime و SQLite Durability
+
+- آخرین account snapshot در جدول محلی `account_snapshots` باقی می‌ماند؛ نبودن order فعال باعث حذف snapshot نمی‌شود.
+- Active accounts با cadence کوتاه‌تر و idle accounts با cadence بلندتر با Supabase reconcile می‌شوند؛ mismatch هویت account/user یا active orderها fail-closed است.
+- `RuntimeManager` فقط runtime cache را evict می‌کند؛ snapshot پایدار SQLite را حذف نمی‌کند.
+- Outbox به‌صورت FIFO per account پردازش می‌شود؛ ACK مبهم یا account-version conflict باعث پاک‌کردن زودهنگام state نمی‌شود و مسیر rebase/recovery وجود دارد.
+- `acknowledge_outbox` فقط پس از تأیید نهایی Supabase، order عملیاتی terminal را از SQLite حذف می‌کند؛ ردیف outbox با وضعیت delivered و request receiptها باقی می‌مانند. Account snapshot نیز حفظ می‌شود.
+- SQLite در WAL mode با synchronous FULL، foreign keys و process lock تک‌نمونه‌ای اجرا می‌شود؛ JSON Decimal بدون تبدیل float round-trip می‌شود.
+
+#### کیفیت ایستا و باقی‌مانده
+
+- در فایل‌های اصلی مرورشده TODO/FIXME یا NotImplemented placeholder پیدا نشد؛ `pass`های دیده‌شده در مسیرهای cancellation/cleanup برای بلعیدن CancelledError هستند.
+- این نتیجه static review است، نه اثبات runtime correctness. اجرای کامل pytest، Ruff، mypy و smoke/acceptance فقط در مرحله نهایی انجام می‌شود.
+- هنوز مغایرت Migration filename `20261205121420` در live در برابر فایل `20261205115000` در repo باز است؛ تا تعیین provenance هیچ migration replay یا db push مجاز نیست.
+- آخرین Supabase security issues scan در 2026-12-08 با وضعیت complete و بدون warning/critical finding بود؛ تنظیم Auth تغییر نکرد.
