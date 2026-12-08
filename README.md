@@ -7,22 +7,30 @@ history. SQLite is the Engine's durable operational store for account snapshots,
 active orders, order intake, and synchronization outbox records.
 
 > **Status: in-progress demo engine. Not approved for live-money or public demo-user traffic.**
-> Phase 2 (remove Engine-side financial workflows) is merged into `main` via PR
-> #12 and its live Supabase/PostgREST acceptance passed. Flutter consumer
-> confirmation remains; the Engine runtime has not been deployed.
+> Financial ownership has been cut over: Supabase performs financial mutations
+> synchronously; the Engine has no financial-event consumer. The single source of
+> truth for current status, branch integration, blockers, and final acceptance is
+> [`PRODUCTION_MASTER_CHECKLIST.md`](PRODUCTION_MASTER_CHECKLIST.md). The Engine
+> runtime has not been deployed.
 
 ## Project dashboard
 
-**The single source of truth for current status, remaining work, blockers, and final acceptance is [`PRODUCTION_MASTER_CHECKLIST.md`](PRODUCTION_MASTER_CHECKLIST.md) at the repository root.**
+See [`PRODUCTION_MASTER_CHECKLIST.md`](PRODUCTION_MASTER_CHECKLIST.md) for the
+single current roadmap, branch-by-branch integration decisions, blockers, and
+final test/production acceptance status. Older roadmaps are historical references.
 
-Older roadmaps and audit plans under `docs/` are supporting or historical references; do not use them as a separate status authority.
+## Development setup
+
+See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for supported Python versions,
+locked installation with uv, local environment configuration, API startup, tests,
+and dependency vulnerability auditing.
 
 ## Architecture boundaries
 
 ```text
 BiQuote -> Cloudflare Price Worker / Durable Object -> Python Engine
 Flutter -> Supabase authenticated financial RPCs -> account/transaction state
-Flutter -> future Cloudflare Order Worker -> Python Engine API -> SQLite
+Flutter -> Cloudflare Order Worker -> Python Engine API -> SQLite
 Python Engine -> Supabase order / pending-fill / liquidation synchronization
 Python Engine -> Supabase account bootstrap and balance/version reconciliation
 ```
@@ -36,12 +44,13 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   records and the `financial_events` audit/result table remain in Supabase.
 - The Engine retains the minimum account bootstrap and account-version
   reconciliation needed to trade safely after an external balance change.
-- Cloudflare Order Worker is a future order-only gateway. It must not process
-  deposits or withdrawals.
+- Cloudflare Order Worker is the order-only gateway. Its code exists, but
+  Engine integration/E2E acceptance and deployment remain release gates. It must
+  never process deposits or withdrawals.
 - One active Engine process uses one durable SQLite database. Multi-Engine,
   horizontal scaling, and distributed multi-host fencing are deferred.
 
-## Implemented and tested
+## Implemented capabilities (final integration tests pending)
 
 - **Trading calculations:** Decimal-only commission, margin, realized/unrealized
   PnL, account metrics, bid/ask execution sides, instrument precision, and
@@ -50,12 +59,20 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   insufficient-margin rejection; SL/TP evaluation with SL precedence; manual
   close/cancel; protection modification; pending entry-price/size modification.
 - **Market processing:** BiQuote Worker WebSocket client, strict handshake/tick
-  validation, out-of-order protection, Engine-local quote freshness, bounded tick
-  queue, immutable quote/status snapshots, and bounded account processing.
-  Last-known per-symbol valuation quotes are durable in Engine-local SQLite.
-  Stale/unknown symbols may use their last known mark for complete account
-  valuation, but never for execution; fresh symbols continue processing
-  independently. A symbol with no known mark blocks full account valuation.
+  validation, out-of-order protection, Engine-local quote freshness, a durable
+  SQLite per-symbol Tick journal, independent sequential symbol consumers,
+  restart recovery, and bounded account processing. Each committed Tick stores
+  its arrival-time market state; per-symbol cursors enforce contiguous local
+  processing. Failed events remain pending and retry, while same-symbol Intake
+  waits for earlier journaled Ticks to drain. Normal backlog is observable and
+  does not trigger an arbitrary low capacity stop. Healthy symbol lanes
+  continue independently; account-wide liquidation waits for a coherent quote
+  cut. The Engine-side Price Worker protocol v1 now persists source cursors and
+  exact Decimal ticks atomically, and sends ACK only after durable append. Replay
+  completion is the only normal recovery-clear handoff. The matching Worker PR
+  and live Durable Object acceptance remain release gates. See the
+  [Tick Queue Backpressure contract](docs/TICK_QUEUE_BACKPRESSURE.md) and
+  [Price Feed Protocol v1](docs/ENGINE_PRICE_FEED_PROTOCOL_V1.md).
 - **Market-state behavior:** The Price Worker now emits upstream
   `feed_status` transitions and gates market-state refreshes on a healthy
   SignalR session. Engine phase-3 consumes those events, invalidates market
@@ -69,7 +86,8 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   an explicit closed-market state. A stale/unknown open symbol blocks the entire
   atomic liquidation; partial liquidation and guessed prices are prohibited.
   The durable liquidation Outbox payload records per-symbol quote provenance
-  and timestamps. The Worker must emit market-state events before deployment.
+  and timestamps. Worker market-state events are implemented; end-to-end Tick
+  ACK/Replay remains a separate release gate.
 - **Durable local state:** SQLite WAL + FULL synchronous mode, immediate
   transactions, durable account snapshots, active orders, order-intake queue,
   synchronization Outbox, idempotency receipts, lease recovery, and terminal-order
@@ -110,7 +128,13 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
 See [`docs/FINANCIAL_WORKFLOW_CUTOVER.md`](docs/FINANCIAL_WORKFLOW_CUTOVER.md)
 for the migration, concurrency contract, verification scripts, and cutover steps.
 
-## Current verification
+## Historical verification snapshots
+
+The run IDs and inventory counts in this section are dated evidence from earlier
+mainline and financial-cutover checkpoints; they are not a claim about the
+current `production-readiness` HEAD. The root
+[`PRODUCTION_ROADMAP.md`](PRODUCTION_ROADMAP.md) is authoritative for current
+branch status, current migration inventory, and the latest integrated CI.
 
 Mainline baseline before the financial-removal branch:
 - Engine CI run `47570828507`: 138 tests passed, Ruff passed, Mypy passed.
@@ -143,11 +167,12 @@ Do not copy mainline baseline counts forward as branch results.
    merged, PostgREST acceptance and legacy Engine RPC revocation are verified.
    Flutter repository/consumer code is not currently available through the
    connected GitHub repositories, so this remains an external confirmation.
-2. Complete the Worker/Engine market-state integration: Worker feed-status
-   patch is merged and live HTTP/WebSocket smoke passed; Engine phase-3 PR #21
-   remains in review. Run upstream disconnect/reconnect and open/closed/reopen
-   acceptance, including pending/SLTP deferral, gap execution, and liquidation
-   provenance end-to-end.
+2. Complete reliable Worker/Engine Tick delivery: the Engine-local durable
+   per-symbol journal is integrated into `production-readiness` (PR #29 was the
+   historical implementation PR), but the Price Worker still needs source event
+   IDs/sequences/epochs, durable retention, contiguous ACK,
+   replay/high-watermark handoff, and retention-gap recovery. Then run
+   disconnect/reconnect and open/closed/reopen acceptance end-to-end.
 3. Complete instrument boundary/precision cases and a true concurrent race between
    pending fill and SL/TP modification.
 4. Run network chaos, crash/recovery, sustained mixed load, and SQLite restore drills.

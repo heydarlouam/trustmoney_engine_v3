@@ -3,15 +3,18 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import tempfile
 from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
 
-from trustmoney_engine.domain import MarketQuote
 from trustmoney_engine.marketdata.price_feed import SUPPORTED_SYMBOLS, PriceFeedClient
 from trustmoney_engine.marketdata.readiness import market_readiness
 from trustmoney_engine.marketdata.state import MarketState
+from trustmoney_engine.storage.sqlite_store import SQLiteStore
 
 BASE_URL = os.getenv(
     "PRICE_WORKER_BASE_URL",
@@ -26,8 +29,6 @@ REQUIRED_CONTINUOUS_READINESS_SECONDS = float(
     os.getenv("PRICE_FEED_SMOKE_REQUIRED_READY_SECONDS", "30")
 )
 QUOTE_MAX_AGE_SECONDS = 5.0
-FEED_STATES = {"connecting", "handshaking", "subscribed", "live", "disconnected", "error"}
-
 
 async def fetch_market_states(client: httpx.AsyncClient) -> dict[str, str]:
     responses = await asyncio.gather(*(
@@ -55,9 +56,17 @@ class TrackingPriceFeedClient(PriceFeedClient):
         url: str,
         state: MarketState,
         *,
-        on_quote: Any,
+        price_feed_token: str,
+        source_cursors: Any,
+        on_tick_event: Any,
     ) -> None:
-        super().__init__(url, state, on_quote=on_quote)
+        super().__init__(
+            url,
+            state,
+            price_feed_token=price_feed_token,
+            source_cursors=source_cursors,
+            on_tick_event=on_tick_event,
+        )
         self.protocol_events: list[dict[str, Any]] = []
 
     def handle_message(
@@ -72,7 +81,8 @@ class TrackingPriceFeedClient(PriceFeedClient):
             except (json.JSONDecodeError, RecursionError):
                 payload = None
             if isinstance(payload, dict) and payload.get("type") in {
-                "feed_status", "market_state",
+                "feed_status", "market_state", "resume_required",
+                "resume_state", "replay_complete", "recovery_required", "tick_event",
             }:
                 self.protocol_events.append(payload)
         return super().handle_message(message, local_received_at=local_received_at)
@@ -120,18 +130,48 @@ async def main() -> None:
     print(f"worker_health={json.dumps(initial_health, sort_keys=True)}", flush=True)
     print(f"biquote_market_states={json.dumps(initial_biquote_states, sort_keys=True)}", flush=True)
 
+    engine_token = os.getenv(
+        "PRICE_WORKER_ENGINE_TOKEN", os.getenv("TM_PRICE_FEED_TOKEN", "")
+    )
+    if len(engine_token) < 32:
+        raise RuntimeError("price_worker_engine_token_missing_or_too_short")
+
     state = MarketState(max_age_seconds=QUOTE_MAX_AGE_SECONDS)
     live_tick_counts: Counter[str] = Counter()
+    temp_dir = tempfile.TemporaryDirectory(prefix="tm-price-feed-smoke-")
+    store = SQLiteStore(Path(temp_dir.name) / "engine-smoke.sqlite3")
 
-    def on_quote(quote: MarketQuote) -> None:
-        # Handshake cache is valuation-only and has no Engine receive timestamp.
-        if quote.engine_received_at is not None:
+    async def persist_tick(
+        quote: Any, event_id: str, sequence: int, stream_epoch: int
+    ) -> bool:
+        if quote.engine_received_at is None:
+            raise RuntimeError("engine_receive_timestamp_missing_before_tick_append")
+        local_sequence = await asyncio.to_thread(
+            store.append_market_tick,
+            quote,
+            datetime.now(UTC).isoformat(),
+            "open",
+            event_id,
+            sequence,
+            stream_epoch,
+        )
+        if local_sequence is not None:
             live_tick_counts[quote.symbol] += 1
+        # append_market_tick returns None only for an exact, already-durable
+        # duplicate. It is safe to ACK that event again.
+        return True
 
-    price_client = TrackingPriceFeedClient(WS_URL, state, on_quote=on_quote)
+    price_client = TrackingPriceFeedClient(
+        WS_URL,
+        state,
+        price_feed_token=engine_token,
+        source_cursors=store.market_source_cursors,
+        on_tick_event=persist_tick,
+    )
     await price_client.start()
     connected_seen = False
     handshake_seen = False
+    protocol_ready_seen = False
     readiness_started: float | None = None
     longest_ready_window = 0.0
     loop = asyncio.get_running_loop()
@@ -150,6 +190,7 @@ async def main() -> None:
             now = loop.time()
             connected_seen = connected_seen or price_client.is_connected
             handshake_seen = handshake_seen or price_client.is_handshaken
+            protocol_ready_seen = protocol_ready_seen or price_client.is_protocol_ready
             report = market_readiness(state, price_client)
             if report["ready"] is True:
                 if readiness_started is None:
@@ -161,6 +202,7 @@ async def main() -> None:
 
         connected_at_end = price_client.is_connected
         handshake_at_end = price_client.is_handshaken
+        protocol_ready_at_end = price_client.is_protocol_ready
         readiness_at_end = market_readiness(state, price_client)
         ready_at_end = readiness_at_end["ready"] is True
         engine_states_at_end = state.market_states_snapshot()
@@ -208,6 +250,7 @@ async def main() -> None:
         print(
             "ENGINE_MIXED_MARKET_SMOKE_RESULT "
             f"connected={connected_seen} handshake={handshake_seen} "
+            f"protocol_ready={protocol_ready_seen} protocol_ready_at_end={protocol_ready_at_end} "
             f"connected_at_end={connected_at_end} handshake_at_end={handshake_at_end} "
             f"observed_seconds={loop.time() - started:.1f} "
             f"ready_at_end={ready_at_end} "
@@ -221,10 +264,10 @@ async def main() -> None:
             flush=True,
         )
 
-        if not connected_seen or not handshake_seen:
-            raise RuntimeError("engine_price_client_never_connected_and_handshaken")
-        if not connected_at_end or not handshake_at_end:
-            raise RuntimeError("engine_price_client_not_connected_and_handshaken_at_end")
+        if not connected_seen or not handshake_seen or not protocol_ready_seen:
+            raise RuntimeError("engine_price_client_never_completed_protocol_v1_resume")
+        if not connected_at_end or not handshake_at_end or not protocol_ready_at_end:
+            raise RuntimeError("engine_price_client_not_protocol_ready_at_end")
         if final_health.get("feed") not in {"subscribed", "live"}:
             raise RuntimeError(f"worker_feed_unhealthy_at_end:{final_health.get('feed')}")
         if engine_state_mismatches:
@@ -248,7 +291,6 @@ async def main() -> None:
 
         test_token = os.getenv("PRICE_WORKER_TEST_TOKEN", "")
         if test_token:
-            counts_before_disconnect = live_tick_counts.copy()
             async with httpx.AsyncClient(timeout=15.0) as http:
                 response = await http.post(
                     f"{BASE_URL}/admin/test-disconnect",
@@ -290,8 +332,14 @@ async def main() -> None:
             unhealthy_window = price_client.protocol_events[
                 disconnected_index + 1:recovered_index
             ]
-            if any(event.get("type") == "market_state" for event in unhealthy_window):
-                raise RuntimeError("worker_emitted_market_state_while_feed_unhealthy")
+            forbidden_unhealthy_messages = {
+                "market_state", "resume_state", "replay_complete", "tick_event"
+            }
+            if any(
+                event.get("type") in forbidden_unhealthy_messages
+                for event in unhealthy_window
+            ):
+                raise RuntimeError("worker_emitted_protocol_state_while_feed_unhealthy")
 
             await wait_until(
                 lambda: any(
@@ -301,6 +349,19 @@ async def main() -> None:
                 ),
                 timeout_seconds=60.0,
                 label="Engine feed reconnect status",
+            )
+            await wait_until(
+                lambda: price_client.is_protocol_ready,
+                timeout_seconds=60.0,
+                label="protocol-v1 replay/recovery resolution",
+            )
+            await wait_until(
+                lambda: all(
+                    symbol in price_client.recovery_required_symbols
+                    for symbol in SUPPORTED_SYMBOLS
+                ),
+                timeout_seconds=60.0,
+                label="per-symbol recovery-required after upstream continuity gap",
             )
             await wait_until(
                 lambda: all(
@@ -314,39 +375,42 @@ async def main() -> None:
                 symbol for symbol, market_state in final_biquote_states.items()
                 if market_state == "open"
             ]
-            closed_after_reconnect = [
-                symbol for symbol, market_state in final_biquote_states.items()
-                if market_state == "closed"
-            ]
-            await wait_until(
-                lambda: all(
-                    live_tick_counts[symbol] > counts_before_disconnect[symbol]
-                    for symbol in open_after_reconnect
-                ),
-                timeout_seconds=60.0,
-                label="fresh live ticks after reconnect",
-            )
-            if any(
-                live_tick_counts[symbol] > counts_before_disconnect[symbol]
-                for symbol in closed_after_reconnect
+            if (
+                open_after_reconnect
+                and market_readiness(state, price_client)["ready"] is True
             ):
-                raise RuntimeError("closed_market_emitted_live_tick_after_reconnect")
+                raise RuntimeError(
+                    "engine_became_ready_despite_unproven_upstream_continuity"
+                )
+            recovery_event_indexes = [
+                index for index, event in enumerate(price_client.protocol_events)
+                if event.get("type") == "recovery_required"
+            ]
+            if not recovery_event_indexes:
+                raise RuntimeError("worker_recovery_required_events_missing")
+            recovery_index = max(recovery_event_indexes)
+            counts_at_recovery = live_tick_counts.copy()
+            await asyncio.sleep(1.0)
+            if any(
+                live_tick_counts[symbol] > counts_at_recovery[symbol]
+                for symbol in SUPPORTED_SYMBOLS
+            ):
+                raise RuntimeError("worker_sent_new_tick_after_recovery_required")
+            if any(
+                event.get("type") == "tick_event"
+                for event in price_client.protocol_events[recovery_index + 1:]
+            ):
+                raise RuntimeError("worker_sent_tick_event_after_recovery_required")
             reconnect_report = market_readiness(state, price_client)
-            if reconnect_report["ready"] is not True:
-                raise RuntimeError(f"engine_not_ready_after_reconnect:{reconnect_report}")
-            for symbol in open_after_reconnect:
-                state.get_fresh(symbol)
             reconnect_states = state.market_states_snapshot()
             if reconnect_states != final_biquote_states:
                 raise RuntimeError(f"engine_reconnect_market_state_mismatch:{reconnect_states}")
             print(
-                "ENGINE_FEED_RECONNECT_PASS "
+                "ENGINE_FEED_RECOVERY_REQUIRED_PASS "
                 + json.dumps({
                     "marketStates": reconnect_states,
-                    "newLiveTicks": {
-                        symbol: live_tick_counts[symbol] - counts_before_disconnect[symbol]
-                        for symbol in SUPPORTED_SYMBOLS
-                    },
+                    "recoveryRequiredSymbols": price_client.recovery_required_symbols,
+                    "durableSourceCursors": store.market_source_cursors(),
                     "readiness": reconnect_report,
                 }, sort_keys=True),
                 flush=True,
@@ -358,7 +422,10 @@ async def main() -> None:
                 flush=True,
             )
     finally:
-        await price_client.stop()
+        try:
+            await price_client.stop()
+        finally:
+            temp_dir.cleanup()
 
 
 if __name__ == "__main__":

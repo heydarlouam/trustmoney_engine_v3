@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from trustmoney_engine.domain import MarketQuote
+from trustmoney_engine.trading.outbox_recovery import rebase_account_outbox
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS account_snapshots (
@@ -76,6 +78,36 @@ CREATE TABLE IF NOT EXISTS market_valuations (
     quote_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS market_tick_cursors (
+    symbol TEXT PRIMARY KEY,
+    ingested_sequence INTEGER NOT NULL DEFAULT 0 CHECK(ingested_sequence >= 0),
+    processed_sequence INTEGER NOT NULL DEFAULT 0 CHECK(processed_sequence >= 0),
+    CHECK(processed_sequence <= ingested_sequence)
+);
+CREATE TABLE IF NOT EXISTS market_tick_events (
+    symbol TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK(sequence > 0),
+    quote_json TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(symbol, sequence),
+    FOREIGN KEY(symbol) REFERENCES market_tick_cursors(symbol) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS market_tick_events_pending_idx
+    ON market_tick_events(symbol, sequence);
+CREATE TABLE IF NOT EXISTS market_tick_recovery (
+    symbol TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    occurred_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS market_source_cursors (
+    symbol TEXT PRIMARY KEY,
+    sequence INTEGER NOT NULL CHECK(sequence >= 0),
+    stream_epoch INTEGER NOT NULL CHECK(stream_epoch >= 0),
+    event_id TEXT,
+    payload_hash TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS engine_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -136,6 +168,17 @@ class SQLiteStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=FULL")
             connection.executescript(SCHEMA)
+            source_cursor_columns = {
+                str(row["name"])
+                for row in connection.execute(
+                    "PRAGMA table_info(market_source_cursors)"
+                ).fetchall()
+            }
+            if "payload_hash" not in source_cursor_columns:
+                connection.execute(
+                    "ALTER TABLE market_source_cursors "
+                    "ADD COLUMN payload_hash TEXT NOT NULL DEFAULT ''"
+                )
             intake_columns = {
                 str(row["name"])
                 for row in connection.execute("PRAGMA table_info(intake_queue)").fetchall()
@@ -333,6 +376,393 @@ class SQLiteStore:
             )
             return True
 
+    def market_source_cursors(self) -> dict[str, dict[str, int]]:
+        """Return the highest source Tick durably appended for every supported symbol."""
+        symbols = ("XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD", "UKOIL", "USOIL", "US30")
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT symbol,sequence,stream_epoch FROM market_source_cursors"
+            ).fetchall()
+        stored = {
+            str(row["symbol"]): {
+                "sequence": int(row["sequence"]),
+                "streamEpoch": int(row["stream_epoch"]),
+            }
+            for row in rows
+        }
+        return {
+            symbol: stored.get(symbol, {"sequence": 0, "streamEpoch": 0})
+            for symbol in symbols
+        }
+
+    def append_market_tick(
+        self,
+        quote: MarketQuote,
+        now: str,
+        market_state: str = "open",
+        source_event_id: str | None = None,
+        source_sequence: int | None = None,
+        source_stream_epoch: int | None = None,
+    ) -> int | None:
+        """Durably append one Tick and its Worker cursor in the same SQLite transaction.
+
+        Returns None for an exact duplicate delivery, which is safe to ACK again.
+        """
+        if quote.engine_received_at is None:
+            raise ValueError("market_tick_requires_engine_receive_timestamp")
+        if market_state != "open":
+            raise ValueError("market_tick_requires_open_market_state")
+        source_values = (source_event_id, source_sequence, source_stream_epoch)
+        has_source_metadata = any(value is not None for value in source_values)
+        if has_source_metadata and (
+            not isinstance(source_event_id, str)
+            or not source_event_id
+            or isinstance(source_sequence, bool)
+            or not isinstance(source_sequence, int)
+            or source_sequence < 1
+            or isinstance(source_stream_epoch, bool)
+            or not isinstance(source_stream_epoch, int)
+            or source_stream_epoch < 1
+        ):
+            raise ValueError("market_source_event_identity_invalid")
+        source_payload_hash = ""
+        if has_source_metadata:
+            # The validation above guarantees these protocol fields are present
+            # whenever source metadata is supplied; assert for static narrowing.
+            assert isinstance(source_event_id, str)
+            assert isinstance(source_sequence, int) and not isinstance(source_sequence, bool)
+            assert isinstance(source_stream_epoch, int) and not isinstance(source_stream_epoch, bool)
+            source_payload = _json_dumps({
+                "symbol": quote.symbol,
+                "bid": quote.bid,
+                "ask": quote.ask,
+                "mid": quote.mid,
+                "timestamp": quote.timestamp.isoformat(),
+                "received_at": quote.received_at.isoformat(),
+                "source": quote.source,
+                "market_state": market_state,
+                "source_event_id": source_event_id,
+                "source_sequence": source_sequence,
+                "source_stream_epoch": source_stream_epoch,
+            })
+            source_payload_hash = hashlib.sha256(
+                source_payload.encode("utf-8")
+            ).hexdigest()
+        encoded = _json_dumps({
+            "symbol": quote.symbol,
+            "bid": quote.bid,
+            "ask": quote.ask,
+            "mid": quote.mid,
+            "timestamp": quote.timestamp.isoformat(),
+            "received_at": quote.received_at.isoformat(),
+            "source": quote.source,
+            "engine_received_at": quote.engine_received_at.isoformat(),
+            "market_state": market_state,
+            "source_event_id": source_event_id,
+            "source_sequence": source_sequence,
+            "source_stream_epoch": source_stream_epoch,
+        })
+        with self.transaction() as db:
+            if has_source_metadata:
+                source_cursor = db.execute(
+                    "SELECT sequence,stream_epoch,event_id,payload_hash FROM market_source_cursors WHERE symbol=?",
+                    (quote.symbol,),
+                ).fetchone()
+                previous_sequence = int(source_cursor["sequence"]) if source_cursor else 0
+                previous_epoch = int(source_cursor["stream_epoch"]) if source_cursor else 0
+                previous_event_id = str(source_cursor["event_id"]) if source_cursor and source_cursor["event_id"] is not None else None
+                previous_payload_hash = str(source_cursor["payload_hash"]) if source_cursor else ""
+                if source_sequence == previous_sequence:
+                    if (
+                        source_stream_epoch == previous_epoch
+                        and source_event_id == previous_event_id
+                        and source_payload_hash == previous_payload_hash
+                    ):
+                        return None
+                    raise ValueError("market_source_event_identity_conflict")
+                if source_sequence != previous_sequence + 1:
+                    raise ValueError("market_source_sequence_gap")
+                if source_stream_epoch is None:
+                    raise ValueError("market_source_event_identity_invalid")
+                if source_stream_epoch < previous_epoch:
+                    raise ValueError("market_source_stream_epoch_regression")
+                if source_cursor is None and source_sequence != 1:
+                    raise ValueError("market_source_initial_sequence_invalid")
+
+            db.execute(
+                "INSERT OR IGNORE INTO market_tick_cursors(symbol) VALUES(?)",
+                (quote.symbol,),
+            )
+            cursor = db.execute(
+                "SELECT ingested_sequence FROM market_tick_cursors WHERE symbol=?",
+                (quote.symbol,),
+            ).fetchone()
+            if cursor is None:
+                raise RuntimeError("market_tick_cursor_missing")
+            sequence = int(cursor["ingested_sequence"]) + 1
+            db.execute(
+                """INSERT INTO market_tick_events(
+                       symbol,sequence,quote_json,received_at,created_at
+                   ) VALUES(?,?,?,?,?)""",
+                (quote.symbol, sequence, encoded, quote.received_at.isoformat(), now),
+            )
+            db.execute(
+                "UPDATE market_tick_cursors SET ingested_sequence=? WHERE symbol=?",
+                (sequence, quote.symbol),
+            )
+            if has_source_metadata:
+                db.execute(
+                    """INSERT INTO market_source_cursors(
+                           symbol,sequence,stream_epoch,event_id,payload_hash,updated_at
+                       ) VALUES(?,?,?,?,?,?)
+                       ON CONFLICT(symbol) DO UPDATE SET
+                       sequence=excluded.sequence,stream_epoch=excluded.stream_epoch,
+                       event_id=excluded.event_id,payload_hash=excluded.payload_hash,
+                       updated_at=excluded.updated_at""",
+                    (
+                        quote.symbol, source_sequence, source_stream_epoch,
+                        source_event_id, source_payload_hash, now,
+                    ),
+                )
+            previous = db.execute(
+                "SELECT quote_json FROM market_valuations WHERE symbol=?",
+                (quote.symbol,),
+            ).fetchone()
+            should_update_mark = True
+            if previous is not None:
+                old = _load_json_object(str(previous["quote_json"]))
+                old_received = datetime.fromisoformat(str(old["received_at"]))
+                should_update_mark = quote.received_at > old_received
+            if should_update_mark:
+                db.execute(
+                    """INSERT INTO market_valuations(symbol,quote_json,updated_at)
+                       VALUES(?,?,?) ON CONFLICT(symbol) DO UPDATE SET
+                       quote_json=excluded.quote_json,updated_at=excluded.updated_at""",
+                    (quote.symbol, encoded, now),
+                )
+            return sequence
+
+    def next_market_tick_event(self, symbol: str) -> tuple[int, MarketQuote, str] | None:
+        """Read only the next contiguous unprocessed tick for one symbol."""
+        with self.reader() as db:
+            cursor = db.execute(
+                """SELECT processed_sequence,ingested_sequence
+                   FROM market_tick_cursors WHERE symbol=?""",
+                (symbol,),
+            ).fetchone()
+            if cursor is None:
+                return None
+            expected = int(cursor["processed_sequence"]) + 1
+            if int(cursor["ingested_sequence"]) < expected:
+                return None
+            row = db.execute(
+                """SELECT sequence,quote_json FROM market_tick_events
+                   WHERE symbol=? AND sequence=?""",
+                (symbol, expected),
+            ).fetchone()
+        if row is None:
+            raise ValueError("market_tick_journal_sequence_gap")
+        item = _load_json_object(str(row["quote_json"]))
+        engine_received = item.get("engine_received_at")
+        quote = MarketQuote(
+            symbol=str(item["symbol"]),
+            bid=Decimal(str(item["bid"])),
+            ask=Decimal(str(item["ask"])),
+            timestamp=datetime.fromisoformat(str(item["timestamp"])),
+            received_at=datetime.fromisoformat(str(item["received_at"])),
+            mid=Decimal(str(item["mid"])) if item.get("mid") is not None else None,
+            source=str(item["source"]),
+            engine_received_at=(
+                datetime.fromisoformat(str(engine_received))
+                if engine_received is not None else None
+            ),
+        )
+        market_state = str(item.get("market_state", "open"))
+        if market_state != "open":
+            raise ValueError("market_tick_event_market_state_invalid")
+        return int(row["sequence"]), quote, market_state
+
+    def mark_market_tick_processed(self, symbol: str, sequence: int) -> None:
+        """Advance a per-symbol cursor and remove its event in one transaction."""
+        with self.transaction() as db:
+            recovery = db.execute(
+                "SELECT 1 FROM market_tick_recovery WHERE symbol=?",
+                (symbol,),
+            ).fetchone()
+            if recovery is not None:
+                raise ValueError("market_tick_recovery_required")
+            cursor = db.execute(
+                "SELECT processed_sequence,ingested_sequence FROM market_tick_cursors WHERE symbol=?",
+                (symbol,),
+            ).fetchone()
+            if cursor is None or sequence != int(cursor["processed_sequence"]) + 1:
+                raise ValueError("market_tick_processing_sequence_invalid")
+            if sequence > int(cursor["ingested_sequence"]):
+                raise ValueError("market_tick_processing_ahead_of_ingestion")
+            deleted = db.execute(
+                "DELETE FROM market_tick_events WHERE symbol=? AND sequence=?",
+                (symbol, sequence),
+            ).rowcount
+            if deleted != 1:
+                raise ValueError("market_tick_event_missing")
+            db.execute(
+                "UPDATE market_tick_cursors SET processed_sequence=? WHERE symbol=?",
+                (sequence, symbol),
+            )
+
+    def pending_market_tick_count(self, symbol: str | None = None) -> int:
+        with self.reader() as db:
+            if symbol is None:
+                row = db.execute(
+                    """SELECT COALESCE(sum(ingested_sequence-processed_sequence),0) AS total
+                       FROM market_tick_cursors"""
+                ).fetchone()
+            else:
+                row = db.execute(
+                    """SELECT COALESCE(sum(ingested_sequence-processed_sequence),0) AS total
+                       FROM market_tick_cursors WHERE symbol=?""",
+                    (symbol,),
+                ).fetchone()
+            return int(row["total"]) if row is not None else 0
+
+    def market_tick_backlog(
+        self, now: datetime | None = None
+    ) -> dict[str, dict[str, int | float]]:
+        """Report durable backlog depth, age and journal gaps per symbol."""
+        current_time = now or datetime.now(UTC)
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT c.symbol,
+                          c.ingested_sequence-c.processed_sequence AS pending_ticks,
+                          min(e.created_at) AS oldest_created_at,
+                          count(e.sequence) AS stored_events
+                   FROM market_tick_cursors AS c
+                   LEFT JOIN market_tick_events AS e ON e.symbol=c.symbol
+                     AND e.sequence>c.processed_sequence
+                   WHERE c.ingested_sequence>c.processed_sequence
+                   GROUP BY c.symbol,c.ingested_sequence,c.processed_sequence
+                   ORDER BY c.symbol"""
+            ).fetchall()
+        result: dict[str, dict[str, int | float]] = {}
+        for row in rows:
+            oldest_value = row["oldest_created_at"]
+            age = (
+                max(
+                    0.0,
+                    (current_time - datetime.fromisoformat(str(oldest_value))).total_seconds(),
+                )
+                if oldest_value is not None else 0.0
+            )
+            result[str(row["symbol"])] = {
+                "pending_ticks": int(row["pending_ticks"]),
+                "oldest_age_seconds": age,
+                "journal_gap": int(
+                    int(row["pending_ticks"]) > int(row["stored_events"])
+                ),
+            }
+        return result
+
+    def pending_market_tick_symbols(self) -> list[str]:
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT symbol FROM market_tick_cursors
+                   WHERE ingested_sequence>processed_sequence ORDER BY symbol"""
+            ).fetchall()
+            return [str(row["symbol"]) for row in rows]
+
+    def mark_market_tick_recovery_required(
+        self, symbol: str, reason: str, occurred_at: str
+    ) -> None:
+        """Persist a fail-closed symbol state after an unpreserved live tick."""
+        if not symbol or not reason:
+            raise ValueError("market_tick_recovery_marker_invalid")
+        with self.transaction() as db:
+            db.execute(
+                """INSERT INTO market_tick_recovery(symbol,reason,occurred_at)
+                   VALUES(?,?,?) ON CONFLICT(symbol) DO UPDATE SET
+                   reason=excluded.reason,occurred_at=excluded.occurred_at""",
+                (symbol, reason[:256], occurred_at),
+            )
+
+    def clear_market_tick_recovery(self, symbol: str) -> None:
+        """Clear recovery only after an external continuity check succeeds."""
+        with self.transaction() as db:
+            db.execute(
+                "DELETE FROM market_tick_recovery WHERE symbol=?",
+                (symbol,),
+            )
+
+    def market_tick_recovery_required_symbols(self) -> dict[str, str]:
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT symbol,reason FROM market_tick_recovery ORDER BY symbol"
+            ).fetchall()
+            return {str(row["symbol"]): str(row["reason"]) for row in rows}
+
+    def market_symbol_requires_replay(self, symbol: str) -> bool:
+        """Return whether a feed interruption can have skipped work for this symbol."""
+        with self.reader() as db:
+            cursor = db.execute(
+                "SELECT ingested_sequence FROM market_tick_cursors WHERE symbol=?",
+                (symbol,),
+            ).fetchone()
+            if cursor is not None and int(cursor["ingested_sequence"]) > 0:
+                return True
+            active_orders = db.execute(
+                """SELECT order_json FROM orders
+                   WHERE status IN ('open','pending')"""
+            ).fetchall()
+            return any(
+                str(_load_json_object(str(row["order_json"])).get("symbol", "")) == symbol
+                for row in active_orders
+            )
+
+    def market_tick_cursors(self) -> dict[str, tuple[int, int]]:
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT symbol,ingested_sequence,processed_sequence FROM market_tick_cursors ORDER BY symbol"
+            ).fetchall()
+            return {
+                str(row["symbol"]): (
+                    int(row["ingested_sequence"]), int(row["processed_sequence"])
+                )
+                for row in rows
+            }
+
+    def load_coherent_market_valuations(
+        self,
+    ) -> tuple[dict[str, MarketQuote], set[str]]:
+        """Read a quote cut and its per-symbol backlog state atomically."""
+        with self.reader() as db:
+            db.execute("BEGIN")
+            backlog_rows = db.execute(
+                """SELECT symbol FROM market_tick_cursors
+                   WHERE ingested_sequence > processed_sequence ORDER BY symbol"""
+            ).fetchall()
+            rows = db.execute(
+                "SELECT quote_json FROM market_valuations ORDER BY symbol"
+            ).fetchall()
+        result: dict[str, MarketQuote] = {}
+        for row in rows:
+            item = _load_json_object(str(row["quote_json"]))
+            engine_received = item.get("engine_received_at")
+            quote = MarketQuote(
+                symbol=str(item["symbol"]),
+                bid=Decimal(str(item["bid"])),
+                ask=Decimal(str(item["ask"])),
+                timestamp=datetime.fromisoformat(str(item["timestamp"])),
+                received_at=datetime.fromisoformat(str(item["received_at"])),
+                mid=Decimal(str(item["mid"])) if item.get("mid") is not None else None,
+                source=str(item["source"]),
+                engine_received_at=(
+                    datetime.fromisoformat(str(engine_received))
+                    if engine_received is not None else None
+                ),
+            )
+            result[quote.symbol] = quote
+        backlogged_symbols = {str(row["symbol"]) for row in backlog_rows}
+        return result, backlogged_symbols
+
     def load_market_valuations(self) -> dict[str, MarketQuote]:
         """Return last-known marks for accounting only; callers must gate execution separately."""
         with self.reader() as db:
@@ -402,10 +832,32 @@ class SQLiteStore:
             ).fetchall()
             return [str(row["user_id"]) for row in rows]
 
+    def list_users_with_account_snapshots(self) -> list[str]:
+        """Return every account retained in the durable local account ledger."""
+        with self.reader() as db:
+            rows = db.execute(
+                "SELECT user_id FROM account_snapshots ORDER BY user_id"
+            ).fetchall()
+            return [str(row["user_id"]) for row in rows]
+
     def list_users_with_active_orders(self) -> list[str]:
+        """Return users with locally active orders."""
         with self.reader() as db:
             rows = db.execute(
                 "SELECT DISTINCT user_id FROM orders WHERE status IN ('open','pending') ORDER BY user_id"
+            ).fetchall()
+            return [str(row["user_id"]) for row in rows]
+
+    def list_users_with_idle_account_snapshots(self) -> list[str]:
+        """Return durable account snapshots that currently have no local active orders."""
+        with self.reader() as db:
+            rows = db.execute(
+                """SELECT a.user_id FROM account_snapshots AS a
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM orders AS o
+                       WHERE o.user_id=a.user_id AND o.status IN ('open','pending')
+                   )
+                   ORDER BY a.user_id"""
             ).fetchall()
             return [str(row["user_id"]) for row in rows]
 
@@ -416,6 +868,25 @@ class SQLiteStore:
                 (user_id,),
             ).fetchall()
             return [json.loads(row["order_json"], parse_float=Decimal) for row in rows]
+
+    def has_request_receipt(self, request_id: str) -> bool:
+        """Return whether this idempotency key has already been durably accepted."""
+        with self.reader() as db:
+            row = db.execute(
+                "SELECT 1 FROM request_receipts WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+        return row is not None
+
+    def order_intent_registration_state(self, request_id: str) -> int | None:
+        """Return 0=not registered, 1=registered, 2=rejected; None if not a local place intent."""
+        with self.reader() as db:
+            row = db.execute(
+                """SELECT order_intent_state FROM intake_queue
+                   WHERE request_id=? AND operation='place_order'""",
+                (request_id,),
+            ).fetchone()
+        return None if row is None else int(row["order_intent_state"])
 
     def accept_request(
         self,
@@ -510,6 +981,25 @@ class SQLiteStore:
                     "payload": json.loads(row["payload_json"], parse_float=Decimal),
                 })
         return claimed
+
+    def defer_intake(self, request_id: str, reason: str, retry_delay_seconds: int = 5) -> None:
+        """Release a claimed intent without consuming an attempt while its market is unavailable."""
+        from datetime import datetime, timedelta
+
+        if retry_delay_seconds < 1 or retry_delay_seconds > 3600:
+            raise ValueError("invalid_intake_retry_delay")
+        now = datetime.now(UTC)
+        retry_at = (now + timedelta(seconds=min(retry_delay_seconds, 300))).isoformat()
+        with self.transaction() as db:
+            cursor = db.execute(
+                """UPDATE intake_queue SET status='accepted',
+                   attempts=CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+                   lease_expires_at=NULL,next_attempt_at=?,last_error=?,updated_at=?
+                   WHERE request_id=? AND status='processing'""",
+                (retry_at, reason[:2000], now.isoformat(), request_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("intake_request_not_processing")
 
     def fail_intake(self, request_id: str, error: str, retry_delay_seconds: int = 5) -> str:
         from datetime import datetime, timedelta
@@ -932,6 +1422,131 @@ class SQLiteStore:
                     (str(order_id),row["user_id"]),
                 )
 
+    def rebase_outbox_account_version(
+        self,
+        *,
+        user_id: str,
+        request_id: str,
+        bootstrap: dict[str, Any],
+        now: str,
+    ) -> int:
+        """Atomically rebase all unresolved events after a confirmed version conflict."""
+        account = bootstrap.get("account")
+        remote_orders = bootstrap.get("active_orders")
+        if not isinstance(account, dict) or not isinstance(remote_orders, list):
+            raise TypeError("outbox_recovery_bootstrap_invalid")
+        with self.transaction() as db:
+            stored = db.execute(
+                """SELECT account_id,snapshot_json,account_version,local_version
+                   FROM account_snapshots WHERE user_id=?""",
+                (user_id,),
+            ).fetchone()
+            if stored is None:
+                raise ValueError("outbox_recovery_local_account_missing")
+            account_id = str(stored["account_id"])
+            local_snapshot = _load_json_object(stored["snapshot_json"])
+            local_snapshot["id"] = account_id
+            local_snapshot["account_version"] = int(stored["account_version"])
+            if str(account.get("id")) != account_id:
+                raise ValueError("outbox_recovery_account_identity_mismatch")
+
+            rows = db.execute(
+                """SELECT outbox_id,request_id,event_type,payload_json,status
+                   FROM outbox WHERE user_id=? AND status<>'delivered'
+                   ORDER BY outbox_id""",
+                (user_id,),
+            ).fetchall()
+            if not rows or str(rows[0]["request_id"]) != request_id:
+                raise ValueError("outbox_recovery_fifo_head_mismatch")
+            if rows[0]["status"] != "processing":
+                raise ValueError("outbox_recovery_head_not_processing")
+
+            events: list[dict[str, Any]] = []
+            for row in rows:
+                payload = json.loads(row["payload_json"], parse_float=Decimal)
+                if not isinstance(payload, dict):
+                    raise TypeError("outbox_recovery_payload_invalid")
+                if payload.get("request_id") != str(row["request_id"]):
+                    raise ValueError("outbox_recovery_request_identity_mismatch")
+                if str(payload.get("user_id")) != user_id:
+                    raise ValueError("outbox_recovery_user_identity_mismatch")
+                if str(payload.get("account_id")) != account_id:
+                    raise ValueError("outbox_recovery_payload_account_mismatch")
+                if row["event_type"] == "sync_liquidation":
+                    if payload.get("event_type") not in {None, "liquidation"}:
+                        raise ValueError("outbox_recovery_event_type_mismatch")
+                else:
+                    expected_rpc_type = {
+                        "sync_order": {
+                            "place_order", "close_order", "cancel_order",
+                            "modify_order", "reject_pending_order",
+                        },
+                        "sync_pending_fill": {"pending_fill"},
+                    }.get(str(row["event_type"]), set())
+                    if payload.get("event_type") not in expected_rpc_type:
+                        raise ValueError("outbox_recovery_event_type_mismatch")
+                events.append({
+                    "request_id": str(row["request_id"]),
+                    "event_type": str(row["event_type"]),
+                    "status": str(row["status"]),
+                    "payload": payload,
+                })
+
+            local_order_rows = db.execute(
+                """SELECT order_json FROM orders
+                   WHERE user_id=? AND account_id=? AND status IN ('open','pending')
+                   ORDER BY order_id""",
+                (user_id, account_id),
+            ).fetchall()
+            local_orders = [_load_json_object(row["order_json"]) for row in local_order_rows]
+            merged, rebased = rebase_account_outbox(
+                local_snapshot=local_snapshot,
+                remote_account=account,
+                remote_orders=remote_orders,
+                local_orders=local_orders,
+                events=events,
+            )
+
+            db.execute(
+                """UPDATE account_snapshots
+                   SET snapshot_json=?,account_version=?,local_version=local_version+1,updated_at=?
+                   WHERE user_id=? AND account_id=? AND account_version=?""",
+                (
+                    _json_dumps(merged),
+                    int(account["account_version"]),
+                    now,
+                    user_id,
+                    account_id,
+                    int(stored["account_version"]),
+                ),
+            )
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                raise ValueError("outbox_recovery_snapshot_update_conflict")
+
+            for event in rebased:
+                db.execute(
+                    """UPDATE outbox SET payload_json=?
+                       WHERE request_id=? AND user_id=? AND status=?""",
+                    (
+                        _json_dumps(event["payload"]),
+                        event["request_id"],
+                        user_id,
+                        event["status"],
+                    ),
+                )
+                if db.execute("SELECT changes()").fetchone()[0] != 1:
+                    raise ValueError("outbox_recovery_event_update_conflict")
+
+            db.execute(
+                """UPDATE outbox SET status='pending',lease_expires_at=NULL,
+                   next_attempt_at=?,last_error=NULL
+                   WHERE request_id=? AND user_id=? AND status='processing'""",
+                (now, request_id, user_id),
+            )
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                raise ValueError("outbox_recovery_head_release_conflict")
+            return len(rebased)
+
     def pending_outbox_count(self, user_id: str) -> int:
         with self.reader() as db:
             row = db.execute(
@@ -1062,20 +1677,42 @@ class SQLiteStore:
             ).fetchone()
             if row is None:
                 raise ValueError("local_account_snapshot_missing")
-            if row["account_id"] != account_id:
+            if row["account_id"] != account_id or str(remote_snapshot.get("id")) != account_id:
                 raise ValueError("account_identity_mismatch")
+            if (
+                isinstance(remote_account_version, bool)
+                or not isinstance(remote_account_version, int)
+                or remote_account_version < 1
+            ):
+                raise ValueError("remote_account_version_invalid")
+            if (
+                remote_snapshot.get("account_version") is not None
+                and remote_snapshot.get("account_version") != remote_account_version
+            ):
+                raise ValueError("remote_account_version_payload_mismatch")
 
             local_version = int(row["account_version"])
             if remote_account_version < local_version:
                 raise ValueError("remote_account_version_regression")
 
             local = json.loads(row["snapshot_json"], parse_float=Decimal)
-            local_balance = Decimal(str(local["balance"]))
-            remote_balance = Decimal(str(remote_snapshot["balance"]))
-            local_used = Decimal(str(local["used_margin"]))
-            remote_used = Decimal(str(remote_snapshot["used_margin"]))
-            local_pending = Decimal(str(local["pending_margin"]))
-            remote_pending = Decimal(str(remote_snapshot["pending_margin"]))
+
+            def decimal_field(snapshot: dict[str, Any], field: str) -> Decimal:
+                try:
+                    value = Decimal(str(snapshot[field]))
+                except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
+                    raise ValueError("account_snapshot_numeric_field_invalid") from exc
+                if not value.is_finite():
+                    raise ValueError("account_snapshot_numeric_field_invalid")
+                return value
+
+            local_balance = decimal_field(local, "balance")
+            remote_balance = decimal_field(remote_snapshot, "balance")
+            local_used = decimal_field(local, "used_margin")
+            remote_used = decimal_field(remote_snapshot, "used_margin")
+            local_pending = decimal_field(local, "pending_margin")
+            remote_pending = decimal_field(remote_snapshot, "pending_margin")
+            floating = decimal_field(local, "floating_pnl")
 
             if remote_account_version == local_version and remote_balance != local_balance:
                 raise ValueError("same_version_balance_conflict")
@@ -1092,15 +1729,19 @@ class SQLiteStore:
                 if key in remote_snapshot:
                     merged[key] = remote_snapshot[key]
 
-            floating = Decimal(str(local["floating_pnl"]))
-            equity = remote_balance + floating
-            free_margin = equity - local_used - local_pending
+            scale = Decimal("0.00000001")
+            equity = (remote_balance + floating).quantize(scale, rounding=ROUND_HALF_UP)
+            free_margin = (equity - local_used - local_pending).quantize(
+                scale, rounding=ROUND_HALF_UP
+            )
             merged["equity"] = equity
             merged["free_margin"] = free_margin
             merged["margin_level"] = (
                 None
                 if local_used == 0
-                else (equity / local_used * Decimal(100)).quantize(Decimal("0.00000001"))
+                else ((equity / local_used) * Decimal(100)).quantize(
+                    scale, rounding=ROUND_HALF_UP
+                )
             )
 
             if merged != local or remote_account_version != local_version:

@@ -89,6 +89,7 @@ class OrderProcessor:
         instrument = self._instrument(symbol)
         validate_size(size, instrument)
         self._validate_protection(side, stop_loss, take_profit)
+        self._validate_protection_precision(instrument, stop_loss, take_profit)
         leverage = self._leverage(snapshot)
         balance = _snapshot_decimal(snapshot, "balance")
         used_margin = _snapshot_decimal(snapshot, "used_margin")
@@ -151,6 +152,9 @@ class OrderProcessor:
         now: datetime | None = None,
         closed_symbols: set[str] | frozenset[str] = frozenset(),
         blocked_symbols: set[str] | frozenset[str] = frozenset(),
+        blocked_pending_symbols: set[str] | frozenset[str] = frozenset(),
+        replay_symbols: set[str] | frozenset[str] = frozenset(),
+        execution_symbols: set[str] | frozenset[str] | None = None,
     ) -> ProcessingResult:
         active_symbols = {order.symbol for order in orders if order.status == "open"}
         active_symbols.update(
@@ -161,7 +165,11 @@ class OrderProcessor:
             quote = quotes.get(symbol)
             if quote is None:
                 raise ValueError("required_quote_missing")
-            if symbol not in closed_symbols and symbol not in blocked_symbols:
+            if (
+                symbol not in closed_symbols
+                and symbol not in blocked_symbols
+                and symbol not in replay_symbols
+            ):
                 self._validate_quote(quote, symbol, now)
 
         balance = _snapshot_decimal(snapshot, "balance")
@@ -184,7 +192,11 @@ class OrderProcessor:
                 continue
             instrument = self._instrument(order.symbol)
             if order.status == "pending":
-                if order.symbol in blocked_symbols or order.symbol in closed_symbols:
+                if (
+                    order.symbol in blocked_symbols
+                    or order.symbol in closed_symbols
+                    or order.symbol in blocked_pending_symbols
+                ):
                     updated_orders.append(order)
                     continue
                 quote = quotes[order.symbol]
@@ -229,7 +241,14 @@ class OrderProcessor:
             )
             exit_reason = (
                 None
-                if order.symbol in closed_symbols or order.symbol in blocked_symbols
+                if (
+                    order.symbol in closed_symbols
+                    or order.symbol in blocked_symbols
+                    or (
+                        execution_symbols is not None
+                        and order.symbol not in execution_symbols
+                    )
+                )
                 else self._exit_reason(order, quote)
             )
             if exit_reason is None:
@@ -242,7 +261,9 @@ class OrderProcessor:
             )
             closed = self._replace_order(
                 order, status="closed", version=order.version + 1,
-                exit_price=exit_price, pnl=realized, margin=ZERO,
+                exit_price=exit_price, pnl=realized,
+                close_reason=exit_reason, closed_at=(now or datetime.now(UTC)).isoformat(),
+                cancel_reason=None, reject_reason=None,
             )
             balance += realized
             used_margin -= order.margin
@@ -382,12 +403,7 @@ class OrderProcessor:
             raise ValueError("terminal_order_cannot_be_modified")
         self._validate_protection(order.side, stop_loss, take_profit)
         instrument = self._instrument(order.symbol)
-        precision = Decimal(1).scaleb(-instrument.price_precision)
-        for value in (stop_loss, take_profit):
-            if value is not None and (
-                value <= ZERO or value != value.quantize(precision)
-            ):
-                raise ValueError("protection_price_invalid")
+        self._validate_protection_precision(instrument, stop_loss, take_profit)
         modified = self._replace_order(
             order, stop_loss=stop_loss, take_profit=take_profit, version=order.version + 1
         )
@@ -417,11 +433,7 @@ class OrderProcessor:
             raise ValueError("pending_price_precision_invalid")
         validate_size(new_size, instrument)
         self._validate_protection(order.side, stop_loss, take_profit)
-        for value in (stop_loss, take_profit):
-            if value is not None and (
-                value <= ZERO or value != value.quantize(precision)
-            ):
-                raise ValueError("protection_price_invalid")
+        self._validate_protection_precision(instrument, stop_loss, take_profit)
         if (
             new_size == order.size
             and new_pending_price == order.pending_price
@@ -519,6 +531,17 @@ class OrderProcessor:
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise ValueError("account_leverage_invalid")
         return value
+
+    @staticmethod
+    def _validate_protection_precision(
+        instrument: Instrument,
+        stop_loss: Decimal | None,
+        take_profit: Decimal | None,
+    ) -> None:
+        precision = Decimal(1).scaleb(-instrument.price_precision)
+        for value in (stop_loss, take_profit):
+            if value is not None and value != value.quantize(precision):
+                raise ValueError("protection_price_invalid")
 
     @staticmethod
     def _validate_protection(

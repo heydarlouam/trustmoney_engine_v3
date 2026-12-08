@@ -3,31 +3,88 @@ name: Engine CI
 on:
   push:
     branches:
-      - "**"
+      - main
+      - production-readiness
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: engine-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
+    name: Quality (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install locked package and development tools
+        run: uv sync --locked --extra dev
+      - name: Run tests
+        run: uv run --locked pytest -W default::DeprecationWarning
+      - name: Run Ruff
+        run: uv run --locked ruff check .
+      - name: Run Mypy
+        run: uv run --locked mypy src
+      - name: Smoke test local API startup
+        if: matrix.python-version == '3.11'
+        env:
+          TM_ENGINE_WORKER_TOKEN: "ci-smoke-token-with-at-least-32-characters"
+          TM_DATABASE_PATH: "./var/ci-smoke.sqlite3"
+        run: |
+          mkdir -p var
+          uv run --locked uvicorn trustmoney_engine.main:app --host 127.0.0.1 --port 8765 > /tmp/trustmoney-engine.log 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8765/health; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail http://127.0.0.1:8765/health
+          ready_status=$(curl --silent --output /tmp/trustmoney-ready.json --write-out "%{http_code}" http://127.0.0.1:8765/ready)
+          test "$ready_status" = "503"
+
+  dependency-audit:
+    name: Dependency vulnerability audit
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
-          cache: pip
-      - name: Install package and development tools
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
-      - name: Run tests
-        run: pytest
-      - name: Run Ruff
-        run: ruff check .
-      - name: Run Mypy
-        run: mypy src
+          python-version: "3.13"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Export the complete locked dependency set
+        run: uv export --locked --all-extras --no-emit-project --no-hashes --format requirements-txt --output-file /tmp/requirements-audit.txt
+      - name: Audit dependencies for known vulnerabilities
+        run: uvx --from pip-audit pip-audit --strict -r /tmp/requirements-audit.txt

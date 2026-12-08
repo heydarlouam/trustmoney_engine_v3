@@ -1,0 +1,57 @@
+name: Refresh uv lock
+
+on:
+  push:
+    branches:
+      - production-readiness
+    paths:
+      - "pyproject.toml"
+      - ".github/workflows/refresh-uv-lock.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: refresh-uv-lock-production-readiness
+  cancel-in-progress: false
+
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out production-readiness
+        uses: actions/checkout@v7
+        with:
+          ref: production-readiness
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: false
+
+      - name: Generate lockfile from pyproject.toml
+        run: uv lock
+
+      - name: Commit generated lockfile when changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          if git diff --cached --quiet; then
+            echo "uv.lock is already up to date."
+            exit 0
+          fi
+          git commit -m "build(deps): refresh uv lockfile"
+          git push origin HEAD:production-readiness
+          gh workflow run ci.yml --ref production-readiness
