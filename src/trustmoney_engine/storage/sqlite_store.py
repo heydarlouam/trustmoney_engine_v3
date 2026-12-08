@@ -990,6 +990,11 @@ class SQLiteStore:
                        WHERE earlier.user_id=q.user_id
                          AND (earlier.created_at,earlier.request_id) < (q.created_at,q.request_id)
                          AND earlier.status <> 'completed'
+                         AND NOT (
+                           earlier.operation='place_order'
+                           AND earlier.status='failed'
+                           AND earlier.order_intent_state=2
+                         )
                      )
                    ORDER BY q.created_at,q.request_id
                    LIMIT ?""",
