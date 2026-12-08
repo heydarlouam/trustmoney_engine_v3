@@ -332,8 +332,14 @@ async def main() -> None:
             unhealthy_window = price_client.protocol_events[
                 disconnected_index + 1:recovered_index
             ]
-            if any(event.get("type") == "market_state" for event in unhealthy_window):
-                raise RuntimeError("worker_emitted_market_state_while_feed_unhealthy")
+            forbidden_unhealthy_messages = {
+                "market_state", "resume_state", "replay_complete", "tick_event"
+            }
+            if any(
+                event.get("type") in forbidden_unhealthy_messages
+                for event in unhealthy_window
+            ):
+                raise RuntimeError("worker_emitted_protocol_state_while_feed_unhealthy")
 
             await wait_until(
                 lambda: any(
