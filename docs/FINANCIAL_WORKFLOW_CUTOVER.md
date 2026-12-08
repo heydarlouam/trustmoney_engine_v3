@@ -1,6 +1,6 @@
 # Supabase-Owned Financial Workflow Cutover
 
-Status: migration applied to live project; PR #12 is ready for review; PostgREST acceptance and Engine deployment remain pending.
+Status: PR #12 is merged into main and its Supabase-owned financial cutover is the active contract. Historical PostgREST acceptance is recorded in the merged PR; current release and Flutter-consumer gates are tracked in the root `PRODUCTION_MASTER_CHECKLIST.md`.
 Applied migrations:
 - `20261206112321_supabase_direct_financial_and_order_intents`
 - `20261206112802_fix_order_intent_client_request_type`
