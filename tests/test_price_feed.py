@@ -1482,3 +1482,88 @@ def test_tick_event_before_resume_state_is_rejected() -> None:
         PriceFeedPayloadError, match="tick_event_before_resume_state"
     ):
         client.handle_message(json.dumps(event))
+
+
+def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume() -> None:
+    persisted: list[int] = []
+
+    async def persist(
+        quote: MarketQuote, event_id: str, sequence: int, stream_epoch: int
+    ) -> bool:
+        persisted.append(sequence)
+        return True
+
+    now = datetime.now(UTC)
+    state = MarketState(max_age_seconds=5)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        state,
+        price_feed_token="x" * 32,
+        clock=lambda: now,
+        on_tick_event=persist,
+    )
+    assert client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    resume_state = {
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 0,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": False,
+    }
+    client.handle_message(json.dumps(resume_state))
+    assert "XAUUSD" in client._resume_state_symbols
+
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "disconnected",
+        "timestamp": now.isoformat(),
+    }))
+    assert state.market_status("XAUUSD") == "unknown"
+    assert client._resume_requested is False
+    assert client._resume_state_symbols == set()
+    assert client._replay_complete_symbols == set()
+
+    event = tick()
+    event.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "tick-during-disconnect",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+    with pytest.raises(
+        PriceFeedPayloadError, match="tick_event_while_feed_unhealthy"
+    ):
+        client.handle_message(json.dumps(event))
+    with pytest.raises(
+        PriceFeedPayloadError, match="resume_state_while_feed_unhealthy"
+    ):
+        client.handle_message(json.dumps(resume_state))
+    assert persisted == []
+
+    client.handle_message(json.dumps({
+        "type": "feed_status",
+        "feed": "subscribed",
+        "timestamp": (now + timedelta(seconds=1)).isoformat(),
+    }))
+    assert client._resume_requested is True
+    with pytest.raises(
+        PriceFeedPayloadError, match="tick_event_before_resume_state"
+    ):
+        client.handle_message(json.dumps(event))
+
+    client.handle_message(json.dumps(resume_state))
+    client.handle_message(json.dumps(event))
+    asyncio.run(client._flush_quote_callbacks())
+
+    assert persisted == [1]
+    assert client._pending_acks[-1]["sequence"] == 1
