@@ -23,7 +23,7 @@ Related documents:
 
 | Service | Runtime | Owns | Must never |
 |---|---|---|---|
-| `trustmoney-price-feed` | Cloudflare Worker + Durable Object (SQLite) | upstream BiQuote session, authoritative market state, durable per-symbol tick journal, delivery/ACK/replay | decide orders, hold user data, touch Supabase |
+| `trustmoney-price-feed` | Cloudflare Worker + Durable Object (in-memory) | upstream BiQuote session, authoritative market state, latest-price cache, bounded live delivery | persist price history, decide orders, hold user data, touch Supabase |
 | `trustmoney_engine_v3` | Python (FastAPI + SQLite) | all trading math, order lifecycle, margin, PnL, SL/TP, liquidation, account snapshots | serve prices to clients, be the order ingress for clients, mutate financial balances |
 | `trustmoney-order-worker` | Cloudflare Worker (JWT + Durable Object rate limiter) | authenticate the caller, validate an order intent, forward it to the Engine, relay the answer | hold trading state, compute financials, accept deposits/withdrawals, hold `SUPABASE_SERVICE_ROLE_KEY` |
 | Supabase | Postgres + Auth + RPC | identity, accounts, instruments, financial RPCs, durable financial history, order/liquidation sync procedures | receive prices, act as the order ingress queue |
@@ -31,7 +31,7 @@ Related documents:
 Data flow (single direction per concern):
 
 ```text
-BiQuote ──► Price Worker ──tick_event/replay──► Engine ──► SQLite (durable state)
+BiQuote ──► Price Worker ──live tick_event──► Engine ──► SQLite (durable state)
                                                 │
 Flutter ──JWT──► Order Worker ──X-Worker-Token──► Engine API
                                                 │
@@ -41,37 +41,44 @@ Flutter ──authenticated RPC──► Supabase (deposits, withdrawals, admin,
 
 ## 2. Price stream contract (v1)
 
-Binding, and verified by the cross-language conformance check (§6):
+The protocol-v1 wire format remains compatible, but the Worker is a memory-only
+live transport. Engine SQLite is the durable source cursor and acceptance
+record. The Worker does not persist price history, tick events, ACK cursors,
+latest-price snapshots, or market-state snapshots.
 
-- `GET /ws` on the Price Worker requires `Authorization: Bearer <token>`;
-  token ≥ 32 characters; missing/short configuration is HTTP 503, a wrong token
-  is HTTP 401. The Engine fails closed when `TM_PRICE_FEED_TOKEN` is shorter
-  than 32 characters.
+- `GET /ws` requires `Authorization: Bearer <token>`; token length is at
+  least 32 characters. Missing/short configuration is HTTP 503; wrong token
+  is HTTP 401.
 - First frame: `connected` with `service: "trustmoney-price-hub"`,
-  `provider: "BiQuote"`, `protocolVersion: 1`, an explicit `feed`, retained
-  `prices` and `marketStates`.
-- Delivery frames: `tick_event` (`eventId`, contiguous per-symbol `sequence`
-  starting at 1, `streamEpoch` ≥ 1, numeric bid/ask/mid, ISO-8601 timestamps
-  with timezone, `source: "BiQuote"`, `marketState: "open"`), `market_state`,
-  `feed_status`, `resume_state`, `replay_complete`, `recovery_required`,
-  `resume_required`, `ack_confirmed`, `protocol_error`.
-- Engine → Worker frames: `resume` (all seven symbols with
-  `{sequence, streamEpoch}`), `ack` (`symbol`, `sequence`, `streamEpoch`,
-  `eventId`).
-- The Worker ACKs nothing; the Engine ACKs after its own durable SQLite append.
-  Only then may the Worker prune.
-- No `tick_event`, `resume_state` or `replay_complete` is emitted while the
-  upstream feed is `connecting`, `handshaking`, `disconnected` or `error`.
-- A lost upstream session with prior tick history marks the symbol
-  `recoveryRequired: true`; the sequence stops advancing. Recovery is an
-  explicit operational action, never automatic.
-- The Engine rejects: `acknowledgedSequence > highWatermark`, a
-  `replay_complete` that does not echo the announced
-  `highWatermark`/`streamEpoch`, a cursor mismatch after a
-  `recoveryRequired: false` replay, a sequence gap, sequence reuse with a
-  different identity, and an epoch regression. `/health` reports
-  `protocolVersion`, `streamEpoch`, `recovery` and a per-symbol `journal`
-  snapshot.
+  `provider: "BiQuote"`, `protocolVersion: 1`, explicit `feed`, in-memory
+  latest prices and market states.
+- Live delivery: `tick_event` with `eventId`, contiguous per-symbol
+  `sequence`, `streamEpoch`, numeric bid/ask/mid, timezone-aware timestamps,
+  `source: "BiQuote"`, and `marketState: "open"`.
+- Engine → Worker: `resume` (all seven symbols with
+  `{sequence, streamEpoch}`) and `ack` (symbol, sequence, epoch, event ID).
+- On resume, Worker chooses an epoch greater than the Engine's reported epoch,
+  rebases its in-memory sequence to the Engine's committed cursor, and sends
+  `resume_state` plus `replay_complete` with an empty replay window:
+  `acknowledgedSequence = highWatermark = engineSequence`, and
+  `earliestRetainedSequence = highWatermark + 1`.
+- Engine sends ACK only after its SQLite transaction durably appends the tick.
+  Worker validates the ACK in memory; no ACK cursor is persisted.
+- Worker keeps at most one unacknowledged tick per symbol. Newer ticks are
+  coalesced to the latest quote in memory and sent after the matching ACK.
+- Only one authoritative Engine WebSocket session is supported. A new
+  authenticated session replaces the previous one.
+- There is no Worker-side replay history. After Engine reconnect or Worker
+  restart, the Engine sends its durable cursor again and Worker rebases from
+  that committed position. Worker sends fresh quotes only; Engine remains
+  not-ready until all seven symbols are fresh.
+- No price data or price history is written to Supabase or Durable Object
+  storage. The Worker keeps only volatile in-memory state.
+
+The Engine rejects invalid handshake identity, malformed prices, sequence gaps,
+sequence reuse with changed payload, epoch regression, ACK-before-persistence,
+and mismatched resume/replay watermarks. The Engine's own SQLite cursor remains
+the authority for durable delivery progress.
 
 ## 3. Order path contract
 
@@ -163,17 +170,19 @@ repository alone cannot: a field one side renames.
 
 ### 7.3 Integration (staging, one host per Engine)
 
-1. Worker `/health` shows `protocolVersion: 1`, seven symbols, `feed` healthy and
-   `journal[s].recoveryReason = null`.
+1. Worker `/health` returns HTTP 200 with `deliveryMode: "memory_only"`,
+   healthy feed status, and seven fresh symbols.
 2. Engine `/ready` reaches `ready: true` with `protocol_ready: true`.
-3. `highWatermark == acknowledgedSequence` on open symbols within seconds.
-4. Engine restart: resume from SQLite cursors, replay of the retained window, no
-   gap error and no duplicate order effect.
-5. Worker redeploy: epoch increments, sequences continue, no recovery, Engine
-   re-resumes.
-6. Controlled upstream disconnect: `feed_status` invalidates all seven symbols,
-   no protocol frame is emitted while unhealthy, reconnect re-establishes states,
-   `recovery_required` blocks the symbols until the recovery drill.
+3. Each symbol's `resume_state` watermark equals the Engine's durable SQLite
+   cursor; `replay_complete` echoes the same watermark and epoch.
+4. Engine restart: resume from SQLite cursors and receive fresh ticks without
+   sequence/epoch errors or duplicate order effects.
+5. Worker restart/redeploy: in-memory cache rebuilds from BiQuote; the Engine
+   re-resumes from its durable cursor and stays not-ready until fresh prices
+   arrive for all seven symbols.
+6. Controlled upstream disconnect: `feed_status` invalidates all seven
+   symbols; no live tick is emitted while unhealthy; reconnect restores
+   readiness only after fresh quotes.
 7. Order path: `curl` the Order Worker for each operation, including insufficient
    margin, closed symbol, duplicate `request_id`, wrong payload under the same
    id, and an Engine timeout (`502`, `outcome=unknown`).
