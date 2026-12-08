@@ -19,7 +19,7 @@ Supabase is the authorization boundary. Flutter visibility controls are not auth
 - `20261206083221_deputy_read_only_request_guard`: blocks Deputy deposit/withdrawal requests and prevents Deputy trading eligibility through Engine bootstrap.
 - `20261206143317_admin_deputy_management_read_access`: adds global management SELECT policies for profiles, trading accounts, orders, balance history, and financial/order/liquidation event history.
 
-The live project reports 33 registered migrations. The repository tracks 17 applied migration SQL sources; 16 original historical sources remain missing. Do not reconstruct those historical files.
+The live project reports 33 registered migrations. The repository tracks 17 migration SQL files; 16 original historical sources remain missing. One tracked migration filename differs from the live registry (`20261205121420` live versus `20261205115000` in the repository). Do not apply or rename it until provenance is confirmed, and do not reconstruct the missing historical files.
 
 ## Read-only management enforcement
 
