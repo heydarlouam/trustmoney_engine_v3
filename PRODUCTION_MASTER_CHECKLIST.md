@@ -441,7 +441,7 @@
 - Worker sequence/epoch و event identity در SQLite به‌صورت durable نگهداری می‌شوند؛ duplicate دقیق ACK مجدد می‌گیرد و conflict/gap به recovery می‌رود.
 - Tick و source cursor در یک transaction ثبت می‌شوند؛ ACK فقط پس از موفقیت persistence صادر می‌شود.
 - هر نماد قبل از Tick به resume_state نیاز دارد؛ replay_complete فقط وقتی recovery را پاک می‌کند که streamEpoch و highWatermark با cursor پایدار SQLite برابر باشند.
-- `feed_status` در Engine پشتیبانی می‌شود؛ وضعیت upstream ناسالم همه بازارها را unknown می‌کند. در این دور، resume/replay authorization قبلی در لحظه قطع Feed باطل شد، resume تا healthy شدن Feed متوقف شد و `resume_state`، `replay_complete` و `tick_event` در بازه ناسالم رد می‌شوند. تست‌های regression برای outage و handshake اولیه اضافه شدند. مستندات Engine الزام Worker برای broadcast transition و توقف stale-sweep هنگام upstream disconnect را ثبت می‌کنند.
+- `feed_status` در Engine پشتیبانی می‌شود؛ وضعیت upstream ناسالم همه بازارها را unknown می‌کند. در این دور، resume/replay authorization قبلی در لحظه قطع Feed باطل شد، resume تا healthy شدن Feed متوقف شد و `resume_state`، `replay_complete` و `tick_event` در بازه ناسالم رد می‌شوند. handshake نسخه 1 باید feed status صریح داشته باشد؛ feed_status ناقص/بدون timestamp نیز fail-closed است. تست‌های regression برای outage، malformed status و handshake اولیه اضافه شدند. مستندات Engine الزام Worker برای broadcast transition و توقف stale-sweep هنگام upstream disconnect را ثبت می‌کنند.
 - Readiness به وضعیت feed و بازارها وابسته است؛ یک نماد باز و تازه می‌تواند سرویس را آماده نگه دارد، درحالی‌که نمادهای دیگر مستقل recovery می‌شوند؛ اگر همه بازارها صریحاً بسته باشند سرویس در حالت امن آماده است.
 
 #### Trading و Liquidation
