@@ -534,30 +534,27 @@ class PriceFeedClient:
             return False
         if message_type == "feed_status":
             feed_status = payload.get("feed")
-            if feed_status not in {
+            allowed_feed_statuses = {
                 "live", "subscribed", "connecting", "handshaking",
                 "disconnected", "error",
-            }:
+            }
+            if feed_status not in allowed_feed_statuses:
+                if self._require_protocol_v1:
+                    self._invalidate_feed_authorization("error")
+                    raise PriceFeedPayloadError("feed_status_invalid")
                 logger.warning("price_feed_drop_invalid_feed_status")
                 return False
             try:
                 _timestamp(payload.get("timestamp"), "timestamp")
             except PriceFeedPayloadError:
+                if self._require_protocol_v1:
+                    self._invalidate_feed_authorization("error")
+                    raise PriceFeedPayloadError("feed_status_timestamp_invalid")
                 logger.warning("price_feed_drop_invalid_feed_status_timestamp")
                 return False
             self._feed_status = feed_status
             if feed_status not in {"live", "subscribed"}:
-                self._feed_discontinuity_seen = True
-                self._resume_requested = False
-                self._resume_state_symbols.clear()
-                self._resume_high_watermarks.clear()
-                self._resume_stream_epochs.clear()
-                self._resume_recovery_reasons.clear()
-                self._replay_complete_symbols.clear()
-                self._recovery_pending_symbols.clear()
-                self.state.mark_all_unknown()
-                for symbol in SUPPORTED_SYMBOLS:
-                    self._dispatch_market_state_callback(symbol, "unknown")
+                self._invalidate_feed_authorization(feed_status)
             elif self._feed_discontinuity_seen:
                 self._feed_discontinuity_seen = False
                 self._resume_requested = True
@@ -711,6 +708,20 @@ class PriceFeedClient:
         result = self._on_market_state(symbol, status)
         if result is not None:
             self._pending_callbacks.append(result)
+
+    def _invalidate_feed_authorization(self, status: str) -> None:
+        self._feed_status = status
+        self._feed_discontinuity_seen = True
+        self._resume_requested = False
+        self._resume_state_symbols.clear()
+        self._resume_high_watermarks.clear()
+        self._resume_stream_epochs.clear()
+        self._resume_recovery_reasons.clear()
+        self._replay_complete_symbols.clear()
+        self._recovery_pending_symbols.clear()
+        self.state.mark_all_unknown()
+        for symbol in SUPPORTED_SYMBOLS:
+            self._dispatch_market_state_callback(symbol, "unknown")
 
     @staticmethod
     def _close_pending_callbacks(callbacks: list[Awaitable[object]]) -> None:
