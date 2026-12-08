@@ -1,6 +1,6 @@
 # Engine Price Feed Protocol v1
 
-Status: Engine-side protocol-v1 client and durable source-cursor integration implemented on `feat/engine-price-feed-protocol-v1`. CI and cross-service acceptance are pending. This branch is stacked on Draft PR #29 and must not be merged independently of that Engine Tick journal.
+Status: Engine-side protocol-v1 client and durable source-cursor integration have been ported to `integration/engine-refactor` from Draft PR #30, based on the integrated `production-readiness` Engine baseline. Final tests and live cross-service acceptance are pending.
 
 ## 1. Connection and authentication
 
@@ -39,7 +39,7 @@ The ACK boundary is durable Engine SQLite append, not completion of trading eval
 - The Engine tracks `resume_state` for all seven symbols.
 - Each symbol must reach either `replay_complete` or an explicit `recovery_required` state before the protocol handshake is considered resolved.
 - `resume_required` invalidates the previous resume/replay completion set and sends the current durable source cursors again.
-- A symbol reported `recovery_required` is persisted in the Engine's existing local recovery marker and remains blocked. No automatic clear is performed by reconnect, market-open state, or latest quote.
+- A symbol reported `recovery_required` is persisted in the Engine's existing local recovery marker and remains blocked. Reconnect, market-open state, or a latest quote cannot clear it; only `replay_complete` with `recoveryRequired: false` invokes the explicit local recovery handoff. If the Worker reports a remaining gap, the Engine persists terminal recovery and keeps that symbol blocked.
 - Other symbols remain independently eligible after their own replay/recovery state is resolved. A symbol with an unprovable gap is not treated as healthy merely because other symbols are ready.
 - Market readiness waits for the protocol handshake and the per-symbol resume/replay result, in addition to the existing market-state and fresh-quote checks.
 
@@ -52,6 +52,7 @@ If the symbol is already locally `RECOVERY_REQUIRED`, retained Worker events may
 ## 6. Verification and deployment boundary
 
 - Engine unit tests cover protocol parsing, authenticated-version handshake behavior, resume cursor construction, ACK-after-callback ordering, source sequence continuity, stream epoch progression, duplicate delivery, changed-payload rejection, SQLite restart persistence, and durable replay append while a symbol is recovery-blocked.
+- Tests for protocol parsing, durable cursor/ACK, replay, recovery handoff, and failure-to-ACK behavior have been added to the final test suite; they have intentionally not been run yet.
 - CI evidence: pending.
 - Worker protocol implementation is in Price Worker Draft PR #4. It has not been merged or deployed.
 - Live Cloudflare Durable Object tests are still required; Node SQLite tests are not represented as a live Durable Object acceptance.
