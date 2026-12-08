@@ -301,6 +301,9 @@ class PriceFeedClient:
                 "live", "subscribed", "connecting", "handshaking",
                 "disconnected", "error",
             }
+            if self._require_protocol_v1 and feed_status not in allowed_feed_statuses:
+                logger.error("price_feed_protocol_v1_handshake_feed_status_required")
+                return False
             if feed_status is not None and feed_status not in allowed_feed_statuses:
                 logger.warning("price_feed_drop_invalid_handshake_feed_status")
                 return False
