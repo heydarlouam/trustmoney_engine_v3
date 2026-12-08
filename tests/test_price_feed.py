@@ -1409,3 +1409,46 @@ def test_tick_event_is_not_acked_when_durable_append_is_not_confirmed() -> None:
         asyncio.run(client._flush_quote_callbacks())
 
     assert client._pending_acks == []
+
+
+
+def test_replay_complete_is_rejected_when_durable_source_cursor_is_behind() -> None:
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        source_cursors=lambda: {
+            "XAUUSD": {"sequence": 4, "streamEpoch": 2},
+        },
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "acknowledgedSequence": 4,
+        "highWatermark": 5,
+        "earliestRetainedSequence": 5,
+        "streamEpoch": 2,
+        "recoveryRequired": False,
+    }))
+
+    with pytest.raises(
+        PriceFeedPayloadError, match="replay_complete_source_cursor_mismatch"
+    ):
+        client.handle_message(json.dumps({
+            "type": "replay_complete",
+            "protocolVersion": 1,
+            "symbol": "XAUUSD",
+            "highWatermark": 5,
+            "streamEpoch": 2,
+            "recoveryRequired": False,
+        }))
+
+    assert "XAUUSD" not in client._replay_complete_symbols
