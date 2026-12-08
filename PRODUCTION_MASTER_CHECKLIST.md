@@ -291,3 +291,39 @@
 4. Flutter repository هنوز در دسترسی GitHub موجود نیست.
 5. تست‌های نهایی تمام مخازن و تست‌های E2E طبق تصمیم پروژه فقط در مرحله پایانی اجرا می‌شوند.
 
+
+
+---
+
+## 12. ممیزی عمیق فایل‌به‌فایل شاخه‌ها — در حال انجام
+
+**محدوده جاری طبق دستور کاربر:** فقط مخزن `trustmoney_engine_v3`. بررسی Flutter و مخزن Order Worker متوقف است. کد Engine مربوط به دریافت و پردازش Price Feed داخل همین مخزن همچنان در محدوده است؛ کد خارجی Worker در این مرحله بررسی/تغییر نمی‌شود.
+
+**شاخه هدف:** `integration/engine-refactor`  
+**SHA مبنای این دور ممیزی:** `8b7550e50f9ff03d2a4c321ab7727544c4ad6d68`  
+**وضعیت:** ممیزی اولیه همه ۳۲ شاخه انجام شده؛ ممیزی محتوایی پوشه‌ها و فایل‌های کاندید هنوز ادامه دارد. هیچ تستی اجرا نشده است.
+
+### یافته‌های تأییدشده در دور اول مقایسه محتوا
+
+| پوشه / فایل | شاخه مقایسه‌شده | یافته واقعی در محتوا | تصمیم فعلی |
+|---|---|---|---|
+| `src/trustmoney_engine/api/app.py` و `storage/sqlite_store.py` | `fix/order-intent-replay-idempotency` | نسخه شاخه قدیمی‌تر است؛ تست منفرد replay در آن با مجموعه دقیق‌تر تست‌های replay، ثبت مجدد Intent، هم‌زمانی retry و تفکیک شناسه‌های مستقل در شاخه هدف جایگزین شده است | کد شاخه هدف حفظ شود؛ انتقال مجدد انجام نشود |
+| `marketdata/price_feed.py` | `work/market-state-worker-compat`، `work/phase-3-market-state-contract`، `work/phase-3-engine-resilience` | نسخه‌های قدیمی فاقد بخش‌هایی از parser پروتکل، اعتبارسنجی پیام، source cursor، persist-before-ACK، callbackهای recovery و مدیریت کامل پیام‌های replay هستند | نسخه شاخه هدف کامل‌تر است؛ انتقال از این شاخه‌ها انجام نشود |
+| `marketdata/state.py` | `work/market-state-worker-compat`، `work/phase-3-market-state-contract` | نسخه قرارداد phase-3 با شاخه هدف هم‌خوان است؛ شاخه سازگاری قدیمی‌تر بخشی از بازیابی/restore را با API قدیمی‌تری پیاده می‌کند | نسخه شاخه هدف حفظ شود |
+| `trading/market_loop.py` | سه شاخه phase-3 بالا | نسخه‌های قدیمی فاقد مسیرهای کامل per-symbol recovery، symbol lane مستقل، coherent account pass، replay handoff و metricهای جدید هستند | نسخه شاخه هدف کامل‌تر است؛ انتقال نشود |
+| `trading/processor.py` | سه شاخه phase-3 بالا | نسخه شاخه هدف اعتبارسنجی مشترک precision برای Protection را اضافه دارد و منطق پردازش بازار بسته/لیکوییدیشن را کامل‌تر نگه می‌دارد | نسخه شاخه هدف حفظ شود |
+| `trading/outbox.py`، `trading/outbox_recovery.py` و `storage/sqlite_store.py` | `feature/atomic-liquidation-outbox-recovery` | شاخه قدیمی فاقد ماژول مستقل `outbox_recovery.py` است؛ پیاده‌سازی فعلی در شاخه هدف شامل مسیر بازیابی و هماهنگی SQLite است | نسخه شاخه هدف حفظ شود؛ شاخه قدیمی کاندید انتقال نیست |
+| `supabase/snapshots/live_schema.sql` | `automation/supabase-schema-snapshot` | فایل یکتا با ۱۰٬۱۸۱ خط است. اسکن کامل متن هیچ دستور `COPY` یا `INSERT INTO` نشان نداد؛ اما شامل Schemaهای مدیریت‌شده `auth`، `storage` و `vault`، مجوزها، Triggerها و تعریف RPCهای قدیمی مالی Engine نیز هست | فعلاً به کد فعال منتقل یا روی دیتابیس اعمال نشود؛ به‌عنوان Snapshot مرجع نیازمند بازبینی امنیتی/دامنه‌ای مستقل است |
+| `README.md` و `docs/FINANCIAL_WORKFLOW_CUTOVER.md` | `main` در برابر شاخه هدف | پنج commit جلوتر main صرفاً مستنداتی‌اند. متن main در فایل Cutover چند عبارت تاریخی متناقض دارد؛ نسخه شاخه هدف شرح معماری، شواهد و Gateهای باقی‌مانده کامل‌تری دارد | محتوای فعلی شاخه هدف حفظ شود؛ commitهای مستنداتی main عیناً cherry-pick نشوند |
+
+### شاخه‌هایی که در این دور هنوز ممیزی محتوایی‌شان کامل نشده است
+
+- نسخه‌های مختلف CI و RLS: `ci/admin-deputy-rls-postgrest-verification`، `ci/isolated-admin-deputy-rls`
+- نسخه‌های مختلف Admin/Deputy و Security: `work/admin-deputy-access-audit`، `work/admin-deputy-access-audit-v2`، `work/admin-deputy-read-only`، `work/admin-deputy-security-audit`، `security/admin-deputy-global-read-audit`
+- اسناد زنده Supabase و نسخه‌های قدیمی Roadmap: `docs/live-supabase-engine-contract-audit`، `work/docs-final-verification`، `work/docs-sync-current-state`، `work/auth-advisory-status`
+- Backup و عملیات: `ops/production-backup-before-admin-deputy-migration`، `ops/public-repo-encrypted-backup`
+- Supabase schema/financial history و smoke scripts: `work/supabase-schema-sync`، `work/remove-engine-financial-workflow`، `work/financial-http-acceptance`، `work/order-http-lifecycle-coverage`
+- بازبینی دقیق نسخه‌های کاندید در `automation/supabase-schema-snapshot` شامل `database.types.ts` و metadata snapshot
+- تطبیق نهایی همه فایل‌های شاخه‌های اصلی با درخت کامل شاخه هدف و ثبت فایل‌های حذف‌شده/اضافه‌شده
+
+**قانون ادامه:** اختلاف SHA یا تعداد commit به‌تنهایی معیار انتخاب نیست. برای هر فایل کاندید باید محتوای واقعی، وابستگی‌ها، قراردادهای مصرف‌کننده و اثر آن بر معماری فعلی بررسی شود. فقط بعد از این بررسی می‌توان فایل را منتقل یا رد کرد. تست‌ها همچنان فقط در مرحله نهایی اجرا می‌شوند.
