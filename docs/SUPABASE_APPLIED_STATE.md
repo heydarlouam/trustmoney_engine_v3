@@ -84,6 +84,8 @@ Instrument configuration is currently duplicated as static Engine configuration.
 
 The `ensure_rls` DDL event trigger is enabled. It automatically enables RLS on newly created tables in `public`.
 
+The read-only Supabase security issues scan was rechecked on 2026-12-08: status `complete`, with zero warning/critical findings. No Auth configuration was changed during this audit.
+
 ## Current RPC ownership
 
 ### Authenticated user / management RPCs
