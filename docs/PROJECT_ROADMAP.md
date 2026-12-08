@@ -5,7 +5,7 @@ Repository: `heydarlouam/trustmoney_engine_v3`
 Active review branch: `work/phase-3-market-state-contract` (base `main`)  
 Operating target: **Single Engine instance**
 
-This document is the current project dashboard. Update the status and evidence here whenever a meaningful implementation phase is completed. Historical implementation details remain in `docs/IMPLEMENTATION_STATUS.md` and the focused design documents.
+> **Historical roadmap:** وضعیت جاری، اولویت‌ها، موانع و پذیرش نهایی فقط در [`PRODUCTION_MASTER_CHECKLIST.md`](../PRODUCTION_MASTER_CHECKLIST.md) در ریشه مخزن ثبت می‌شود. این فایل برای جزئیات و شواهد تاریخی نگهداری شده و مرجع مستقل وضعیت جاری نیست.
 
 ## 1. Product goal
 
