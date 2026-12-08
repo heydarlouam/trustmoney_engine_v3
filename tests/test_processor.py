@@ -87,6 +87,9 @@ def test_stop_loss_has_precedence_over_take_profit(
     assert result.orders[0].status == "closed"
     assert result.transitions[0].reason == "stop_loss"
     assert result.orders[0].exit_price == D(2004)
+    assert result.orders[0].margin == order.margin
+    assert result.orders[0].close_reason == "stop_loss"
+    assert result.orders[0].closed_at is not None
 
 
 def test_open_position_floating_pnl_uses_close_side_quote(
@@ -438,3 +441,24 @@ def test_liquidation_uses_retained_quote_for_closed_market(
     assert result.orders[0].exit_price == D(1990)
     assert result.orders[0].close_reason == "liquidation"
     assert result.account_snapshot["liquidation_status"] == "liquidated"
+
+
+
+def test_new_order_protection_prices_must_match_instrument_precision(
+    processor: OrderProcessor, now: datetime
+) -> None:
+    with pytest.raises(ValueError, match="protection_price_invalid"):
+        processor.place_order(
+            request_id="req-precision",
+            user_id="u1",
+            account_id="a1",
+            snapshot=account(),
+            symbol="XAUUSD",
+            side="buy",
+            order_type="market",
+            size=D("0.10"),
+            quote=quote(now),
+            now=now,
+            stop_loss=D("1999.999"),
+            take_profit=D("2010.00"),
+        )
