@@ -82,7 +82,7 @@
 | I1 | انتقال اتصال احراز هویت‌شده Engine به WebSocket Worker به شاخه یکپارچه‌سازی | [x] | PR #30 و شاخه وابسته؛ هنوز پذیرش زنده نشده |
 | I2 | ذخیره اتمیک Tick و Source Cursor در SQLite | [x] | هیچ ACK قبل از Commit پایدار صادر نشود |
 | I3 | مدیریت Duplicate، Event ID متناقض، Sequence Gap و Epoch Change | [x] | Fail Closed و جلوگیری از اثر تکراری |
-| I4 | تکمیل Replay تا High Watermark و تحویل بدون شکاف به Live | [ ] | ترتیب و عدم فقدان Tick |
+| I4 | تکمیل Engine-side Replay تا High Watermark و تحویل بدون شکاف به Live | [~] | کد Engine منتقل و cursor boundary اعتبارسنجی شده؛ Worker PR #4 و پذیرش زنده هنوز باز است |
 | I5 | تکمیل Recovery Pending و Recovery Clear فقط پس از replay_complete معتبر Worker | [x] | reconnect یا آخرین قیمت به‌تنهایی Recovery را پاک نکند |
 | I6 | پذیرش مشترک Durable Object و Engine شامل Restart، قطع ACK، Replay و Retention Gap | [ ] | گزارش E2E با شواهد هر دو سرویس |
 | I7 | اثبات آمادگی هفت نماد در زمان باز بودن بازار | [ ] | هر هفت نماد Fresh و Ready؛ پنجره و مدت Soak در برنامه پذیرش نهایی تعیین شود |
@@ -250,7 +250,7 @@
 | `work/admin-deputy-security-audit` | ممیزی امنیتی اولیه Admin/Deputy؛ PR #13 | توسط PR #22 جایگزین شده |
 | `security/admin-deputy-global-read-audit` | ممیزی Global Read برای Deputy؛ PR #22 | در main ادغام شده؛ انتقال مجدد لازم نیست |
 | `work/docs-final-verification` | تکمیل شواهد و مستندات قدیمی | تاریخی؛ مرجع وضعیت جاری نیست |
-| `docs/live-supabase-engine-contract-audit` | ممیزی مستندات قرارداد زنده Supabase؛ PR #23 باز | فقط اسناد منتخب پس از تطبیق وارد می‌شوند؛ PR باز باقی بماند |
+| `docs/live-supabase-engine-contract-audit` | ممیزی مستندات قرارداد زنده Supabase؛ PR #23 باز | اسناد منتخب مالی، Schema، Contract، Security، Backup و GitHub Sync به integration منتقل شدند؛ PR باز و مستقل باقی بماند |
 | `automation/supabase-schema-snapshot` | Snapshot زنده Schema؛ PR #31 باز | جداگانه بازبینی شود؛ بدون Merge یا اعمال DDL |
  
 ### نتیجه انتخاب نسخه‌ها به تفکیک حوزه
@@ -271,11 +271,14 @@
 - شاخه `integration/engine-refactor` از `production-readiness` ساخته شد.
 - کد پروتکل v1، Source Cursor، Replay/ACK و تست‌های متناظر از PR #30 به‌صورت انتخابی منتقل شدند.
 - مسیر Recovery اصلاح شد: فقط `replay_complete` با `recoveryRequired: false` می‌تواند Recovery محلی را از طریق callback صریح پاک کند.
-- ACK فقط وقتی صف می‌شود که callback ذخیره پایدار صریحاً `True` برگرداند.
+- ACK فقط وقتی صف می‌شود که callback ذخیره پایدار صریحاً `True` برگرداند؛ Tick قبل از `resume_state` نماد پذیرفته نمی‌شود.
+- `replay_complete` فقط وقتی recovery را پاک می‌کند که cursor پایدار SQLite دقیقاً به `highWatermark` Worker رسیده باشد؛ mismatch باعث fail-closed می‌شود.
 - قرارداد بسته‌شدن خودکار SL/TP با RPC Supabase هم‌راستا شد: Margin اصلی حفظ، `close_reason` و `closed_at` ثبت می‌شوند.
 - Liquidation حساب در Equity غیرمثبت بر اجرای SL/TP و Pending نمادمحور اولویت دارد؛ اگر Quote لازم برای Liquidation در دسترس نباشد، اجرای معاملاتی متوقف و حساب برای تصمیم منسجم بعدی نگه داشته می‌شود.
 - اعتبارسنجی Precision قیمت‌های SL/TP در ایجاد سفارش و Protection Modification یکسان شد.
+- اسناد زنده Supabase از PR #23 به‌صورت انتخابی منتقل شدند؛ گزارش 33 Migration، 17 SQL source و 16 source تاریخی مفقود به‌عنوان آخرین inventory شناخته‌شده ثبت شد. PR #24 account-version recovery gap را بسته و در قرارداد Supabase منعکس شد.
 - تست‌های Regression متناظر اضافه/اصلاح شدند، اما عمداً اجرا نشده‌اند.
+- آخرین commit شاخه در زمان این ثبت: `0756974c2171d7daeefb767ddda4a1b07977d1c6`؛ تست یا CI روی این تغییرات اجرا نشده است.
 
 ### مواردی که هنوز انتقال یا تأیید نشده‌اند
 
