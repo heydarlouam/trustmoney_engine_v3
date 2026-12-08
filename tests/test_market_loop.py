@@ -999,7 +999,7 @@ def test_symbol_lane_executes_its_own_sl_tp_without_processing_other_symbol_orde
     assert xau_status == "closed"
 
 
-def test_incoherent_account_defers_liquidation_and_pending_fill_but_processes_healthy_sl(
+def test_symbol_lane_defers_execution_until_account_wide_liquidation(
     tmp_path: Path,
 ) -> None:
     account = _snapshot()
@@ -1050,7 +1050,7 @@ def test_incoherent_account_defers_liquidation_and_pending_fill_but_processes_he
     assert state.update(xau_quote, local_received_at=now)
     assert state.update(btc_quote, local_received_at=now)
 
-    result = asyncio.run(
+    symbol_result = asyncio.run(
         market_processor.process_snapshot(
             state.snapshot(),
             now=now,
@@ -1059,15 +1059,33 @@ def test_incoherent_account_defers_liquidation_and_pending_fill_but_processes_he
         )
     )
 
-    assert result["committed_transitions"] == 1
-    active = {item["id"]: item for item in store.list_active_orders("u1")}
-    assert set(active) == {"btc-order", "pending-xau"}
-    assert active["btc-order"]["status"] == "open"
-    assert active["pending-xau"]["status"] == "pending"
-    updated = store.load_account("u1")
-    assert updated is not None
-    assert updated["liquidation_status"] == "active"
-    assert updated["balance"] == "-10.00000000"
+    assert symbol_result["committed_transitions"] == 0
+    assert {item["id"] for item in store.list_active_orders("u1")} == {
+        "o1", "btc-order", "pending-xau"
+    }
+    assert store.load_account("u1") == account
+
+    coherent_result = asyncio.run(
+        market_processor.process_snapshot(
+            state.snapshot(),
+            now=now,
+            market_states={"XAUUSD": "open", "BTCUSD": "open"},
+        )
+    )
+
+    assert coherent_result["committed_transitions"] == 1
+    assert store.list_active_orders("u1") == []
+    liquidated = store.load_account("u1")
+    assert liquidated is not None
+    assert liquidated["liquidation_status"] == "liquidated"
+    assert liquidated["equity"] == "-10.00000000"
+    with store.reader() as db:
+        events = db.execute(
+            "SELECT event_type,status FROM outbox"
+        ).fetchall()
+    assert [(row["event_type"], row["status"]) for row in events] == [
+        ("sync_liquidation", "pending")
+    ]
 
 def test_symbol_worker_replays_durable_ticks_in_exact_per_symbol_order(
     tmp_path: Path, monkeypatch: Any
