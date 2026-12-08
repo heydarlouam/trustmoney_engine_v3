@@ -409,14 +409,27 @@ class PriceFeedClient:
             replay_symbol = payload.get("symbol")
             if not isinstance(replay_symbol, str) or replay_symbol not in SUPPORTED_SYMBOLS:
                 raise PriceFeedPayloadError("replay_complete_symbol_invalid")
-            _integer(payload.get("highWatermark"), "replay_high_watermark")
-            if not isinstance(payload.get("recoveryRequired"), bool):
+            high_watermark = _integer(
+                payload.get("highWatermark"), "replay_high_watermark"
+            )
+            _integer(payload.get("streamEpoch"), "replay_stream_epoch")
+            recovery_required = payload.get("recoveryRequired")
+            if not isinstance(recovery_required, bool):
                 raise PriceFeedPayloadError("replay_recovery_state_invalid")
             if replay_symbol not in self._resume_state_symbols:
                 raise PriceFeedPayloadError("replay_complete_before_resume_state")
+            if not recovery_required:
+                source_cursor = self._source_cursors().get(replay_symbol)
+                if (
+                    not isinstance(source_cursor, dict)
+                    or source_cursor.get("sequence") != high_watermark
+                ):
+                    raise PriceFeedPayloadError(
+                        "replay_complete_source_cursor_mismatch"
+                    )
             self._replay_complete_symbols.add(replay_symbol)
             self._recovery_pending_symbols.pop(replay_symbol, None)
-            if payload.get("recoveryRequired") is True:
+            if recovery_required:
                 reason = self._resume_recovery_reasons.get(
                     replay_symbol, "worker_reported_recovery_required"
                 )
