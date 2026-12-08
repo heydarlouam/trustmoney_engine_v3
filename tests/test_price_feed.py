@@ -1606,3 +1606,20 @@ def test_unhealthy_handshake_defers_resume_until_feed_subscribed() -> None:
         "timestamp": (now + timedelta(seconds=1)).isoformat(),
     }))
     assert client._resume_requested is True
+
+
+def test_protocol_v1_handshake_requires_explicit_feed_status() -> None:
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(max_age_seconds=5),
+        price_feed_token="x" * 32,
+    )
+    assert not client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+    }))
+    assert not client.is_handshaken
+    assert client._feed_status is None
+    assert client._resume_requested is False
