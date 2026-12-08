@@ -6,6 +6,8 @@ Region: `ap-southeast-2` · PostgreSQL `17.12` · Status: `ACTIVE_HEALTHY`
 
 This document records the live database catalog, not an inferred state from repository documentation or migration files. Inspection was read-only; no schema, migration history, or production rows were changed.
 
+Migration registry and generated public TypeScript types were revalidated read-only on 2026-12-08. The remaining catalog counts and row inventory below are the last full audit from 2026-12-06.
+
 ## Live inventory
 
 | Object | Live count / state |
@@ -151,7 +153,7 @@ Live `list_migrations` verification returned **33 registered migrations**. The r
 18. `20261205082523_support_pending_order_rejection_transition_v1`
 19. `20261205082554_allow_rejected_pending_order_receipt_v1`
 20. `20261205102112_financial_event_exhausted_lease_recovery_v1`
-21. `20261205115000_withdrawal_review_policy_v2`
+21. `20261205121420_withdrawal_review_policy_v2`
 22. `20261205201456_fix_financial_completion_request_id_v1`
 23. `20261205201740_fix_financial_completion_remaining_request_id_v1`
 24. `20261205202039_allow_pending_order_size_modification_v1`
