@@ -17,7 +17,7 @@ The live database catalog currently contains:
 
 No deployed Edge Functions, Storage buckets or Realtime-published tables were found. The \`ensure_rls\` event trigger is enabled.
 
-Live Supabase has **33 registered migrations**. The main repository tracks **17 applied migration SQL files**; **16 original historical SQL sources remain missing**. The missing SQL must not be guessed or reconstructed as if it were original history.
+Live Supabase has **33 registered migrations**. The repository tracks **17 migration SQL files**; **16 original historical SQL sources remain missing**. One tracked migration filename differs from the live registry (`20261205121420` live versus `20261205115000` in the repository). Do not apply or rename it until provenance is confirmed. Missing SQL must not be guessed or reconstructed as original history.
 
 ## Files currently tracked
 
@@ -47,6 +47,6 @@ The workflow must not write to the live database. Review every generated PR befo
 
 ## Migration-history gap
 
-The live project reports 33 migration versions. The repository contains 17 applied SQL source files. Sixteen original historical SQL sources remain absent. The snapshot can preserve the current schema but cannot recover the exact historical SQL.
+The live project reports 33 migration versions. The repository contains 17 migration SQL files, one of which has a version-prefix mismatch against the live registry. Sixteen original historical SQL sources remain absent. The snapshot can preserve the current schema but cannot recover the exact historical SQL.
 
 Do not delete or rewrite live migration history. If exact source recovery is impossible, create a clearly labelled canonical baseline from a live schema dump and prove a clean isolated rebuild before using it for future fresh environments.
