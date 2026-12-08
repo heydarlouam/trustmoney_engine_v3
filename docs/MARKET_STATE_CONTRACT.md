@@ -115,8 +115,9 @@ must never be treated as fresh executable ticks.
 - Market orders require that symbol to be open with a fresh Engine-received
   quote. Manual close on closed/unknown markets is rejected with an English
   error.
-- Pending orders may be registered while closed with normal margin reservation.
-  Pending triggers are deferred until the first fresh live tick after reopen.
+- New Pending orders are rejected while the market is closed. Existing pending
+  orders retain their margin reservation and their triggers are deferred until
+  the first fresh live tick after reopen.
 - SL/TP evaluation is deferred while the symbol is closed, unknown, or has only
   a stale quote. On reopen, the first fresh live bid/ask is the execution price;
   never execute at the crossed historical trigger level.
