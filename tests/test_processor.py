@@ -329,7 +329,7 @@ def test_pending_order_modification_rejects_open_orders(
         )
 
 
-def test_pending_order_can_be_created_without_live_quote_while_market_is_closed(
+def test_pending_order_calculation_does_not_require_live_quote(
     processor: OrderProcessor,
 ) -> None:
     result = processor.place_order(
