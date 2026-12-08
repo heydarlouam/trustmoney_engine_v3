@@ -1,6 +1,6 @@
 # Engine Price Feed Protocol v1
 
-Status: Engine-side protocol-v1 client and durable source-cursor integration have been ported to `integration/engine-refactor` from Draft PR #30, based on the integrated `production-readiness` Engine baseline. Final tests and live cross-service acceptance are pending.
+Status: the Engine-side protocol-v1 client and durable source-cursor integration are on `main`. The Price Worker `main` implements the matching wire contract, and the Worker's real frames are replayed through the real client by `tests/test_price_feed_conformance.py`. Live cross-service acceptance against a deployed Durable Object remains pending.
 
 ## 1. Connection and authentication
 
@@ -59,22 +59,31 @@ The protocol supports a Worker `feed_status` message with an ISO timestamp and o
 - `subscribed` confirms the upstream connection and symbol subscription; it does not prove that any individual market is open. Each symbol still requires valid market-state evidence and its own replay/live handoff.
 - The Worker must broadcast feed-status transitions to already-connected Engine clients, not only include the state in the initial handshake. Otherwise an upstream BiQuote disconnect can remain invisible while the Engine WebSocket stays connected.
 - The Worker must not classify stale cached prices as `closed` while the upstream feed is unhealthy. Stale-market sweeps should run only while the upstream status is `live` or `subscribed`; `live` should be established by a fresh open-market tick, not by replaying a stale cached quote.
-- Engine unit coverage exists for feed-status invalidation, ignoring closed sweeps during disconnection, and requiring a new resume after reconnection. These tests have not been run in the current integration pass.
+- Engine unit coverage exists for feed-status invalidation, ignoring closed sweeps during disconnection, and requiring a new resume after reconnection. These tests are part of the suite and pass.
 
-The Engine-side handler is implemented. A read-only compatibility check of Price Worker PR #4 confirms its draft branch emits the required `protocolVersion: 1`, explicit `feed` handshake field, timestamped `feed_status`, and matching resume/tick/replay fields. No Worker code was changed in this Engine-only review.
+The Engine-side handler is implemented and the Worker side is now implemented on `main` as well: authenticated handshake with `protocolVersion: 1` and an explicit `feed` field, timestamped `feed_status` broadcast on every transition, feed-gated market-state refreshes, and matching resume/tick/replay frames. The two sides are checked against each other by `tests/test_price_feed_conformance.py` (Engine) and the `engine-contract` job in the Worker's CI.
 
 ## 6. Closed-market and interruption handling
 
 A Worker `tick_event` is an event accepted while its market was open. If it is replayed after the Engine has observed a later close/disconnect, the Engine still appends it with arrival-time `market_state=open`; it does not rewrite a valid pre-close event as a closed-market execution quote. A confirmed closed-market state rejects every new order placement and order mutation. A request accepted while the market was open but reaching Intake after the close is deferred without consuming an attempt until reopen. Existing pending orders retain their reservation and are not triggered until the first fresh live tick.
 
-If the symbol is already locally `RECOVERY_REQUIRED`, retained Worker events may still be durably appended and ACKed so source continuity is not lost again. The local processing lane remains blocked by its recovery marker; those retained rows are not executed until an explicitly verified recovery handoff is performed. This is intentionally fail-closed.
+If the symbol is already locally `RECOVERY_REQUIRED`, retained Worker events may still be durably appended and ACKed so source continuity is not lost again. The local processing lane remains blocked by its recovery marker; those rows are not executed until an explicitly verified recovery handoff is performed. This is intentionally fail-closed.
 
 ## 7. Verification and deployment boundary
 
 - Engine unit tests cover protocol parsing, authenticated-version handshake behavior, resume cursor construction, ACK-after-callback ordering, source sequence continuity, stream epoch progression, duplicate delivery, changed-payload rejection, SQLite restart persistence, and durable replay append while a symbol is recovery-blocked.
-- Tests for protocol parsing, durable cursor/ACK, replay, recovery handoff, and failure-to-ACK behavior have been added to the final test suite; they have intentionally not been run yet.
-- CI evidence: pending.
-- Current Price Worker `main` sends a `connected` handshake without `protocolVersion: 1`, so this strict Engine client will reject it. Draft Price Worker PR #4 adds the compatible protocol-v1 handshake and delivery messages, but it remains unmerged and undeployed.
+- The full Engine suite passes locally: `243 passed` (including `tests/test_price_feed_conformance.py`, which replays frames produced by the Worker's own frame builders).
+- Price Worker `main` now implements this contract: `protocolVersion: 1` in the
+  handshake and every protocol frame, Bearer authentication on `/ws`, a durable
+  per-symbol journal with contiguous `sequence`/`streamEpoch`/`eventId`,
+  `resume`/`resume_state`/`replay_complete`, ACK-driven pruning, and a
+  fail-closed `recoveryRequired` path for an unprovable gap. Verification today
+  is static plus cross-language conformance (`conformance/check_engine.py`
+  against the Worker's own frame builders), the Worker's unit tests, and a local
+  `wrangler dev` run that confirms the auth path (401 without a token, 101 with
+  it). It has not yet been exercised against a deployed Durable Object with a
+  live Engine; that remains the acceptance item in
+  `docs/INTEGRATION_CONTRACT_V1.md`.
 - Live Cloudflare Durable Object tests are still required; Node SQLite tests are not represented as a live Durable Object acceptance.
 - Engine and Worker protocol-v1 changes must be reviewed together. Do not deploy the Worker before this compatible Engine branch is integrated and the live replay/ACK/disconnect tests pass.
 - No Supabase schema/data change, Worker deployment, Engine deployment, or multi-Engine routing is included in this phase.
