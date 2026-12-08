@@ -1,0 +1,3147 @@
+{
+  "source": "Live Supabase Management API and PostgreSQL catalogs",
+  "project": {
+    "ref": "jjzrgbbobhpjjduegeal",
+    "name": "trustmoney_tm",
+    "region": "ap-southeast-2",
+    "status": "ACTIVE_HEALTHY",
+    "postgres": "17.12.0.002",
+    "created_at": "2026-12-05T00:50:36.99142Z"
+  },
+  "captured_at": "2026-12-08T03:29:08.549Z",
+  "inventory": {
+    "types": 70,
+    "schemas": [
+      "auth",
+      "extensions",
+      "graphql",
+      "graphql_public",
+      "pgbouncer",
+      "private",
+      "public",
+      "realtime",
+      "storage",
+      "supabase_migrations",
+      "vault"
+    ],
+    "policies": 14,
+    "triggers": 25,
+    "functions": 137,
+    "relations": [
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "audit_log_entries",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "custom_oauth_providers",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "flow_state",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "identities",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 3
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "instances",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "mfa_amr_claims",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 3
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "mfa_challenges",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "mfa_factors",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "mfa_recovery_code_sets",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "mfa_recovery_codes",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "oauth_authorizations",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "oauth_client_states",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "oauth_clients",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "oauth_consents",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "one_time_tokens",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "refresh_tokens",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 3
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "saml_providers",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "saml_relay_states",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "schema_migrations",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 85
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "scim_tokens",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "scim_users",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "sessions",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 3
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "sso_domains",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "sso_providers",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "users",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 1
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "webauthn_challenges",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "webauthn_credentials",
+        "schema": "auth",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "v",
+        "name": "pg_stat_statements",
+        "schema": "extensions",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "v",
+        "name": "pg_stat_statements_info",
+        "schema": "extensions",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "balance_history",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "financial_events",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "instruments",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "liquidation_events",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "order_events",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 1
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "orders",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "profiles",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "trading_accounts",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "transactions",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "wallets",
+        "schema": "public",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "p",
+        "name": "messages",
+        "schema": "realtime",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "schema_migrations",
+        "schema": "realtime",
+        "force_rls": false,
+        "rows_estimate": 98
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "subscription",
+        "schema": "realtime",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "bucket_lifecycle_states",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "buckets",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "buckets_analytics",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "buckets_vectors",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "lifecycle_abandoned_artifacts",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "migrations",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 82
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "objects",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "s3_multipart_uploads",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "s3_multipart_uploads_parts",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": true,
+        "kind": "r",
+        "name": "vector_indexes",
+        "schema": "storage",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "schema_migrations",
+        "schema": "supabase_migrations",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "v",
+        "name": "decrypted_secrets",
+        "schema": "vault",
+        "force_rls": false,
+        "rows_estimate": 0
+      },
+      {
+        "rls": false,
+        "kind": "r",
+        "name": "secrets",
+        "schema": "vault",
+        "force_rls": false,
+        "rows_estimate": 0
+      }
+    ],
+    "sequences": 2
+  },
+  "public_private_tables": [
+    {
+      "name": "public.profiles",
+      "rls_enabled": true,
+      "rows": 0,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "full_name",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "role",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'user'::text",
+          "check": "role = ANY (ARRAY['user'::text, 'deputy'::text, 'admin'::text])"
+        },
+        {
+          "name": "is_active",
+          "data_type": "boolean",
+          "format": "bool",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "true"
+        },
+        {
+          "name": "email",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "profiles_id_fkey",
+          "source_table": "public.profiles",
+          "source_columns": [
+            "id"
+          ],
+          "target_table": "auth.users",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "trading_accounts_user_id_fkey",
+          "source_table": "public.trading_accounts",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "order_events_user_id_fkey",
+          "source_table": "public.order_events",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "balance_history_user_id_fkey",
+          "source_table": "public.balance_history",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "balance_history_changed_by_fkey",
+          "source_table": "public.balance_history",
+          "source_columns": [
+            "changed_by"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "transactions_user_id_fkey",
+          "source_table": "public.transactions",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "transactions_reviewed_by_fkey",
+          "source_table": "public.transactions",
+          "source_columns": [
+            "reviewed_by"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "financial_events_user_id_fkey",
+          "source_table": "public.financial_events",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "financial_events_requested_by_fkey",
+          "source_table": "public.financial_events",
+          "source_columns": [
+            "requested_by"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.trading_accounts",
+      "rls_enabled": true,
+      "rows": 0,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "gen_random_uuid()"
+        },
+        {
+          "name": "user_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable",
+            "unique"
+          ]
+        },
+        {
+          "name": "balance",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0"
+        },
+        {
+          "name": "equity",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0"
+        },
+        {
+          "name": "floating_pnl",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0"
+        },
+        {
+          "name": "used_margin",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0"
+        },
+        {
+          "name": "free_margin",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0"
+        },
+        {
+          "name": "pending_margin",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0"
+        },
+        {
+          "name": "margin_level",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "leverage",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "300",
+          "check": "leverage > 0"
+        },
+        {
+          "name": "account_version",
+          "data_type": "bigint",
+          "format": "int8",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "1",
+          "check": "account_version > 0"
+        },
+        {
+          "name": "liquidation_status",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'active'::text",
+          "check": "liquidation_status = ANY (ARRAY['active'::text, 'liquidating'::text, 'liquidated'::text])"
+        },
+        {
+          "name": "liquidated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "liquidation_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "is_active",
+          "data_type": "boolean",
+          "format": "bool",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "true"
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "trading_accounts_user_id_fkey",
+          "source_table": "public.trading_accounts",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "orders_account_owner_fk",
+          "source_table": "public.orders",
+          "source_columns": [
+            "account_id",
+            "user_id"
+          ],
+          "target_table": "public.trading_accounts",
+          "target_columns": [
+            "id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "balance_history_account_id_user_id_fkey",
+          "source_table": "public.balance_history",
+          "source_columns": [
+            "account_id",
+            "user_id"
+          ],
+          "target_table": "public.trading_accounts",
+          "target_columns": [
+            "id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "liquidation_events_account_id_user_id_fkey",
+          "source_table": "public.liquidation_events",
+          "source_columns": [
+            "account_id",
+            "user_id"
+          ],
+          "target_table": "public.trading_accounts",
+          "target_columns": [
+            "id",
+            "user_id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.instruments",
+      "rls_enabled": true,
+      "rows": 7,
+      "columns": [
+        {
+          "name": "symbol",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "display_name",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "kind",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "kind = ANY (ARRAY['crypto'::text, 'metal'::text, 'oil'::text, 'index'::text])"
+        },
+        {
+          "name": "min_size",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0.01"
+        },
+        {
+          "name": "max_size",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "1.00"
+        },
+        {
+          "name": "step_size",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0.01"
+        },
+        {
+          "name": "price_precision",
+          "data_type": "smallint",
+          "format": "int2",
+          "options": [
+            "updatable"
+          ],
+          "check": "price_precision >= 0 AND price_precision <= 10"
+        },
+        {
+          "name": "contract_size",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "enabled",
+          "data_type": "boolean",
+          "format": "bool",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "true"
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        }
+      ],
+      "primary_keys": [
+        "symbol"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "orders_symbol_fkey",
+          "source_table": "public.orders",
+          "source_columns": [
+            "symbol"
+          ],
+          "target_table": "public.instruments",
+          "target_columns": [
+            "symbol"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.orders",
+      "rls_enabled": true,
+      "rows": 0,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "gen_random_uuid()"
+        },
+        {
+          "name": "account_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "user_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "symbol",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "side",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "side = ANY (ARRAY['buy'::text, 'sell'::text])"
+        },
+        {
+          "name": "order_type",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "order_type = ANY (ARRAY['market'::text, 'limit'::text, 'stop'::text])"
+        },
+        {
+          "name": "size",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "check": "size > 0::numeric"
+        },
+        {
+          "name": "status",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'pending'::text",
+          "check": "status = ANY (ARRAY['pending'::text, 'open'::text, 'closed'::text, 'cancelled'::text, 'rejected'::text])"
+        },
+        {
+          "name": "pending_price",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "entry_price",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "exit_price",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "take_profit",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "stop_loss",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "leverage",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "300",
+          "check": "leverage > 0"
+        },
+        {
+          "name": "margin",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0",
+          "check": "margin >= 0::numeric"
+        },
+        {
+          "name": "commission",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0",
+          "check": "commission >= 0::numeric"
+        },
+        {
+          "name": "pnl",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0"
+        },
+        {
+          "name": "close_reason",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ],
+          "check": "close_reason IS NULL OR (close_reason = ANY (ARRAY['manual'::text, 'take_profit'::text, 'stop_loss'::text, 'liquidation'::text]))"
+        },
+        {
+          "name": "cancel_reason",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "reject_reason",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "client_request_id",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "version",
+          "data_type": "bigint",
+          "format": "int8",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "1",
+          "check": "version > 0"
+        },
+        {
+          "name": "liquidation_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "filled_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "closed_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "execution_request_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "orders_symbol_fkey",
+          "source_table": "public.orders",
+          "source_columns": [
+            "symbol"
+          ],
+          "target_table": "public.instruments",
+          "target_columns": [
+            "symbol"
+          ]
+        },
+        {
+          "name": "orders_account_owner_fk",
+          "source_table": "public.orders",
+          "source_columns": [
+            "account_id",
+            "user_id"
+          ],
+          "target_table": "public.trading_accounts",
+          "target_columns": [
+            "id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "order_events_order_id_fkey",
+          "source_table": "public.order_events",
+          "source_columns": [
+            "order_id"
+          ],
+          "target_table": "public.orders",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "balance_history_order_id_fkey",
+          "source_table": "public.balance_history",
+          "source_columns": [
+            "order_id"
+          ],
+          "target_table": "public.orders",
+          "target_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.order_events",
+      "rls_enabled": true,
+      "rows": 0,
+      "comment": "Completed Engine-to-Supabase order synchronization receipts only. This table cannot be used as an order-intake or processing queue. Orders enter only through Cloudflare Order Worker to Python Engine.",
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "gen_random_uuid()"
+        },
+        {
+          "name": "request_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable",
+            "unique"
+          ]
+        },
+        {
+          "name": "user_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "order_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "event_type",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "event_type = ANY (ARRAY['place_order'::text, 'modify_order'::text, 'cancel_order'::text, 'close_order'::text, 'pending_fill'::text, 'reject_pending_order'::text])"
+        },
+        {
+          "name": "payload",
+          "data_type": "jsonb",
+          "format": "jsonb",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'{}'::jsonb",
+          "check": "jsonb_typeof(payload) = 'object'::text"
+        },
+        {
+          "name": "status",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'pending'::text",
+          "check": "status = ANY (ARRAY['pending'::text, 'completed'::text, 'rejected'::text])"
+        },
+        {
+          "name": "attempts",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0",
+          "check": "attempts >= 0"
+        },
+        {
+          "name": "max_attempts",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "10",
+          "check": "max_attempts > 0"
+        },
+        {
+          "name": "worker_id",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "locked_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "lease_expires_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "last_attempt_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "next_attempt_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "last_error",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "result",
+          "data_type": "jsonb",
+          "format": "jsonb",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'{}'::jsonb",
+          "check": "jsonb_typeof(result) = 'object'::text"
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "completed_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "order_events_user_id_fkey",
+          "source_table": "public.order_events",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "order_events_order_id_fkey",
+          "source_table": "public.order_events",
+          "source_columns": [
+            "order_id"
+          ],
+          "target_table": "public.orders",
+          "target_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.balance_history",
+      "rls_enabled": true,
+      "rows": 0,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "gen_random_uuid()"
+        },
+        {
+          "name": "user_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "account_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "old_balance",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "new_balance",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "changed_by",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "reason",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "order_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "request_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable",
+            "unique"
+          ]
+        },
+        {
+          "name": "changed_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "balance_history_order_id_fkey",
+          "source_table": "public.balance_history",
+          "source_columns": [
+            "order_id"
+          ],
+          "target_table": "public.orders",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "balance_history_account_id_user_id_fkey",
+          "source_table": "public.balance_history",
+          "source_columns": [
+            "account_id",
+            "user_id"
+          ],
+          "target_table": "public.trading_accounts",
+          "target_columns": [
+            "id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "balance_history_user_id_fkey",
+          "source_table": "public.balance_history",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "balance_history_changed_by_fkey",
+          "source_table": "public.balance_history",
+          "source_columns": [
+            "changed_by"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.liquidation_events",
+      "rls_enabled": true,
+      "rows": 0,
+      "comment": "Completed account-level Engine liquidation synchronization receipts only. Liquidation is computed and executed atomically in the Python Engine, then persisted here.",
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "gen_random_uuid()"
+        },
+        {
+          "name": "request_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable",
+            "unique"
+          ]
+        },
+        {
+          "name": "user_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "account_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "status",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'pending'::text",
+          "check": "status = 'completed'::text"
+        },
+        {
+          "name": "reason",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'equity_below_zero'::text"
+        },
+        {
+          "name": "payload",
+          "data_type": "jsonb",
+          "format": "jsonb",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'{}'::jsonb",
+          "check": "jsonb_typeof(payload) = 'object'::text"
+        },
+        {
+          "name": "result",
+          "data_type": "jsonb",
+          "format": "jsonb",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'{}'::jsonb",
+          "check": "jsonb_typeof(result) = 'object'::text"
+        },
+        {
+          "name": "attempts",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0",
+          "check": "attempts >= 0"
+        },
+        {
+          "name": "max_attempts",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "10",
+          "check": "max_attempts > 0"
+        },
+        {
+          "name": "worker_id",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "locked_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "lease_expires_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "last_attempt_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "next_attempt_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "last_error",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "completed_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "liquidation_events_account_id_user_id_fkey",
+          "source_table": "public.liquidation_events",
+          "source_columns": [
+            "account_id",
+            "user_id"
+          ],
+          "target_table": "public.trading_accounts",
+          "target_columns": [
+            "id",
+            "user_id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.wallets",
+      "rls_enabled": true,
+      "rows": 0,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "gen_random_uuid()"
+        },
+        {
+          "name": "name",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "length(TRIM(BOTH FROM name)) > 0"
+        },
+        {
+          "name": "currency",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'USDT'::text",
+          "check": "currency = 'USDT'::text"
+        },
+        {
+          "name": "network",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "network = ANY (ARRAY['TRC20'::text, 'BEP20'::text])"
+        },
+        {
+          "name": "wallet_address",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "length(TRIM(BOTH FROM wallet_address)) > 0"
+        },
+        {
+          "name": "image_url",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "is_active",
+          "data_type": "boolean",
+          "format": "bool",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "true"
+        },
+        {
+          "name": "display_order",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0",
+          "check": "display_order >= 0"
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "transactions_wallet_id_fkey",
+          "source_table": "public.transactions",
+          "source_columns": [
+            "wallet_id"
+          ],
+          "target_table": "public.wallets",
+          "target_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.transactions",
+      "rls_enabled": true,
+      "rows": 0,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "gen_random_uuid()"
+        },
+        {
+          "name": "user_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "user_email",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "type",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "type = ANY (ARRAY['deposit'::text, 'withdraw'::text])"
+        },
+        {
+          "name": "amount",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ],
+          "check": "amount > 0::numeric"
+        },
+        {
+          "name": "balance_at_request",
+          "data_type": "numeric",
+          "format": "numeric",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "currency",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'USDT'::text",
+          "check": "currency = 'USDT'::text"
+        },
+        {
+          "name": "network",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "network = ANY (ARRAY['TRC20'::text, 'BEP20'::text])"
+        },
+        {
+          "name": "status",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'pending'::text",
+          "check": "status = ANY (ARRAY['pending'::text, 'completed'::text, 'rejected'::text])"
+        },
+        {
+          "name": "description",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "destination_address",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "transaction_hash",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "deposit_wallet_address",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "admin_note",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "reviewed_by",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "reviewed_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "balance_request_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable",
+            "unique"
+          ]
+        },
+        {
+          "name": "applied_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "wallet_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "refunded_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "financial_events_transaction_id_fkey",
+          "source_table": "public.financial_events",
+          "source_columns": [
+            "transaction_id"
+          ],
+          "target_table": "public.transactions",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "transactions_reviewed_by_fkey",
+          "source_table": "public.transactions",
+          "source_columns": [
+            "reviewed_by"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "transactions_wallet_id_fkey",
+          "source_table": "public.transactions",
+          "source_columns": [
+            "wallet_id"
+          ],
+          "target_table": "public.wallets",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "transactions_user_id_fkey",
+          "source_table": "public.transactions",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.financial_events",
+      "rls_enabled": true,
+      "rows": 0,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "gen_random_uuid()"
+        },
+        {
+          "name": "request_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable",
+            "unique"
+          ]
+        },
+        {
+          "name": "user_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "updatable"
+          ]
+        },
+        {
+          "name": "transaction_id",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "event_type",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "check": "event_type = ANY (ARRAY['deposit_approval'::text, 'deposit_rejection'::text, 'withdrawal_request'::text, 'withdrawal_approval'::text, 'withdrawal_rejection'::text, 'balance_adjustment'::text])"
+        },
+        {
+          "name": "payload",
+          "data_type": "jsonb",
+          "format": "jsonb",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'{}'::jsonb",
+          "check": "jsonb_typeof(payload) = 'object'::text"
+        },
+        {
+          "name": "status",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'pending'::text",
+          "check": "status = ANY (ARRAY['pending'::text, 'processing'::text, 'completed'::text, 'failed'::text])"
+        },
+        {
+          "name": "attempts",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "0",
+          "check": "attempts >= 0"
+        },
+        {
+          "name": "max_attempts",
+          "data_type": "integer",
+          "format": "int4",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "10",
+          "check": "max_attempts > 0"
+        },
+        {
+          "name": "worker_id",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "locked_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "lease_expires_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "last_attempt_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "next_attempt_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "last_error",
+          "data_type": "text",
+          "format": "text",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "updated_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "now()"
+        },
+        {
+          "name": "completed_at",
+          "data_type": "timestamp with time zone",
+          "format": "timestamptz",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "requested_by",
+          "data_type": "uuid",
+          "format": "uuid",
+          "options": [
+            "nullable",
+            "updatable"
+          ]
+        },
+        {
+          "name": "result",
+          "data_type": "jsonb",
+          "format": "jsonb",
+          "options": [
+            "updatable"
+          ],
+          "default_value": "'{}'::jsonb",
+          "check": "jsonb_typeof(result) = 'object'::text"
+        }
+      ],
+      "primary_keys": [
+        "id"
+      ],
+      "foreign_key_constraints": [
+        {
+          "name": "financial_events_transaction_id_fkey",
+          "source_table": "public.financial_events",
+          "source_columns": [
+            "transaction_id"
+          ],
+          "target_table": "public.transactions",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "financial_events_user_id_fkey",
+          "source_table": "public.financial_events",
+          "source_columns": [
+            "user_id"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "financial_events_requested_by_fkey",
+          "source_table": "public.financial_events",
+          "source_columns": [
+            "requested_by"
+          ],
+          "target_table": "public.profiles",
+          "target_columns": [
+            "id"
+          ]
+        }
+      ]
+    }
+  ],
+  "migrations": [
+    {
+      "version": "20261205044443",
+      "name": "core_schema_local_first"
+    },
+    {
+      "version": "20261205044520",
+      "name": "secure_default_function_and_index_foreign_keys"
+    },
+    {
+      "version": "20261205044724",
+      "name": "sync_engine_order_result_v1"
+    },
+    {
+      "version": "20261205045343",
+      "name": "consolidate_transactions_select_policy"
+    },
+    {
+      "version": "20261205045508",
+      "name": "harden_sync_engine_order_result"
+    },
+    {
+      "version": "20261205045552",
+      "name": "financial_consistency_and_event_indexes"
+    },
+    {
+      "version": "20261205050234",
+      "name": "validate_local_first_order_transitions"
+    },
+    {
+      "version": "20261205055250",
+      "name": "engine_first_bootstrap_contract_v1"
+    },
+    {
+      "version": "20261205055348",
+      "name": "engine_pending_fill_sync_v1"
+    },
+    {
+      "version": "20261205055453",
+      "name": "engine_atomic_liquidation_sync_v1"
+    },
+    {
+      "version": "20261205055702",
+      "name": "financial_events_engine_delivery_v1"
+    },
+    {
+      "version": "20261205055752",
+      "name": "financial_event_delivery_hardening_v1"
+    },
+    {
+      "version": "20261205055822",
+      "name": "financial_completion_invariant_hardening_v1"
+    },
+    {
+      "version": "20261205055849",
+      "name": "financial_event_retry_and_request_hardening_v1"
+    },
+    {
+      "version": "20261205060013",
+      "name": "enforce_engine_sync_receipt_tables_v1"
+    },
+    {
+      "version": "20261205061020",
+      "name": "isolate_authenticated_financial_definers_v1"
+    },
+    {
+      "version": "20261205081613",
+      "name": "support_rejected_pending_order_sync_v1"
+    },
+    {
+      "version": "20261205082523",
+      "name": "support_pending_order_rejection_transition_v1"
+    },
+    {
+      "version": "20261205082554",
+      "name": "allow_rejected_pending_order_receipt_v1"
+    },
+    {
+      "version": "20261205102112",
+      "name": "financial_event_exhausted_lease_recovery_v1"
+    },
+    {
+      "version": "20261205121420",
+      "name": "withdrawal_review_policy_v2"
+    },
+    {
+      "version": "20261205201456",
+      "name": "fix_financial_completion_request_id_v1"
+    },
+    {
+      "version": "20261205201740",
+      "name": "fix_financial_completion_remaining_request_id_v1"
+    },
+    {
+      "version": "20261205202039",
+      "name": "allow_pending_order_size_modification_v1"
+    },
+    {
+      "version": "20261205202251",
+      "name": "allow_pending_order_size_transition_v1"
+    },
+    {
+      "version": "20261205205746",
+      "name": "supabase_owned_financial_balance_apply_v1"
+    },
+    {
+      "version": "20261205210421",
+      "name": "supabase_financial_apply_transaction_guard_v1"
+    },
+    {
+      "version": "20261205211011",
+      "name": "supabase_financial_apply_payload_validation_v1"
+    },
+    {
+      "version": "20261206083008",
+      "name": "admin_deputy_read_only_access"
+    },
+    {
+      "version": "20261206083221",
+      "name": "deputy_read_only_request_guard"
+    },
+    {
+      "version": "20261206112321",
+      "name": "supabase_direct_financial_and_order_intents"
+    },
+    {
+      "version": "20261206112802",
+      "name": "fix_order_intent_client_request_type"
+    },
+    {
+      "version": "20261206143317",
+      "name": "admin_deputy_management_read_access"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "wal2json",
+      "schema": null,
+      "default_version": "2.6",
+      "installed_version": null,
+      "comment": null
+    },
+    {
+      "name": "hypopg",
+      "schema": null,
+      "default_version": "1.4.1",
+      "installed_version": null,
+      "comment": "Hypothetical indexes for PostgreSQL"
+    },
+    {
+      "name": "http",
+      "schema": null,
+      "default_version": "1.6",
+      "installed_version": null,
+      "comment": "HTTP client for PostgreSQL, allows web page retrieval inside the database."
+    },
+    {
+      "name": "amcheck",
+      "schema": null,
+      "default_version": "1.4",
+      "installed_version": null,
+      "comment": "functions for verifying relation integrity"
+    },
+    {
+      "name": "fuzzystrmatch",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "determine similarities and distance between strings"
+    },
+    {
+      "name": "postgis",
+      "schema": null,
+      "default_version": "3.3.7",
+      "installed_version": null,
+      "comment": "PostGIS geometry and geography spatial types and functions"
+    },
+    {
+      "name": "pgaudit",
+      "schema": null,
+      "default_version": "17.1",
+      "installed_version": null,
+      "comment": "provides auditing functionality"
+    },
+    {
+      "name": "pg_buffercache",
+      "schema": null,
+      "default_version": "1.5",
+      "installed_version": null,
+      "comment": "examine the shared buffer cache"
+    },
+    {
+      "name": "tcn",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "Triggered change notifications"
+    },
+    {
+      "name": "pg_cron",
+      "schema": null,
+      "default_version": "1.6.4",
+      "installed_version": null,
+      "comment": "Job scheduler for PostgreSQL"
+    },
+    {
+      "name": "postgis_tiger_geocoder",
+      "schema": null,
+      "default_version": "3.3.7",
+      "installed_version": null,
+      "comment": "PostGIS tiger geocoder and reverse geocoder"
+    },
+    {
+      "name": "lo",
+      "schema": null,
+      "default_version": "1.1",
+      "installed_version": null,
+      "comment": "Large Object maintenance"
+    },
+    {
+      "name": "pg_trgm",
+      "schema": null,
+      "default_version": "1.6",
+      "installed_version": null,
+      "comment": "text similarity measurement and index searching based on trigrams"
+    },
+    {
+      "name": "postgis_raster",
+      "schema": null,
+      "default_version": "3.3.7",
+      "installed_version": null,
+      "comment": "PostGIS raster types and functions"
+    },
+    {
+      "name": "cube",
+      "schema": null,
+      "default_version": "1.5",
+      "installed_version": null,
+      "comment": "data type for multidimensional cubes"
+    },
+    {
+      "name": "postgis_topology",
+      "schema": null,
+      "default_version": "3.3.7",
+      "installed_version": null,
+      "comment": "PostGIS topology spatial types and functions"
+    },
+    {
+      "name": "rum",
+      "schema": null,
+      "default_version": "1.3",
+      "installed_version": null,
+      "comment": "RUM index access method"
+    },
+    {
+      "name": "pgrouting",
+      "schema": null,
+      "default_version": "3.4.1",
+      "installed_version": null,
+      "comment": "pgRouting Extension"
+    },
+    {
+      "name": "hstore",
+      "schema": null,
+      "default_version": "1.8",
+      "installed_version": null,
+      "comment": "data type for storing sets of (key, value) pairs"
+    },
+    {
+      "name": "pg_visibility",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "examine the visibility map (VM) and page-level visibility info"
+    },
+    {
+      "name": "pgjwt",
+      "schema": null,
+      "default_version": "0.2.0",
+      "installed_version": null,
+      "comment": "JSON Web Token API for Postgresql"
+    },
+    {
+      "name": "pgcrypto",
+      "schema": "extensions",
+      "default_version": "1.3",
+      "installed_version": "1.3",
+      "comment": "cryptographic functions"
+    },
+    {
+      "name": "vector",
+      "schema": null,
+      "default_version": "0.8.2",
+      "installed_version": null,
+      "comment": "vector data type and ivfflat and hnsw access methods"
+    },
+    {
+      "name": "refint",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "functions for implementing referential integrity (obsolete)"
+    },
+    {
+      "name": "tsm_system_time",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "TABLESAMPLE method which accepts time in milliseconds as a limit"
+    },
+    {
+      "name": "dict_int",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "text search dictionary template for integers"
+    },
+    {
+      "name": "uuid-ossp",
+      "schema": "extensions",
+      "default_version": "1.1",
+      "installed_version": "1.1",
+      "comment": "generate universally unique identifiers (UUIDs)"
+    },
+    {
+      "name": "sslinfo",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "information about SSL certificates"
+    },
+    {
+      "name": "wrappers",
+      "schema": null,
+      "default_version": "0.6.3",
+      "installed_version": null,
+      "comment": "Foreign data wrappers developed by Supabase"
+    },
+    {
+      "name": "supabase_vault",
+      "schema": "vault",
+      "default_version": "0.3.2",
+      "installed_version": "0.3.2",
+      "comment": "Supabase Vault Extension"
+    },
+    {
+      "name": "autoinc",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "functions for autoincrementing fields"
+    },
+    {
+      "name": "pg_partman",
+      "schema": null,
+      "default_version": "5.3.1",
+      "installed_version": null,
+      "comment": "Extension to manage partitioned tables by time or ID"
+    },
+    {
+      "name": "isn",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "data types for international product numbering standards"
+    },
+    {
+      "name": "address_standardizer_data_us",
+      "schema": null,
+      "default_version": "3.3.7",
+      "installed_version": null,
+      "comment": "Address Standardizer US dataset example"
+    },
+    {
+      "name": "pg_freespacemap",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "examine the free space map (FSM)"
+    },
+    {
+      "name": "pg_graphql",
+      "schema": null,
+      "default_version": "1.6.3",
+      "installed_version": null,
+      "comment": "pg_graphql: GraphQL support"
+    },
+    {
+      "name": "plpgsql_check",
+      "schema": null,
+      "default_version": "2.8",
+      "installed_version": null,
+      "comment": "extended check for plpgsql functions"
+    },
+    {
+      "name": "intarray",
+      "schema": null,
+      "default_version": "1.5",
+      "installed_version": null,
+      "comment": "functions, operators, and index support for 1-D arrays of integers"
+    },
+    {
+      "name": "pg_stat_monitor",
+      "schema": null,
+      "default_version": "2.1",
+      "installed_version": null,
+      "comment": "The pg_stat_monitor is a PostgreSQL Query Performance Monitoring tool, based on PostgreSQL contrib module pg_stat_statements. pg_stat_monitor provides aggregated statistics, client information, plan details including plan, and histogram information."
+    },
+    {
+      "name": "postgis_sfcgal",
+      "schema": null,
+      "default_version": "3.3.7",
+      "installed_version": null,
+      "comment": "PostGIS SFCGAL functions"
+    },
+    {
+      "name": "address_standardizer",
+      "schema": null,
+      "default_version": "3.3.7",
+      "installed_version": null,
+      "comment": "Used to parse an address into constituent elements. Generally used to support geocoding address normalization step."
+    },
+    {
+      "name": "index_advisor",
+      "schema": null,
+      "default_version": "0.2.1",
+      "installed_version": null,
+      "comment": "Query index advisor"
+    },
+    {
+      "name": "pg_hashids",
+      "schema": null,
+      "default_version": "1.3.0-cd0e1b31d52b394a0df64079406a14a4f7387cd6",
+      "installed_version": null,
+      "comment": "pg_hashids"
+    },
+    {
+      "name": "dblink",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "connect to other PostgreSQL databases from within a database"
+    },
+    {
+      "name": "pg_tle",
+      "schema": null,
+      "default_version": "1.4.0",
+      "installed_version": null,
+      "comment": "Trusted Language Extensions for PostgreSQL"
+    },
+    {
+      "name": "pageinspect",
+      "schema": null,
+      "default_version": "1.12",
+      "installed_version": null,
+      "comment": "inspect the contents of database pages at a low level"
+    },
+    {
+      "name": "bloom",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "bloom access method - signature file based index"
+    },
+    {
+      "name": "pg_walinspect",
+      "schema": null,
+      "default_version": "1.1",
+      "installed_version": null,
+      "comment": "functions to inspect contents of PostgreSQL Write-Ahead Log"
+    },
+    {
+      "name": "seg",
+      "schema": null,
+      "default_version": "1.4",
+      "installed_version": null,
+      "comment": "data type for representing line segments or floating-point intervals"
+    },
+    {
+      "name": "moddatetime",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "functions for tracking last modification time"
+    },
+    {
+      "name": "pgrowlocks",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "show row-level locking information"
+    },
+    {
+      "name": "pgstattuple",
+      "schema": null,
+      "default_version": "1.5",
+      "installed_version": null,
+      "comment": "show tuple-level statistics"
+    },
+    {
+      "name": "pg_net",
+      "schema": null,
+      "default_version": "0.20.4",
+      "installed_version": null,
+      "comment": "Async HTTP"
+    },
+    {
+      "name": "btree_gist",
+      "schema": null,
+      "default_version": "1.7",
+      "installed_version": null,
+      "comment": "support for indexing common datatypes in GiST"
+    },
+    {
+      "name": "tsm_system_rows",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "TABLESAMPLE method which accepts number of rows as a limit"
+    },
+    {
+      "name": "pgtap",
+      "schema": null,
+      "default_version": "1.3.3",
+      "installed_version": null,
+      "comment": "Unit testing for PostgreSQL"
+    },
+    {
+      "name": "file_fdw",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "foreign-data wrapper for flat file access"
+    },
+    {
+      "name": "postgres_fdw",
+      "schema": null,
+      "default_version": "1.1",
+      "installed_version": null,
+      "comment": "foreign-data wrapper for remote PostgreSQL servers"
+    },
+    {
+      "name": "ltree",
+      "schema": null,
+      "default_version": "1.3",
+      "installed_version": null,
+      "comment": "data type for hierarchical tree-like structures"
+    },
+    {
+      "name": "unaccent",
+      "schema": null,
+      "default_version": "1.1",
+      "installed_version": null,
+      "comment": "text search dictionary that removes accents"
+    },
+    {
+      "name": "pgmq",
+      "schema": null,
+      "default_version": "1.5.1",
+      "installed_version": null,
+      "comment": "A lightweight message queue. Like AWS SQS and RSMQ but on Postgres."
+    },
+    {
+      "name": "btree_gin",
+      "schema": null,
+      "default_version": "1.3",
+      "installed_version": null,
+      "comment": "support for indexing common datatypes in GIN"
+    },
+    {
+      "name": "pgsodium",
+      "schema": null,
+      "default_version": "3.1.8",
+      "installed_version": null,
+      "comment": "Postgres extension for libsodium functions"
+    },
+    {
+      "name": "earthdistance",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "calculate great-circle distances on the surface of the Earth"
+    },
+    {
+      "name": "citext",
+      "schema": null,
+      "default_version": "1.6",
+      "installed_version": null,
+      "comment": "data type for case-insensitive character strings"
+    },
+    {
+      "name": "dict_xsyn",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "text search dictionary template for extended synonym processing"
+    },
+    {
+      "name": "insert_username",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "functions for tracking who changed a table"
+    },
+    {
+      "name": "pg_repack",
+      "schema": null,
+      "default_version": "1.5.2",
+      "installed_version": null,
+      "comment": "Reorganize tables in PostgreSQL databases with minimal locks"
+    },
+    {
+      "name": "pg_stat_statements",
+      "schema": "extensions",
+      "default_version": "1.11",
+      "installed_version": "1.11",
+      "comment": "track planning and execution statistics of all SQL statements executed"
+    },
+    {
+      "name": "intagg",
+      "schema": null,
+      "default_version": "1.1",
+      "installed_version": null,
+      "comment": "integer aggregator and enumerator (obsolete)"
+    },
+    {
+      "name": "pg_prewarm",
+      "schema": null,
+      "default_version": "1.2",
+      "installed_version": null,
+      "comment": "prewarm relation data"
+    },
+    {
+      "name": "pgroonga",
+      "schema": null,
+      "default_version": "3.2.5",
+      "installed_version": null,
+      "comment": "Super fast and all languages supported full text search index based on Groonga"
+    },
+    {
+      "name": "xml2",
+      "schema": null,
+      "default_version": "1.1",
+      "installed_version": null,
+      "comment": "XPath querying and XSLT"
+    },
+    {
+      "name": "tablefunc",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "functions that manipulate whole tables, including crosstab"
+    },
+    {
+      "name": "plpgsql",
+      "schema": "pg_catalog",
+      "default_version": "1.0",
+      "installed_version": "1.0",
+      "comment": "PL/pgSQL procedural language"
+    },
+    {
+      "name": "pgroonga_database",
+      "schema": null,
+      "default_version": "3.2.5",
+      "installed_version": null,
+      "comment": "PGroonga database management module"
+    },
+    {
+      "name": "pg_jsonschema",
+      "schema": null,
+      "default_version": "0.3.3",
+      "installed_version": null,
+      "comment": "pg_jsonschema"
+    },
+    {
+      "name": "pg_surgery",
+      "schema": null,
+      "default_version": "1.0",
+      "installed_version": null,
+      "comment": "extension to perform surgery on a damaged relation"
+    }
+  ],
+  "edge_functions": [],
+  "storage_bucket_count": 0,
+  "counts": {
+    "migrations": 33,
+    "extensions_available": 78,
+    "public_private_tables": 10,
+    "application_routines": 28,
+    "policies": 14,
+    "non_internal_triggers": 25,
+    "application_indexes": 52,
+    "application_constraints": 89,
+    "instruments": 7
+  }
+}
