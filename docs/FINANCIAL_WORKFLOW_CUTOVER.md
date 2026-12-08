@@ -1,6 +1,6 @@
 # Supabase-Owned Financial Workflow Cutover
 
-Status: migration applied to live project; PR #12 is ready for review; PostgREST acceptance and Engine deployment remain pending.
+Status: financial cutover migrations are recorded as applied; PR #12 is merged to main and PostgREST acceptance is documented as passed. Flutter consumer confirmation and Engine production deployment remain separate release gates. See the root `PRODUCTION_MASTER_CHECKLIST.md` for current project status.
 Applied migrations:
 - `20261206112321_supabase_direct_financial_and_order_intents`
 - `20261206112802_fix_order_intent_client_request_type`
