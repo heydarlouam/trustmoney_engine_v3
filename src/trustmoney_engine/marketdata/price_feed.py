@@ -369,6 +369,7 @@ class PriceFeedClient:
             self._replay_complete_symbols.clear()
             self._recovery_pending_symbols.clear()
             self._recovery_required_symbols.clear()
+            self._pending_acks.clear()
             self._resume_requested = (
                 self._require_protocol_v1
                 and self._feed_status in {"live", "subscribed"}
@@ -382,6 +383,7 @@ class PriceFeedClient:
             self._resume_stream_epochs.clear()
             self._resume_recovery_reasons.clear()
             self._replay_complete_symbols.clear()
+            self._pending_acks.clear()
             self._resume_requested = self._feed_status in {"live", "subscribed"}
             return False
         if message_type == "resume_state":
@@ -719,6 +721,7 @@ class PriceFeedClient:
         self._resume_recovery_reasons.clear()
         self._replay_complete_symbols.clear()
         self._recovery_pending_symbols.clear()
+        self._pending_acks.clear()
         self.state.mark_all_unknown()
         for symbol in SUPPORTED_SYMBOLS:
             self._dispatch_market_state_callback(symbol, "unknown")
