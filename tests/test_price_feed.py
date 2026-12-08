@@ -1452,3 +1452,33 @@ def test_replay_complete_is_rejected_when_durable_source_cursor_is_behind() -> N
         }))
 
     assert "XAUUSD" not in client._replay_complete_symbols
+
+
+
+def test_tick_event_before_resume_state_is_rejected() -> None:
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(5),
+        price_feed_token="x" * 32,
+        on_tick_event=lambda quote, event_id, sequence, epoch: True,
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    event = tick()
+    event.update({
+        "type": "tick_event",
+        "protocolVersion": 1,
+        "eventId": "before-resume",
+        "sequence": 1,
+        "streamEpoch": 1,
+    })
+
+    with pytest.raises(
+        PriceFeedPayloadError, match="tick_event_before_resume_state"
+    ):
+        client.handle_message(json.dumps(event))
