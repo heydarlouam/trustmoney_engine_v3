@@ -188,3 +188,8 @@ Do not copy mainline baseline counts forward as branch results.
 Partial Close is explicitly deferred. Cloudflare Order Worker remains deferred
 until Engine release gates are closed. No new Supabase tables without a
 demonstrated need and explicit approval.
+
+
+## Runflare deployment preparation
+
+The repository includes a Docker runtime and Runflare deployment guide: [docs/DEPLOY_RUNFLARE.md](docs/DEPLOY_RUNFLARE.md). The image listens on container port 3000 and stores its SQLite operational database under the persistent disk mount at `/data`. This is deployment preparation only; it does not mean the Engine has been deployed or passed live readiness acceptance.
