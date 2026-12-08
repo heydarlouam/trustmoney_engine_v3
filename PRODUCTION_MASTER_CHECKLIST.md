@@ -378,3 +378,45 @@
 - Workflow اصلی CI فقط روی Push به `main` و `production-readiness`، Pull Request و اجرای دستی فعال است؛ شاخه integration به‌تنهایی trigger آن نیست.
 - اجرای Workflowهای زنده Supabase/Backup/Price Feed به‌صورت دستی انجام نشده است.
 - هیچ تغییر Schema/Data در Supabase و هیچ Deploy انجام نشده است.
+
+
+### دور سوم — تعیین تکلیف فایل‌های یکتای شاخه‌ها و قراردادهای متعارض
+
+#### فایل‌های یکتای شاخه‌ها
+
+| فایل/محتوای یکتا | شاخه | تصمیم |
+|---|---|---|
+| `docs/ORDER_INTENT_IDEMPOTENCY.md` | `fix/order-intent-replay-idempotency` | مفاهیم جدید UUID برای هر اقدام عمدی، عدم Dedup بر اساس symbol/side/size و معنای HTTP 202 به `docs/ORDER_IDEMPOTENCY.md` منتقل شد. تست مستقل `get_request_receipt` با payload/identity binding نیز به `tests/test_sqlite_store.py` منتقل شد. |
+| `docs/WORKER_FEED_STATUS_PATCH.md` | `work/market-state-worker-compat` | سند وضعیت Worker قدیمی بود؛ الزام feed-status broadcast، جلوگیری از stale-sweep هنگام upstream disconnect و نیاز به resume مجدد در سند Engine Price Feed ثبت شد. کد خارجی Worker وارد مخزن Engine نشد. |
+| `.github/workflows/protocol-debug.yml` | `feat/engine-price-feed-protocol-v1` | Workflow تشخیصی محدود به همان feature branch بود؛ در CI نهایی لازم نیست و منتقل نشد. |
+| `docs/CI_RLS_TEST_TRIGGER.md` | `ci/admin-deputy-rls-postgrest-verification` | فایل trigger موقت PR بود؛ Workflow نهایی PostgREST/RLS و اسکریپت‌های پایدار در شاخه هدف موجودند. منتقل نشد. |
+| `supabase/snapshots/live_schema.sql` | `automation/supabase-schema-snapshot` | Snapshot قدیمی 28-Migration و شامل schemaهای مدیریت‌شده بود؛ به‌عنوان migration یا کد فعال منتقل نشد. |
+| `docs/PROJECT_ROADMAP.md` | چند شاخه قدیمی و `main` | با `PRODUCTION_MASTER_CHECKLIST.md` و Roadmap فعلی جایگزین شده است؛ منتقل نشد. |
+| `src/trustmoney_engine/trading/financial.py` و `tests/test_financial_events.py` | شاخه‌های قدیمی Admin/Deputy، Worker Compatibility، Docs و Order HTTP | متعلق به Engine financial-event worker قدیمی است؛ با Cutover مستقیم مالی در Supabase تعارض دارد و عمداً منتقل نشد. |
+
+#### شاخه‌های قدیمی که محتوای کدشان از نسخه هدف عقب‌تر است
+
+- `fix/account-snapshot-reconciliation`، `fix/closed-market-margin-liquidation`، `fix/order-idempotency-replay`، `fix/outbox-account-version-recovery` و `fix/tick-queue-backpressure-engine`: فایل‌های کد/تست ارزشمندشان در شاخه هدف موجود است؛ اختلاف باقی‌مانده عمدتاً اسناد Roadmap تاریخی است.
+- `work/phase-3-market-state-contract`، `work/phase-3-engine-resilience` و `work/market-state-worker-compat`: نسخه‌های قدیمی‌تر Market Loop/Price Feed تست‌های کمتری دارند؛ موارد معادل یا قوی‌تر در شاخه هدف موجود است.
+- `feature/atomic-liquidation-outbox-recovery`: Outbox/Processor و تست‌های آن از نسخه فعلی محدودترند؛ شاخه هدف مسیر recovery مستقل و تست‌های جدیدتر دارد.
+- `work/order-http-lifecycle-coverage`: اسکریپت PostgREST شاخه هدف تابع `register_order_intent` و پوشش بیشتری دارد؛ فایل قدیمی منتقل نشد.
+- `work/admin-deputy-read-only`، `work/admin-deputy-access-audit`، `ci/isolated-admin-deputy-rls`: شامل migration timestamp قدیمی، مستندات تاریخی و کد مالی قدیمی‌اند؛ migration محتوای یکسان با نسخه نهایی دارد و فایل قدیمی منتقل نشد.
+- `work/docs-final-verification`، `work/docs-sync-current-state` و `work/auth-advisory-status`: نسخه‌های قدیمی‌تر docs و Engine financial worker هستند؛ هیچ کد مالی قدیمی منتقل نشد.
+- `work/remove-engine-financial-workflow` و `work/supabase-schema-sync`: مسیر مستقیم مالی و migrationهای موجود در شاخه هدف هستند؛ فایل یکتای مفید باقی‌مانده در آن‌ها وجود ندارد، جز Roadmap تاریخی.
+- `ops/production-backup-before-admin-deputy-migration`: نسخه قدیمی Backup فقط برای قبل از migration و با شرط Private repository بود؛ نسخه شاخه هدف برای backup پس از migration، محدود به main، با رمزنگاری/اعتبارسنجی و هش SHA-256 کامل‌تر است. Workflow قدیمی منتقل نشد.
+- `ci/isolated-admin-deputy-rls`: Workflow قدیمی CI و کد مالی پیش از Cutover دارد؛ CI نهایی شاخه هدف ماتریس Python، uv lock، API smoke و dependency audit را پوشش می‌دهد.
+
+#### وضعیت Auth advisory
+
+- شاخه `work/auth-advisory-status` یک هشدار قدیمی `auth_leaked_password_protection` را ثبت کرده بود.
+- بررسی read-only فعلی Supabase در 2026-12-08 با وضعیت `complete` و بدون هیچ warning/critical finding برگشت.
+- هیچ تنظیم Auth تغییر نکرد و هشدار قدیمی به‌عنوان وضعیت فعلی منتقل نشد.
+
+#### قراردادهای نهایی
+
+- `MARKET_STATE_CONTRACT.md` بخش نهایی `New-order gate clarification` را مرجع قرار می‌دهد: هر نوع سفارش جدید در بازار بسته رد می‌شود؛ سفارش پذیرفته‌شده پیش از بسته‌شدن بازار در Intake بدون مصرف attempt معطل می‌ماند؛ Pending موجود margin خود را حفظ می‌کند.
+- `ENGINE_PRICE_FEED_PROTOCOL_V1.md` اکنون قرارداد `feed_status` را مستند می‌کند؛ Engine آن را پشتیبانی می‌کند، اما تطبیق زندهٔ Worker خارج از این ممیزی Engine است.
+- `ORDER_IDEMPOTENCY.md` جزئیات قرارداد client و عدم Dedup عمدی را نیز پوشش می‌دهد.
+- Migration mismatch با نسخه live `20261205121420` در برابر فایل `20261205115000` همچنان باز و مانع هرگونه `db push` است.
+
+**نتیجه این دور:** همه شاخه‌های فهرست اولیه از نظر درخت فایل/مسیرهای یکتا مقایسه شده‌اند؛ فایل‌های یکتای مهم یا منتقل/در مستندات فعلی ادغام شده‌اند، یا با دلیل روشن کنار گذاشته شده‌اند. بازبینی معنایی فایل‌های اجرایی در بخش‌های حساس انجام شده است؛ بازبینی نهایی diff کل شاخه و اجرای یک‌باره تست‌ها هنوز باقی است.
