@@ -13,6 +13,7 @@ case "$DB_PATH" in
 esac
 
 mkdir -p "$DATA_DIR" "$(dirname "$DB_PATH")"
-chown -R engine:engine "$DATA_DIR"
+chown engine:engine "$DATA_DIR"
+chown engine:engine "$(dirname "$DB_PATH")"
 
 exec gosu engine "$@"
