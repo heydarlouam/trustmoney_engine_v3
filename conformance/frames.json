@@ -1,0 +1,11 @@
+{
+  "connected": "{\"type\":\"connected\",\"service\":\"trustmoney-price-hub\",\"provider\":\"BiQuote\",\"protocolVersion\":1,\"feed\":\"live\",\"prices\":{\"XAUUSD\":{\"type\":\"tick\",\"symbol\":\"XAUUSD\",\"bid\":2650.1,\"ask\":2650.5,\"mid\":2650.3,\"timestamp\":\"2026-12-08T10:00:00.000Z\",\"receivedAt\":\"2026-12-08T10:00:00.000Z\",\"source\":\"BiQuote\",\"marketState\":\"open\"},\"BTCUSD\":{\"type\":\"tick\",\"symbol\":\"BTCUSD\",\"bid\":91234.5,\"ask\":91240.1,\"mid\":91237.3,\"timestamp\":\"2026-12-08T10:00:00.000Z\",\"receivedAt\":\"2026-12-08T10:00:00.000Z\",\"source\":\"BiQuote\",\"marketState\":\"closed\"}},\"marketStates\":{\"XAUUSD\":{\"marketState\":\"open\",\"source\":\"BiQuote\",\"checkedAt\":\"2026-12-08T10:00:00.000Z\"},\"BTCUSD\":{\"marketState\":\"closed\",\"source\":\"BiQuote\",\"checkedAt\":\"2026-12-08T10:00:00.000Z\"}},\"timestamp\":\"2026-12-08T10:00:00.000Z\"}",
+  "resume_state": "{\"type\":\"resume_state\",\"protocolVersion\":1,\"symbol\":\"XAUUSD\",\"acknowledgedSequence\":0,\"highWatermark\":1,\"earliestRetainedSequence\":1,\"streamEpoch\":1,\"recoveryRequired\":false}",
+  "tick_event": "{\"type\":\"tick_event\",\"protocolVersion\":1,\"eventId\":\"1:XAUUSD:1\",\"sequence\":1,\"streamEpoch\":1,\"symbol\":\"XAUUSD\",\"bid\":2650.1,\"ask\":2650.5,\"mid\":2650.3,\"timestamp\":\"2026-12-08T10:00:00.000Z\",\"receivedAt\":\"2026-12-08T10:00:00.000Z\",\"source\":\"BiQuote\",\"marketState\":\"open\"}",
+  "replay_complete": "{\"type\":\"replay_complete\",\"protocolVersion\":1,\"symbol\":\"XAUUSD\",\"highWatermark\":1,\"streamEpoch\":1,\"recoveryRequired\":false}",
+  "market_state": "{\"type\":\"market_state\",\"protocolVersion\":1,\"symbol\":\"BTCUSD\",\"marketState\":\"closed\",\"source\":\"BiQuote\",\"checkedAt\":\"2026-12-08T10:00:00.000Z\"}",
+  "feed_status": "{\"type\":\"feed_status\",\"protocolVersion\":1,\"feed\":\"disconnected\",\"timestamp\":\"2026-12-08T10:00:00.000Z\"}",
+  "recovery_required": "{\"type\":\"recovery_required\",\"protocolVersion\":1,\"symbol\":\"XAGUSD\",\"reason\":\"upstream_feed_disconnected\"}",
+  "resume_required": "{\"type\":\"resume_required\",\"protocolVersion\":1}",
+  "ack_confirmed": "{\"type\":\"ack_confirmed\",\"protocolVersion\":1,\"symbol\":\"XAUUSD\",\"sequence\":1,\"streamEpoch\":1,\"eventId\":\"1:XAUUSD:1\"}"
+}
