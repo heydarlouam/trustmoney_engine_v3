@@ -59,11 +59,39 @@ class OrderIntent(BaseModel):
         return self
 
 
+class _RequestLockRegistry:
+    """Serialize retries of one request ID without blocking unrelated orders."""
+
+    def __init__(self) -> None:
+        self._guard = asyncio.Lock()
+        self._entries: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    @asynccontextmanager
+    async def hold(self, request_id: str) -> AsyncIterator[None]:
+        async with self._guard:
+            current = self._entries.get(request_id)
+            lock = current[0] if current is not None else asyncio.Lock()
+            users = current[1] + 1 if current is not None else 1
+            self._entries[request_id] = (lock, users)
+        try:
+            async with lock:
+                yield
+        finally:
+            async with self._guard:
+                current = self._entries.get(request_id)
+                if current is not None:
+                    if current[1] <= 1:
+                        self._entries.pop(request_id, None)
+                    else:
+                        self._entries[request_id] = (lock, current[1] - 1)
+
+
 def create_app(
     database_path: Path,
     worker_token: str,
     *,
     price_feed_url: str = "",
+    price_feed_token: str = "",
     price_staleness_seconds: float = 5.0,
     price_startup_timeout_seconds: float = 15.0,
     max_concurrent_accounts: int = 16,
@@ -73,6 +101,7 @@ def create_app(
     if max_concurrent_accounts < 1 or max_concurrent_accounts > 32:
         raise ValueError("max_concurrent_accounts_invalid")
     store = SQLiteStore(database_path)
+    request_locks = _RequestLockRegistry()
     market_state = MarketState(price_staleness_seconds)
     runtimes = RuntimeManager(store)
     order_processor = OrderProcessor(INSTRUMENTS, price_staleness_seconds)
@@ -91,7 +120,25 @@ def create_app(
         else None
     )
     price_client = (
-        PriceFeedClient(price_feed_url, market_state, on_quote=market_processor.notify_quote)
+        PriceFeedClient(
+            price_feed_url,
+            market_state,
+            on_quote=market_processor.notify_quote,
+            on_market_state=market_processor.notify_market_state,
+            price_feed_token=price_feed_token,
+            source_cursors=store.market_source_cursors,
+            on_tick_event=lambda quote, event_id, sequence, stream_epoch: (
+                market_processor.notify_quote(
+                    quote,
+                    source_event_id=event_id,
+                    source_sequence=sequence,
+                    source_stream_epoch=stream_epoch,
+                )
+            ),
+            on_recovery_required=market_processor.mark_external_recovery_required,
+            on_recovery_pending=market_processor.mark_external_recovery_pending,
+            on_replay_complete=market_processor.complete_symbol_recovery_after_replay,
+        )
         if price_feed_url.strip()
         else None
     )
@@ -108,8 +155,13 @@ def create_app(
                 price_client is not None
                 and price_client.is_connected
                 and price_client.is_handshaken
+                and price_client.is_protocol_ready
             ),
             max_concurrency=max_concurrent_accounts,
+            symbol_processing_state=lambda symbol: market_processor.symbol_states.get(
+                symbol, "RECOVERY_REQUIRED"
+            ),
+            symbol_pending_ticks=store.pending_market_tick_count,
         )
         if bootstrap is not None
         else None
@@ -148,7 +200,11 @@ def create_app(
                 await price_client.start()
                 deadline = asyncio.get_running_loop().time() + price_startup_timeout_seconds
                 while asyncio.get_running_loop().time() < deadline:
-                    report = market_readiness(market_state, price_client)
+                    report = market_readiness(
+                        market_state,
+                        price_client,
+                        symbol_processing_states=market_processor.symbol_states,
+                    )
                     if report["ready"] is True:
                         break
                     await asyncio.sleep(0.1)
@@ -185,7 +241,14 @@ def create_app(
 
     @app.get("/ready")
     def readiness(response: Response) -> dict[str, object]:
-        report = market_readiness(market_state, price_client)
+        report = market_readiness(
+            market_state,
+            price_client,
+            symbol_processing_states=market_processor.symbol_states,
+        )
+        report["tick_processing"] = market_processor.metrics
+        report["symbol_processing_states"] = market_processor.symbol_states
+        report["symbol_tick_metrics"] = market_processor.symbol_metrics
         if market_processor.fatal_error is not None:
             report["ready"] = False
             report["status"] = "processing_degraded"
@@ -201,63 +264,108 @@ def create_app(
     ) -> dict[str, str]:
         if x_worker_token is None or not hmac.compare_digest(x_worker_token, worker_token):
             raise HTTPException(status_code=401, detail="unauthorized_worker")
-        if intake_worker is None or not intake_worker.is_running:
-            raise HTTPException(status_code=503, detail="order_intake_unavailable")
-        if intent.operation == "place_order" and intent.order_type == "market":
-            status = market_state.market_status(intent.symbol or "")
-            if status == "closed":
-                raise HTTPException(status_code=409, detail="market_closed")
-            if status != "open":
-                raise HTTPException(status_code=409, detail="market_state_unavailable")
-        if intent.operation == "close_order":
-            try:
-                runtime = runtimes.get_or_load(str(intent.user_id))
-                raw_order = next(
-                    (item for item in runtime.active_orders
-                     if str(item.get("id")) == str(intent.order_id)),
-                    None,
-                )
-            except KeyError:
-                raw_order = None
-            if raw_order is not None:
-                status = market_state.market_status(str(raw_order.get("symbol", "")))
-                if status == "closed":
-                    raise HTTPException(
-                        status_code=409, detail="market_closed_manual_close_not_allowed"
-                    )
-                if status != "open":
-                    raise HTTPException(status_code=409, detail="market_state_unavailable")
-        now = datetime.now(UTC).isoformat()
+
+        request_id = str(intent.request_id)
+        user_id = str(intent.user_id)
         payload = intent.model_dump(mode="json", exclude_unset=True)
-        try:
-            result = store.accept_request(
-                request_id=str(intent.request_id),
-                user_id=str(intent.user_id),
-                operation=intent.operation,
-                payload=payload,
-                now=now,
-                order_intent_registered=intent.operation != "place_order",
-            )
+
+        # The lock is scoped to one idempotency key. It covers receipt creation
+        # and the remote reservation so concurrent retries cannot race, while
+        # unrelated users/orders continue independently.
+        async with request_locks.hold(request_id):
+            is_replay = store.has_request_receipt(request_id)
+
+            # A replay returns the original acceptance even if market/readiness
+            # changed after the first delivery. Payload/identity are still checked
+            # transactionally by accept_request below.
+            if not is_replay:
+                if intake_worker is None or not intake_worker.is_running:
+                    raise HTTPException(status_code=503, detail="order_intake_unavailable")
+                if intent.operation == "place_order":
+                    symbol_state = market_processor.symbol_states.get(
+                        intent.symbol or "", "RECOVERY_REQUIRED"
+                    )
+                    if symbol_state in {"RECOVERY_REQUIRED", "RECOVERY_PENDING"}:
+                        raise HTTPException(
+                            status_code=409, detail="market_tick_recovery_required"
+                        )
+                if intent.operation == "place_order":
+                    status = market_state.market_status(intent.symbol or "")
+                    if status == "closed":
+                        raise HTTPException(status_code=409, detail="market_closed")
+                    if status != "open":
+                        raise HTTPException(status_code=409, detail="market_state_unavailable")
+                if intent.operation in {"close_order", "modify_order", "cancel_order"}:
+                    try:
+                        runtime = runtimes.get_or_load(user_id)
+                        raw_order = next(
+                            (item for item in runtime.active_orders
+                             if str(item.get("id")) == str(intent.order_id)),
+                            None,
+                        )
+                    except KeyError:
+                        raw_order = None
+                    if raw_order is not None:
+                        order_symbol = str(raw_order.get("symbol", ""))
+                        if market_processor.symbol_states.get(
+                            order_symbol, "RECOVERY_REQUIRED"
+                        ) in {"RECOVERY_REQUIRED", "RECOVERY_PENDING"}:
+                            raise HTTPException(
+                                status_code=409,
+                                detail="market_tick_processing_unavailable_order_mutation_not_allowed",
+                            )
+                        status = market_state.market_status(order_symbol)
+                        if status == "closed":
+                            detail = (
+                                "market_closed_manual_close_not_allowed"
+                                if intent.operation == "close_order"
+                                else "market_closed_order_mutation_not_allowed"
+                            )
+                            raise HTTPException(status_code=409, detail=detail)
+                        if status != "open":
+                            raise HTTPException(
+                                status_code=409, detail="market_state_unavailable"
+                            )
+
+            try:
+                result = store.accept_request(
+                    request_id=request_id,
+                    user_id=user_id,
+                    operation=intent.operation,
+                    payload=payload,
+                    now=datetime.now(UTC).isoformat(),
+                    order_intent_registered=intent.operation != "place_order",
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
             if intent.operation == "place_order":
-                if supabase_client is None:
+                registration_state = store.order_intent_registration_state(request_id)
+                if registration_state == 0:
+                    if supabase_client is None:
+                        raise HTTPException(
+                            status_code=503, detail="order_intent_registration_unavailable"
+                        )
+                    try:
+                        reservation = await supabase_client.register_order_intent(payload)
+                    except Exception as registration_error:
+                        # Keep state=0. The next exact retry or startup reconciliation
+                        # can safely retry the same Supabase idempotency key.
+                        raise HTTPException(
+                            status_code=503, detail="order_intent_registration_unavailable"
+                        ) from registration_error
+                    if reservation.get("status") not in {"pending", "completed"}:
+                        raise HTTPException(
+                            status_code=503, detail="order_intent_registration_unavailable"
+                        )
+                    store.mark_order_intent_registered(request_id)
+                elif registration_state not in {1, 2}:
                     raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
+                        status_code=409, detail="order_intent_receipt_state_invalid"
                     )
-                try:
-                    reservation = await supabase_client.register_order_intent(payload)
-                except Exception as registration_error:
-                    raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
-                    ) from registration_error
-                if reservation.get("status") not in {"pending", "completed"}:
-                    raise HTTPException(
-                        status_code=503, detail="order_intent_registration_unavailable"
-                    )
-                store.mark_order_intent_registered(str(intent.request_id))
-            if intake_worker is not None:
+
+            if intake_worker is not None and intake_worker.is_running:
                 intake_worker.notify_new_work()
             return result
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     return app

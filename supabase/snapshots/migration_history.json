@@ -3,8 +3,8 @@
   "project_name": "trustmoney_tm",
   "region": "ap-southeast-2",
   "postgres_major": 17,
-  "snapshot_observed_at": "2026-12-06",
-  "registered_migration_count": 28,
+  "snapshot_observed_at": "2026-12-08",
+  "registered_migration_count": 33,
   "migrations": [
     {
       "version": "20261205044443",
@@ -117,7 +117,27 @@
     {
       "version": "20261205211011",
       "name": "supabase_financial_apply_payload_validation_v1"
+    },
+    {
+      "version": "20261206083008",
+      "name": "admin_deputy_read_only_access"
+    },
+    {
+      "version": "20261206083221",
+      "name": "deputy_read_only_request_guard"
+    },
+    {
+      "version": "20261206112321",
+      "name": "supabase_direct_financial_and_order_intents"
+    },
+    {
+      "version": "20261206112802",
+      "name": "fix_order_intent_client_request_type"
+    },
+    {
+      "version": "20261206143317",
+      "name": "admin_deputy_management_read_access"
     }
   ],
-  "observed_at": "2026-12-06"
+  "observed_at": "2026-12-08"
 }

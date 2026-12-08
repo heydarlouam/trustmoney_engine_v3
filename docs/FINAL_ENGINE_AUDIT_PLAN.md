@@ -1,33 +1,42 @@
-# TrustMoney Engine V3 — completion and release audit
+# TrustMoney Engine V3 — historical completion/release audit (superseded)
 
-Audit date: 2026-12-06  
+> **Historical snapshot — not the current release checklist.** This document
+> preserves an earlier audit assembled on 2026-12-07 around the
+> `fix/order-idempotency-replay` review branch and its then-open stacked PRs.
+> Its branch names, PR states, CI runs, migration counts, and remaining-gate
+> descriptions are historical and must not be used to determine current status.
+> The authoritative current status, branch, acceptance evidence, and next
+> actions are maintained in the root
+> [`PRODUCTION_MASTER_CHECKLIST.md`](../PRODUCTION_MASTER_CHECKLIST.md). The chronological
+> implementation record is in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md).
+
+Audit snapshot date: 2026-12-07  
 Repository: `heydarlouam/trustmoney_engine_v3`  
-Current branch: `main`  
-Merged work: PR #4 (Supabase financial ownership/schema sync), PR #5 (order HTTP lifecycle coverage).  
-Supabase: `trustmoney_tm` (`jjzrgbbobhpjjduegeal`)
-
-> **Historical audit snapshot:** مرجع وضعیت جاری و کارهای باقیمانده فقط [`PRODUCTION_MASTER_CHECKLIST.md`](../PRODUCTION_MASTER_CHECKLIST.md) در ریشه مخزن است. این سند به‌عنوان شواهد و زمینه ممیزی تاریخی حفظ شده و نباید به‌عنوان رودمپ فعال استفاده شود.
+Historical review branch: `fix/order-idempotency-replay`  
+Supabase project reference: `jjzrgbbobhpjjduegeal`
 
 ## 1. Completed and verified
 
-### Financial ownership
+### Financial ownership — current contract reference
 
-- Supabase owns deposit, withdrawal debit/refund, approval/rejection, and admin
-  balance-adjustment mutations through `engine_apply_financial_event_v1`.
-- Applied migrations 26–28. The function is SECURITY DEFINER with empty
-  `search_path`; execute is revoked from PUBLIC, anon, and authenticated and
-  granted only to service_role.
-- Engine sends request ID, worker lease owner, expected account version, and
-  only the local-first withdrawal-order rejection fact. It does not submit a
-  computed balance delta or account snapshot.
-- Supabase locks Account → Transaction → Financial Event, validates lease,
-  active admin identity, linked transaction, transaction amount, withdrawal
-  network/destination, and decision type; then atomically computes balance,
-  equity, free margin, margin level, account version, transaction state,
-  balance history, and idempotent event result.
-- Engine remains the queue/lease orchestrator and reconciles the authoritative
-  returned snapshot into SQLite. The legacy completion RPC remains temporarily
-  for rollback compatibility.
+This archived audit originally mixed the pre-cutover Engine financial queue
+model with the later Supabase-owned execution model. The current contract is
+maintained in [`SUPABASE_CONTRACT.md`](SUPABASE_CONTRACT.md), not in the
+historical notes below this heading.
+
+Current ownership is synchronous and Supabase-owned: authenticated financial
+RPCs create/reuse `financial_events` audit/idempotency/result records and
+apply the financial operation within the same Supabase transaction. The Engine
+does not poll, claim, lease, retry, or consume `financial_events`. The legacy
+Engine-facing financial claim/complete/fail/renew/apply RPCs have their API-role
+EXECUTE grants revoked. The private Supabase helper performs the internal
+application; no financial worker or Engine-side financial receipt flow exists.
+
+The cutover and local-first order-intent registration were introduced by
+`20261206112321_supabase_direct_financial_and_order_intents`, followed by
+`20261206112802_fix_order_intent_client_request_type`. The read-only audit
+script is `scripts/engine_financial_removal_audit.sql`. Refer to the current
+Supabase contract for the complete lifecycle and invariants.
 
 ### Order lifecycle HTTP coverage
 
@@ -48,7 +57,8 @@ Real PostgREST HTTP integration verifies:
 - Last valid quote retained for closed markets but not used for normal execution.
 - Pending triggers and SL/TP deferred while closed.
 - Open symbols continue independently.
-- Pending placement while closed is accepted but not triggered until live reopen.
+- New pending placement is rejected while closed. A request accepted while open
+  but reaching Intake after close is deferred without consuming an attempt until reopen.
 - Market orders and manual close are rejected for closed/unknown markets.
 - Account liquidation can use last-known closed-market prices; Outbox records
   price provenance and timestamps.
@@ -113,6 +123,66 @@ RPC only in a separate reviewed migration.
 
 ### D. Network and operational resilience
 
+- Account-version conflict recovery is implemented on the unmerged branch
+  `fix/outbox-account-version-recovery`. It handles only explicit PostgreSQL
+  version-conflict responses, bootstraps the authoritative remote account,
+  validates/replays the unresolved FIFO order transitions, and atomically
+  rebases SQLite snapshots and Outbox payload versions.
+- Recovery fails closed on order/margin/version mismatches, malformed state,
+  non-liquidation negative balances, and external balance changes racing a
+  queued liquidation. It does not change order request IDs or Supabase schema.
+- Final reviewed recovery comparator checks every persisted `Order` dataclass field, including realized PnL, exit price, terminal reasons, and fill/close timestamps. Seven regression cases prove mismatches fail closed.
+- Latest Engine CI on head `1f7a96b294b02e13fd7d3b7a56428c42e806d211` passed **165 tests**, Ruff, and Mypy (run `47735987788`).
+- Dedicated GitHub Actions live integration run `47703335738` passed against
+  `trustmoney_tm`. It used the real PostgREST HTTP API, production
+  `SupabaseEngineClient`, production `OutboxDispatcher`, and a real temporary
+  SQLite database. The Action induced a remote account-version conflict after
+  local order commit, verified fresh HTTP bootstrap and atomic SQLite/payload
+  rebase, retried the unchanged request ID, synchronized exactly one order,
+  and verified final Supabase version 3 and balance 10099.60.
+- The disposable Auth user and all scoped fixture rows were deleted and
+  verified. No pre-existing user/account/order data, schema, migration, Worker,
+  or deployment was changed.
+- The live Action covers the end-to-end single market-placement conflict path.
+  Multi-event FIFO replay and fail-closed edge cases remain covered by automated
+  unit tests; they were not all replayed against the live project.
+- PR #24 remains draft, unmerged, and undeployed. No schema, Worker, or
+  pre-existing Supabase production data was changed.
+
+- Account snapshot reconciliation is hardened on the unmerged branch
+  fix/account-snapshot-reconciliation: active-order accounts reconcile every
+  2 seconds; flat/idle snapshots reconcile every 30 seconds.
+- The per-account lock is acquired before the remote bootstrap request, and
+  accounts with unresolved Intake or Outbox work are skipped. Active local
+  orders and local floating PnL are preserved; remote active orders missing
+  from local operational state are atomically hydrated.
+- Bootstrap validation checks account identity/version, account formulas, and
+  used/pending margin against active-order margins. Unsafe or malformed state
+  fails closed. Decimal account metrics use ROUND_HALF_UP.
+- Engine CI run 47704771555 on commit
+  3c6e26146f59017d28ac6b571ff779a8219d9835 passed 164 tests, Ruff, and Mypy.
+  This phase did not run a live mutating Supabase test; the bootstrap function
+  contract was inspected read-only and tests used real SQLite with a fake
+  bootstrap client.
+- No Supabase schema/data, SQLite schema, Cloudflare Worker, or deployment was
+  changed. Draft PR #25 is stacked on Draft PR #24; both remain unmerged.
+
+- Order request idempotency replay is hardened on the unmerged branch
+  fix/order-idempotency-replay. Existing request receipts are replayed before
+  current market/worker checks; duplicate place-order requests call the
+  Supabase intent RPC only when local registration is still unconfirmed.
+- A previously rejected/failed local intent is not resurrected by an ordinary
+  client replay. Ambiguous registration timeouts remain retryable with the
+  same request ID. A per-request-ID async lock now serializes receipt creation and Supabase reservation for concurrent identical deliveries without blocking distinct IDs. Ambiguous registration failure remains retryable; different payload reuse remains a 409 conflict.
+- Engine CI push run 47732599507 and PR run 47732608313 on integrated code commit
+  020f977a9f13b483359679fdb5bc269cdb76c80e passed 168 tests, Ruff, and Mypy.
+  The tests also prove a completed Intake request replay cannot reapply its
+  account/order transition or create a second Outbox event.
+- Existing live PostgREST run 47644175627 covers exact order-intent and order
+  sync RPC replay. No new live Supabase mutation test was run in this phase.
+- No Supabase schema/data, SQLite schema, Cloudflare Worker, or deployment
+  changed. Draft PR #26 is stacked on #25 and #24; all remain unmerged.
+
 - Supabase disconnect, latency, timeout, rate limit, and reconnect fault injection.
 - Price Worker disconnect/reconnect, stale quote, and market-state loss.
 - Hard-kill/restart under concurrent order and financial activity.
@@ -120,7 +190,7 @@ RPC only in a separate reviewed migration.
   Outbox backlog.
 - Multi-host fencing is not implemented; current process lock is same-host local
   filesystem only.
-- SQLite backup restore and Supabase reconciliation drills.
+- SQLite backup/restore drills and post-restore cross-system reconciliation (separate from the periodic account snapshot reconciler now covered by PR #25).
 - Queue age, retry, dead-letter, lease expiry, and recovery monitoring/runbook.
 - Test claim/lease-renewal RPCs in a safe isolated environment. The live smoke
   intentionally does not claim the global queue because it could lease real-user
@@ -163,3 +233,46 @@ simultaneously for 30 continuous seconds.
 
 Partial Close, Cloudflare Order Worker, and any new Supabase tables remain
 deferred unless explicitly approved.
+
+
+### Closed-market margin and liquidation — implemented on review branch
+
+- Closed-market open positions retain used margin; pending orders retain pending
+  margin; last-valid marks remain in floating PnL/equity; other open symbols
+  continue processing.
+- Ordinary cancel/close/modify requests are rejected while closed and safely
+  deferred without consuming retry attempts if the market closes after request
+  acceptance but before local processing.
+- Account-wide liquidation is the explicit exception: it closes every open
+  position using live quotes for open markets and retained last-valid Bid/Ask
+  for closed markets, cancels pending orders, and records price provenance.
+- SQLite-backed tests cover closed-market reservations and mixed open/closed
+  account liquidation. Final branch head 1adbcb7029843cd58f4d91bc96e6606eb7f8a3c7
+  passed Engine CI push run 47712260204 and PR run 47712254289: 170 tests,
+  Ruff, and Mypy (26 source files). One Starlette/httpx deprecation warning
+  remains. No production, Supabase, or Worker changes were made.
+
+
+## Phase closure and next phase — 2026-12-07
+
+- Closed-market margin and liquidation phase: **CLOSED — user approved**.
+  Final verification: 170 tests, Ruff, Mypy (26 source files), Push CI
+  `47712364401`, and PR CI `47712368697`, all successful. The sole warning
+  is a non-blocking Starlette/httpx TestClient deprecation notice.
+- PR #28 remains Draft/open/unmerged in the stacked chain; this phase closure
+  does not authorize merge or deployment.
+- Tick Queue Backpressure: **Engine-local implementation completed and
+  documented** in [`TICK_QUEUE_BACKPRESSURE.md`](TICK_QUEUE_BACKPRESSURE.md).
+  The current implementation uses a durable SQLite per-symbol journal and
+  sequential consumers. Worker-originated event identity/sequence/epoch,
+  durable retention, ACK, replay/high-watermark handoff, and retention-gap
+  recovery remain separate integration gates; local journaling alone does not
+  prove end-to-end no-loss delivery.
+
+
+### Feed interruption continuity — Engine Tick phase hardening
+
+- A feed disconnect/unknown state on a symbol with prior local Tick history or an active/pending order now durably sets `RECOVERY_REQUIRED`.
+- A socket reconnect, open-state refresh, or latest quote cannot clear this marker. Only verified upstream continuity/replay may invoke the explicit recovery handoff.
+- `FEED_UNAVAILABLE` is limited to a first-use symbol with no local Tick history and no active order; the first durable live Tick may establish that initial baseline.
+- Healthy symbols remain independent. This is a fail-closed Engine guard until the Price Worker durable ACK/Replay protocol is delivered.

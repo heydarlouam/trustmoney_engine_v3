@@ -817,6 +817,14 @@ export type Database = {
         }
         Returns: Json
       }
+      engine_register_order_intent_v1: {
+        Args: { p_intent: Json }
+        Returns: Json
+      }
+      engine_reject_order_intent_v1: {
+        Args: { p_error: string; p_request_id: string; p_user_id: string }
+        Returns: Json
+      }
       engine_renew_financial_event_v1: {
         Args: {
           p_lease_seconds?: number
