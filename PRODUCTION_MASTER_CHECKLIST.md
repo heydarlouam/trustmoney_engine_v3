@@ -362,6 +362,7 @@
 
 - خروجی read-only Supabase، نسخهٔ زندهٔ `withdrawal_review_policy_v2` را `20261205121420` ثبت می‌کند.
 - تمام شاخه‌های بررسی‌شده فایل `supabase/migrations/20261205115000_withdrawal_review_policy_v2.sql` را دارند و هیچ فایلی با پیشوند نسخهٔ زنده `20261205121420` پیدا نشد.
+- بررسی read-only با `pg_get_functiondef` نشان داد تابع زنده `public.engine_complete_financial_event_v1` از `p_request_id` استفاده می‌کند، اما فایل SQL موجود به `v_request_id` اعلام‌نشده ارجاع می‌دهد. بنابراین فقط timestamp متفاوت نیست؛ body فایل نیز عین تعریف زنده نیست و ممکن است نسخهٔ تاریخی قبل از اصلاح باشد.
 - این اختلاف صرفاً با Rename حدسی حل نمی‌شود. فایل فعلی دست‌نخورده باقی ماند و در اسناد ثبت شد.
 - تا تعیین منشأ اختلاف، اجرای `supabase db push` یا هر Migration replay ممنوع است.
 
