@@ -1623,3 +1623,101 @@ def test_protocol_v1_handshake_requires_explicit_feed_status() -> None:
     assert not client.is_handshaken
     assert client._feed_status is None
     assert client._resume_requested is False
+
+
+@pytest.mark.parametrize(
+    ("replay_high_watermark", "replay_stream_epoch", "expected_error"),
+    [
+        (6, 2, "replay_complete_high_watermark_mismatch"),
+        (5, 3, "replay_complete_stream_epoch_mismatch"),
+    ],
+)
+def test_replay_complete_must_match_resume_state_contract(
+    replay_high_watermark: int,
+    replay_stream_epoch: int,
+    expected_error: str,
+) -> None:
+    now = datetime.now(UTC)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(max_age_seconds=5),
+        price_feed_token="x" * 32,
+        clock=lambda: now,
+        source_cursors=lambda: {
+            symbol: {"sequence": 5 if symbol == "XAUUSD" else 0,
+                     "streamEpoch": 1 if symbol == "XAUUSD" else 0}
+            for symbol in SUPPORTED_SYMBOLS
+        },
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 5,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 2,
+        "recoveryRequired": False,
+    }))
+
+    with pytest.raises(PriceFeedPayloadError, match=expected_error):
+        client.handle_message(json.dumps({
+            "type": "replay_complete",
+            "protocolVersion": 1,
+            "symbol": "XAUUSD",
+            "highWatermark": replay_high_watermark,
+            "streamEpoch": replay_stream_epoch,
+            "recoveryRequired": False,
+        }))
+
+
+def test_replay_complete_rejects_source_cursor_epoch_regression() -> None:
+    now = datetime.now(UTC)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        MarketState(max_age_seconds=5),
+        price_feed_token="x" * 32,
+        clock=lambda: now,
+        source_cursors=lambda: {
+            symbol: {"sequence": 5 if symbol == "XAUUSD" else 0,
+                     "streamEpoch": 3 if symbol == "XAUUSD" else 0}
+            for symbol in SUPPORTED_SYMBOLS
+        },
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 5,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 2,
+        "recoveryRequired": False,
+    }))
+
+    with pytest.raises(
+        PriceFeedPayloadError,
+        match="replay_complete_source_cursor_epoch_regression",
+    ):
+        client.handle_message(json.dumps({
+            "type": "replay_complete",
+            "protocolVersion": 1,
+            "symbol": "XAUUSD",
+            "highWatermark": 5,
+            "streamEpoch": 2,
+            "recoveryRequired": False,
+        }))
