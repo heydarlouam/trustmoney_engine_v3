@@ -863,6 +863,12 @@ def test_tick_event_ack_is_queued_only_after_durable_callback_finishes() -> None
         "wss://example.invalid/ws",
         MarketState(5),
         price_feed_token="x" * 32,
+        source_cursors=lambda: {
+            "ETHUSD": {
+                "sequence": persisted[-1] if persisted else 0,
+                "streamEpoch": 1 if persisted else 0,
+            }
+        },
         on_tick_event=persist,
     )
     handshake = {
@@ -1271,6 +1277,9 @@ def test_replay_complete_clears_local_recovery_only_when_worker_confirms_continu
         "wss://example.invalid/ws",
         MarketState(5),
         price_feed_token="x" * 32,
+        source_cursors=lambda: {
+            "XAUUSD": {"sequence": 5, "streamEpoch": 1},
+        },
         on_replay_complete=lambda symbol: completed.append(symbol),
         on_recovery_required=lambda symbol, reason: terminal.append((symbol, reason)),
     )
