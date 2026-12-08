@@ -262,3 +262,22 @@ def test_market_tick_commit_rolls_back_snapshot_orders_and_outbox_together(tmp_p
         assert tuple(order) == ("open", 1)
         assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
     assert store.account_versions("u1") == (1, 1)
+
+
+def test_request_receipt_lookup_is_payload_bound_and_replay_stable(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    store = SQLiteStore(tmp_path / "engine.sqlite3")
+    payload = {"request_id": "r1", "size": "0.01"}
+    accepted = store.accept_request("r1", "u1", "place_order", payload, "now")
+
+    assert store.get_request_receipt("r1", "u1", "place_order", payload) == accepted
+    assert store.get_request_receipt("r2", "u1", "place_order", payload) is None
+    with pytest.raises(ValueError, match="different_payload"):
+        store.get_request_receipt(
+            "r1", "u1", "place_order", {"request_id": "r1", "size": "0.02"}
+        )
+    with pytest.raises(ValueError, match="different_identity"):
+        store.get_request_receipt("r1", "u2", "place_order", payload)
