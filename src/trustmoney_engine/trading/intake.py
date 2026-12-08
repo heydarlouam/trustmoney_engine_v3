@@ -287,21 +287,11 @@ class OrderIntakeWorker:
         if status != "open":
             raise MarketNotTradableDeferred("market_state_unavailable_order_mutation_deferred")
 
-    def _ensure_market_allows_placement(self, symbol: str, order_type: str) -> None:
+    def _ensure_market_open_for_placement(self, symbol: str) -> None:
         status = self.quotes.market_status(symbol)
-        if order_type == "market":
-            if status == "closed":
-                raise MarketNotTradableDeferred("market_closed_order_placement_deferred")
-            if status != "open":
-                raise MarketNotTradableDeferred(
-                    "market_state_unavailable_order_placement_deferred"
-                )
-            return
-
-        # Pending orders reserve margin at their requested entry price and do not
-        # execute against a market quote. A known closed market is therefore a
-        # valid registration state; UNKNOWN remains fail-closed.
-        if status not in {"open", "closed"}:
+        if status == "closed":
+            raise MarketNotTradableDeferred("market_closed_order_placement_deferred")
+        if status != "open":
             raise MarketNotTradableDeferred(
                 "market_state_unavailable_order_placement_deferred"
             )
@@ -332,7 +322,7 @@ class OrderIntakeWorker:
                     "market_tick_processing_unavailable"
                 )
             await self._ensure_symbol_tick_queue_drained(symbol)
-            self._ensure_market_allows_placement(symbol, str(payload["order_type"]))
+            self._ensure_market_open_for_placement(symbol)
             instrument = self.instruments.get(symbol)
             if instrument is None or not instrument.enabled:
                 raise ValueError("instrument_unavailable")
@@ -422,7 +412,7 @@ class OrderIntakeWorker:
             ):
                 raise MarketNotTradableDeferred("market_tick_processing_unavailable")
             await self._ensure_symbol_tick_queue_drained(symbol)
-            self._ensure_market_allows_placement(symbol, str(payload["order_type"]))
+            self._ensure_market_open_for_placement(symbol)
         account_version, previous_local_version = self.store.account_versions(user_id)
         next_local_version = previous_local_version + 1
         order_data = _order_to_dict(changed_order)
