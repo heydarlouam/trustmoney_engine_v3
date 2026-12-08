@@ -26,6 +26,7 @@ The live project reports 33 registered migrations. The repository tracks 17 migr
 - All 10 public application tables have RLS enabled.
 - Authenticated has SELECT grants but no direct INSERT/UPDATE/DELETE grants on the application tables.
 - The seven global management SELECT policies use `private.is_active_management_viewer_v1()`.
+- The existing `transactions_select_own_or_admin` policy separately allows own-row reads or reads by an active Admin/Deputy; it does not depend on the seven-policy helper.
 - The helper is SECURITY DEFINER with an empty `search_path` and `row_security=off`; it returns true only for the caller's active Admin or Deputy profile.
 - Ordinary users retain own-row access to profiles, accounts, orders, balance history, and transactions. They do not receive access to financial/order/liquidation event rows.
 - Instruments remain readable to authenticated users; wallets remain limited by the active-wallet policy.
@@ -45,6 +46,7 @@ The live project reports 33 registered migrations. The repository tracks 17 migr
 ## Verification evidence
 
 - Live read-only security audit: `scripts/admin_deputy_security_audit.sql`; last recorded result PASS, with 10/10 public tables under RLS, 14 SELECT policies, no direct authenticated/anon table DML grants, and seven global management read policies.
+- Read-only SQL recheck on 2026-12-08 returned 14 public policies (all SELECT) and zero `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`/`REFERENCES`/`TRIGGER` grants to `anon` or `authenticated`.
 - Isolated Admin/Deputy/User JWT + PostgREST RLS workflow passed: run `47661633400`.
 - Financial/order PostgREST integration passed on the Engine phase-3 branch: run `47675684507`.
 - The current integration refactor has not rerun tests; final test execution remains deferred until all branch and file reviews are complete.
