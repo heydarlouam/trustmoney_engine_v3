@@ -45,13 +45,26 @@ The ACK boundary is durable Engine SQLite append, not completion of trading eval
 - Other symbols remain independently eligible after their own replay/recovery state is resolved. A symbol with an unprovable gap is not treated as healthy merely because other symbols are ready.
 - Market readiness waits for the protocol handshake and the per-symbol resume/replay result, in addition to the existing market-state and fresh-quote checks.
 
-## 5. Closed-market and interruption handling
+## 5. Upstream feed status and market-state authority
+
+The protocol supports a Worker `feed_status` message with an ISO timestamp and one of `live`, `subscribed`, `connecting`, `handshaking`, `disconnected`, or `error`.
+
+- On `connecting`, `handshaking`, `disconnected`, or `error`, Engine marks every symbol market state `unknown`, not `closed`. Cached quotes remain provenance only and cannot be used for fresh execution or closed-market liquidation.
+- On a transition back to `live` or `subscribed` after a discontinuity, Engine invalidates the previous resume/replay completion set and requests a new durable resume. It does not restore market tradability from feed status alone.
+- `subscribed` confirms the upstream connection and symbol subscription; it does not prove that any individual market is open. Each symbol still requires valid market-state evidence and its own replay/live handoff.
+- The Worker must broadcast feed-status transitions to already-connected Engine clients, not only include the state in the initial handshake. Otherwise an upstream BiQuote disconnect can remain invisible while the Engine WebSocket stays connected.
+- The Worker must not classify stale cached prices as `closed` while the upstream feed is unhealthy. Stale-market sweeps should run only while the upstream status is `live` or `subscribed`; `live` should be established by a fresh open-market tick, not by replaying a stale cached quote.
+- Engine unit coverage exists for feed-status invalidation, ignoring closed sweeps during disconnection, and requiring a new resume after reconnection. These tests have not been run in the current integration pass.
+
+The Engine-side handler is implemented. The matching Worker broadcast/sweep behavior is an external protocol requirement and has not been revalidated or deployed as part of this Engine-only review.
+
+## 6. Closed-market and interruption handling
 
 A Worker `tick_event` is an event accepted while its market was open. If it is replayed after the Engine has observed a later close/disconnect, the Engine still appends it with arrival-time `market_state=open`; it does not rewrite a valid pre-close event as a closed-market execution quote. Current closed-market state continues to gate new order mutations and execution.
 
 If the symbol is already locally `RECOVERY_REQUIRED`, retained Worker events may still be durably appended and ACKed so source continuity is not lost again. The local processing lane remains blocked by its recovery marker; those retained rows are not executed until an explicitly verified recovery handoff is performed. This is intentionally fail-closed.
 
-## 6. Verification and deployment boundary
+## 7. Verification and deployment boundary
 
 - Engine unit tests cover protocol parsing, authenticated-version handshake behavior, resume cursor construction, ACK-after-callback ordering, source sequence continuity, stream epoch progression, duplicate delivery, changed-payload rejection, SQLite restart persistence, and durable replay append while a symbol is recovery-blocked.
 - Tests for protocol parsing, durable cursor/ACK, replay, recovery handoff, and failure-to-ACK behavior have been added to the final test suite; they have intentionally not been run yet.
