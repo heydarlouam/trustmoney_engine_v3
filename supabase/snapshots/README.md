@@ -14,7 +14,8 @@ This directory contains read-only generated metadata for the live Supabase proje
 - 51 indexes and 89 constraints (last full catalog audit: 2026-12-06).
 - 13 non-internal triggers on public/auth tables and 7 event triggers (last full catalog audit: 2026-12-06).
 - 33 registered migrations, verified from the live project on 2026-12-08.
-- 17 applied migration SQL source files are tracked in this repository; 16 original historical sources remain missing.
+- 17 migration SQL files are tracked in this repository; 16 original historical sources remain missing.
+- One tracked migration filename differs from the live registry version: live `20261205121420_withdrawal_review_policy_v2` versus repository file `20261205115000_withdrawal_review_policy_v2.sql`. Do not apply or rename it until provenance is confirmed.
 - No Edge Functions, Storage buckets, Realtime-published tables, or application views were present in the last full audit.
 - Installed extensions: `pgcrypto`, `uuid-ossp`, `supabase_vault`, `pg_stat_statements`, and `plpgsql`.
 
