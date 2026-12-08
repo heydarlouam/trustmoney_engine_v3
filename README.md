@@ -13,8 +13,9 @@ active orders, order intake, and synchronization outbox records.
 
 ## Project dashboard
 
-See [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) for the Single Engine goal,
-scope decisions, verified progress metrics, and remaining work.
+**The single source of truth for current status, remaining work, blockers, and final acceptance is [`PRODUCTION_MASTER_CHECKLIST.md`](PRODUCTION_MASTER_CHECKLIST.md) at the repository root.**
+
+Older roadmaps and audit plans under `docs/` are supporting or historical references; do not use them as a separate status authority.
 
 ## Architecture boundaries
 
