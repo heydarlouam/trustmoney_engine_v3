@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "work/phase-3-market-state-contract"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,11 +33,17 @@ jobs:
       - name: Install Worker dependencies
         working-directory: worker
         run: npm install
-      - name: Start local Worker with protected disconnect test token
+      - name: Start local Worker with the downstream and test tokens
+        # Protocol v1 requires both: PRICE_FEED_TOKEN guards GET /ws (the Engine
+        # client is refused without it) and TEST_TOKEN guards the admin routes.
+        # They are development-only literals; production uses wrangler secrets.
         run: |
           set -euo pipefail
           cd worker
-          nohup npx wrangler dev --local --port 8787 --var TEST_TOKEN:local-test-token > ../worker-local.log 2>&1 &
+          nohup npx wrangler dev --local --port 8787 \
+            --var TEST_TOKEN:local-test-token \
+            --var PRICE_FEED_TOKEN:local-price-feed-token-0123456789abcd \
+            > ../worker-local.log 2>&1 &
           echo $! > ../worker-local.pid
           cd ..
           ready=0
@@ -48,6 +55,7 @@ jobs:
           const required = ['XAUUSD', 'XAGUSD', 'BTCUSD', 'ETHUSD', 'UKOIL', 'USOIL', 'US30'];
           if (!['subscribed', 'live'].includes(h.feed)) process.exit(1);
           if (h.symbols !== 7) process.exit(1);
+          if (h.protocolVersion !== 1) process.exit(1);
           if (!required.every((s) => Object.hasOwn(h.marketStates ?? {}, s))) process.exit(1);
           NODE
               then
@@ -63,6 +71,15 @@ jobs:
             exit 1
           fi
           cat worker-health.json
+      - name: Refuse unauthenticated downstream sockets
+        run: |
+          set -euo pipefail
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8787/ws)
+          if [ "$status" != "401" ]; then
+            echo "unauthenticated /ws returned $status, expected 401"
+            exit 1
+          fi
+          echo "unauthenticated /ws correctly refused with 401"
       - name: Install Engine package
         run: |
           python -m pip install --upgrade pip
@@ -72,6 +89,7 @@ jobs:
           PRICE_WORKER_BASE_URL: http://127.0.0.1:8787
           PRICE_WORKER_WS_URL: ws://127.0.0.1:8787/ws
           PRICE_WORKER_TEST_TOKEN: local-test-token
+          TM_PRICE_FEED_TOKEN: local-price-feed-token-0123456789abcd
           PRICE_FEED_SMOKE_OBSERVATION_SECONDS: "30"
           PRICE_FEED_SMOKE_REQUIRED_READY_SECONDS: "15"
         run: python scripts/price_feed_smoke.py
