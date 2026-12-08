@@ -20,7 +20,7 @@ case "/${DB_PATH#/}/" in
   */../*|*/./*) reject_path ;;
 esac
 case "$DB_PATH" in
-  *//* ) reject_path ;;
+  *//*) reject_path ;;
 esac
 
 [ "$DB_PATH" != "$DATA_DIR/" ] || reject_path
