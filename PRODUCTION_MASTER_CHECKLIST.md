@@ -26,8 +26,8 @@
 | شناسه | کار | وضعیت | وابستگی / مدرک |
 |---|---|---|---|
 | V0.1 | تعیین `main` به‌عنوان شاخه پیش‌فرض و نقطه انتشار نهایی Engine | [x] | GitHub default branch |
-| V0.2 | بررسی اختلاف `main` با `production-readiness` و تعیین دقیق کدهای قابل انتقال | [x] | آخرین مقایسه SHA و بررسی commitها؛ هیچ Merge خودکاری انجام نشود |
-| V0.3 | بررسی زنجیره PRهای Engine، به‌خصوص PRهای #23، #29 و #30 و وابستگی‌هایشان | [~] | PR #23 مستندات؛ PR #30 پروتکل Price Worker و وابستگی اعلام‌شده به #29 |
+| V0.2 | بررسی اختلاف `main` با شاخه یکپارچه‌سازی و تعیین تکلیف تغییرات دو طرف | [x] | پنج commit اختصاصی main فقط مستنداتی بودند؛ با حفظ نسخه کامل‌تر integration در merge commit حل شدند. PR #32 با موفقیت به main ادغام شد |
+| V0.3 | بررسی زنجیره PRهای Engine، به‌خصوص PRهای #23، #29 و #30 و وابستگی‌هایشان | [x] | تغییرات منتخب کد/مستندات در شاخه یکپارچه‌سازی جمع و از طریق PR #32 به main منتقل شد؛ پذیرش زنده Price Worker همچنان Gate بیرونی است |
 | V0.4 | تعیین تکلیف PR #31 اسنپ‌شات Schema فقط پس از بازبینی محتوای DDL | [~] | PR باز؛ Snapshot نباید روی Supabase اعمال شود |
 | V0.5 | حفظ تاریخچه و جلوگیری از حذف/ادغام شاخه‌ها بدون تأیید صریح | [x] | قاعده عملیاتی پروژه |
 
@@ -223,7 +223,7 @@
 |---|---|---|
 | `main` | شاخه پیش‌فرض؛ مبنای نسخه‌های ادغام‌شده PRهای اولیه | مرجع اصلی انتشار؛ فعلاً بدون تغییر |
 | `production-readiness` | تجمیع اصلاحات PRهای 24 تا 29 و پایهٔ مناسب‌تر برای Engine | مبنای شاخه یکپارچه‌سازی |
-| `integration/engine-refactor` | شاخه کاری فعلی؛ بر پایه `production-readiness` و بدون commit عقب‌افتاده نسبت به آن | نسخه‌های منتخب PR #30، اصلاحات قرارداد SL/TP، اولویت Liquidation، Recovery و اسناد منتخب Supabase در این شاخه جمع شده‌اند؛ هنوز تست/CI اجرا نشده و Merge نشده است |
+| `integration/engine-refactor` | شاخه تجمیع نهایی؛ ادغام‌شده در `main` از طریق PR #32 | نسخه‌های منتخب PR #30، اصلاحات SL/TP، اولویت Liquidation، Recovery و اسناد منتخب Supabase در PR #32 ادغام شدند؛ شاخه نگه داشته شده و حذف نشده است |
 | `feat/engine-price-feed-protocol-v1` | پروتکل v1، احراز هویت، Source Cursor، Replay و ACK؛ 50 commit جلو و 69 عقب نسبت به production-readiness | فایل‌های کد و تست مربوط به پروتکل به‌صورت انتخابی منتقل شدند؛ شاخه اصلی حفظ شد |
 | `fix/outbox-account-version-recovery` | اصلاح بازیابی تعارض نسخه حساب؛ PR #24 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
 | `fix/account-snapshot-reconciliation` | Reconciliation حساب‌های دارای سفارش و حساب‌های Idle؛ PR #25 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
@@ -474,12 +474,16 @@
 
 ### وضعیت نهایی شاخه در پایان این دور — 2026-12-08
 
-- Snapshot شاخه هنگام ثبت این وضعیت: `cb9868c07d5959fabf7119ee4e1c764dbf0b5544`.
-- نسبت به `production-readiness`: 129 commit جلوتر، 0 عقب‌تر، 32 فایل تغییرکرده.
-- نسبت به `main`: 303 commit جلوتر و 5 commit عقب‌تر؛ 60 فایل در compare اختلاف دارند. پنج commit عقب‌ماندهٔ main از نظر محتوای بررسی‌شده مستنداتی‌اند و نسخه‌های شاخه هدف کامل‌تر/به‌روزترند؛ کد اجرایی جدیدی از main جا نمانده است.
-- Push workflow برای HEAD فعلی اجرا نشده؛ Workflow اصلی CI روی push به شاخه integration فعال نیست.
-- هیچ PR، Merge به main، Deploy یا تغییر Schema/Data انجام نشده است.
-- این شاخه بهترین نسخهٔ تجمیع‌شدهٔ فعلی برای ادامه است؛ هنوز نباید آن را «تأییدشده برای Production» نامید. اجرای یک‌بارهٔ تست‌ها و تعیین تکلیف migration source mismatch دو Gate باز هستند.
+### وضعیت ادغام در main — 2026-12-08
+
+- اختلاف اولیه: `main` پنج commit جلوتر بود؛ هر پنج commit فقط در پنج فایل مستنداتی تغییر داشتند و تغییر اجرایی جاافتاده‌ای وجود نداشت.
+- تعارض محتوایی با حفظ نسخه کامل‌تر شاخه یکپارچه‌سازی حل شد؛ یک merge commit با هر دو والد ساخته شد تا تاریخچه main نیز حفظ شود.
+- PR #32 با موفقیت Merge شد: https://github.com/heydarlouam/trustmoney_engine_v3/pull/32
+- Merge commit روی `main`: `5745e5ed255f09789c9da7ba6eaa575061da3b8a`.
+- `integration/engine-refactor` اکنون یک commit پشت `main` است؛ این همان merge commit روی main است و اختلاف محتوایی باقی نمانده است.
+- هیچ تستی در این مرحله اجرا نشد؛ طبق تصمیم پروژه، اجرای کامل تست‌ها و CI به مرحله بعد موکول است.
+- هیچ Deploy یا تغییر Schema/Data انجام نشد. مغایرت provenance فایل Migration و پذیرش زنده Price Worker همچنان Gateهای جداگانه‌اند.
+- وضعیت پروژه همچنان «در حال تکمیل» است و این Merge به‌تنهایی تأیید Production محسوب نمی‌شود.
 
 - `MarketLoop.notify_quote` توضیح duplicate ACK اصلاح شد؛ source duplicate دقیق پس از تأیید cursor پایدار، قابل ACK مجدد است. در `scripts/price_feed_smoke.py` نیز callback برای duplicate دقیق durable به‌درستی `True` برمی‌گرداند تا smoke harness با قرارداد production یکسان باشد.
 
