@@ -27,6 +27,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e .
       - name: Verify mixed-market Engine WebSocket client and live tick stream
+        # Protocol v1 needs both secrets: TM_PRICE_FEED_TOKEN authenticates the
+        # Engine's socket against the Worker, PRICE_WORKER_TEST_TOKEN drives the
+        # controlled disconnect. The smoke script fails closed if the first is
+        # shorter than 32 characters.
         env:
+          TM_PRICE_FEED_TOKEN: ${{ secrets.TM_PRICE_FEED_TOKEN }}
           PRICE_WORKER_TEST_TOKEN: ${{ secrets.PRICE_WORKER_TEST_TOKEN }}
         run: python scripts/price_feed_smoke.py
