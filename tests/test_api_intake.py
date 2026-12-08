@@ -290,6 +290,20 @@ def test_closed_market_rejects_new_orders_and_mutations_before_queueing(
         assert pending_response.status_code == 409, pending_response.text
         assert pending_response.json()["detail"] == "market_closed"
 
+        app.state.market_state.mark_all_unknown()
+        unknown_pending_response = client.post(
+            "/internal/v1/order-intents",
+            json={
+                "request_id": str(uuid4()), "user_id": user_id,
+                "account_id": account_id, "operation": "place_order",
+                "symbol": "XAUUSD", "side": "buy", "order_type": "limit",
+                "size": "0.01", "pending_price": "1900",
+            },
+            headers={"X-Worker-Token": token},
+        )
+        assert unknown_pending_response.status_code == 409
+        assert unknown_pending_response.json()["detail"] == "market_state_unavailable"
+
     with store.reader() as db:
         assert db.execute("SELECT count(*) FROM intake_queue").fetchone()[0] == 0
 
