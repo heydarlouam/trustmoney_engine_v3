@@ -932,6 +932,24 @@ class AccountMarketProcessor:
                 | ({processing_symbol} if processing_symbol is not None else set())
             ),
         )
+        # Account-wide liquidation has strict priority over every symbol-local
+        # SL/TP or pending transition. A symbol lane cannot safely liquidate an
+        # account because it does not own a coherent snapshot of all symbols.
+        if provisional_equity <= 0 and processing_symbol is not None:
+            self._coherent_snapshot_pending = True
+            self._coherent_wakeup.set()
+            return {
+                "committed_accounts": committed,
+                "skipped_accounts": skipped,
+                "committed_transitions": transitions_count,
+            }
+        if provisional_equity <= 0 and liquidation_blocked_symbols:
+            skipped += 1
+            return {
+                "committed_accounts": committed,
+                "skipped_accounts": skipped,
+                "committed_transitions": transitions_count,
+            }
         if (
             provisional_equity <= 0
             and processing_symbol is None
