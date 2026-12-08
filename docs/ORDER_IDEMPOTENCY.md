@@ -72,3 +72,13 @@ Regression coverage:
 - Eight concurrent deliveries of one request ID with successful reservation produce one Supabase reservation and one SQLite receipt/intake row. A separate eight-delivery fault test proves an ambiguous first failure is retried once and then replays return the original 202 receipt.
 - Three simultaneous intentional Buy requests with distinct request IDs are independently accepted and reserved.
 - The lock registry tracks active/waiting callers and removes idle entries, avoiding an unbounded in-memory lock map.
+
+
+## Client request identity and non-deduplication
+
+- Each intentional user action receives a new UUID `request_id`. Three intentional Buy actions are three independent requests when they carry three distinct IDs, even when account, symbol, side, size, and every other field are identical.
+- A network retry of one action reuses the original `request_id` and the exact original payload.
+- Reusing an ID with a different user, operation, or payload is a conflict (HTTP 409); it is never interpreted as a retry.
+- The system does not deduplicate by symbol, side, size, account, or time window.
+- HTTP 202 means the intent was durably accepted for processing; it does not mean the order was filled.
+- Per-request-ID serialization protects same-ID receipt and Supabase registration transitions. Unrelated request IDs remain independent and are not globally serialized.
