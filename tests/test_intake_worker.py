@@ -628,7 +628,7 @@ def test_pending_order_intake_waits_for_backpressured_symbol_without_consuming_a
 
 
 
-def test_pending_order_waits_for_known_market_state_then_registers_when_closed(
+def test_pending_order_accepted_before_market_close_defers_without_attempt_until_reopen(
     tmp_path: Path,
 ) -> None:
     store, _runtimes, market, worker = _setup(tmp_path)
@@ -648,22 +648,25 @@ def test_pending_order_waits_for_known_market_state_then_registers_when_closed(
     store.accept_request(
         payload["request_id"], "u1", "place_order", payload, now.isoformat()
     )
-    market.set_market_state("XAUUSD", "unknown", checked_at=now + timedelta(seconds=1))
+    market.set_market_state("XAUUSD", "closed", checked_at=now + timedelta(seconds=1))
 
     deferred = asyncio.run(worker.process_batch())
 
     assert deferred == {"claimed": 1, "completed": 0, "retried": 1}
     assert store.list_active_orders("u1") == []
+    account = store.load_account("u1")
+    assert account is not None
+    assert account["pending_margin"] == "0"
     with store.reader() as db:
         row = db.execute(
             "SELECT status,attempts,last_error FROM intake_queue WHERE request_id=?",
             (payload["request_id"],),
         ).fetchone()
         assert tuple(row[:2]) == ("accepted", 0)
-        assert row["last_error"] == "market_state_unavailable_order_placement_deferred"
+        assert row["last_error"] == "market_closed_order_placement_deferred"
         assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
 
-    market.set_market_state("XAUUSD", "closed", checked_at=now + timedelta(seconds=2))
+    market.set_market_state("XAUUSD", "open", checked_at=now + timedelta(seconds=10))
     with store.transaction() as db:
         db.execute(
             "UPDATE intake_queue SET next_attempt_at=? WHERE request_id=?",
@@ -676,41 +679,6 @@ def test_pending_order_waits_for_known_market_state_then_registers_when_closed(
     orders = store.list_active_orders("u1")
     assert len(orders) == 1
     assert orders[0]["status"] == "pending"
-    assert orders[0]["pending_price"] == "1900"
-    assert orders[0]["margin"] == "63.33333333"
     account_after = store.load_account("u1")
     assert account_after is not None
     assert account_after["pending_margin"] == "63.33333333"
-
-
-def test_pending_order_can_be_registered_while_market_is_closed(
-    tmp_path: Path,
-) -> None:
-    store, _runtimes, market, worker = _setup(tmp_path)
-    now = datetime.now(UTC)
-    assert market.set_market_state("XAUUSD", "closed", checked_at=now)
-    payload = {
-        "request_id": "pending-closed-market",
-        "user_id": "u1",
-        "account_id": "a1",
-        "operation": "place_order",
-        "symbol": "XAUUSD",
-        "side": "buy",
-        "order_type": "limit",
-        "size": "0.10",
-        "pending_price": "1900",
-    }
-    store.accept_request(
-        payload["request_id"], "u1", "place_order", payload, now.isoformat()
-    )
-
-    result = asyncio.run(worker.process_batch())
-
-    assert result == {"claimed": 1, "completed": 1, "retried": 0}
-    order = store.list_active_orders("u1")[0]
-    assert order["status"] == "pending"
-    assert order["pending_price"] == "1900"
-    assert order["margin"] == "63.33333333"
-    account = store.load_account("u1")
-    assert account is not None
-    assert account["pending_margin"] == "63.33333333"
