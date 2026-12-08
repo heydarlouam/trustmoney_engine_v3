@@ -1722,3 +1722,45 @@ def test_replay_complete_rejects_source_cursor_epoch_regression() -> None:
             "streamEpoch": 2,
             "recoveryRequired": False,
         }))
+
+
+def test_protocol_v1_malformed_feed_status_fails_closed() -> None:
+    now = datetime.now(UTC)
+    state = MarketState(max_age_seconds=5)
+    state.set_market_state("BTCUSD", "open", checked_at=now)
+    client = PriceFeedClient(
+        "wss://example.invalid/ws",
+        state,
+        price_feed_token="x" * 32,
+        clock=lambda: now,
+    )
+    client.handle_message(json.dumps({
+        "type": "connected",
+        "protocolVersion": 1,
+        "service": "trustmoney-price-hub",
+        "provider": "BiQuote",
+        "feed": "live",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "BTCUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 0,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": False,
+    }))
+
+    with pytest.raises(
+        PriceFeedPayloadError, match="feed_status_timestamp_invalid"
+    ):
+        client.handle_message(json.dumps({
+            "type": "feed_status",
+            "feed": "disconnected",
+        }))
+
+    assert client._feed_status == "error"
+    assert client._resume_requested is False
+    assert client._resume_state_symbols == set()
+    assert state.market_status("BTCUSD") == "unknown"
