@@ -1,0 +1,26 @@
+{
+  "observed_at": "2026-12-06",
+  "installed_extensions": [
+    {
+      "name": "pgcrypto",
+      "version": "1.3",
+      "schema": "extensions"
+    },
+    {
+      "name": "uuid-ossp",
+      "version": "1.1",
+      "schema": "extensions"
+    },
+    {
+      "name": "supabase_vault",
+      "version": "0.3.2",
+      "schema": "vault"
+    },
+    {
+      "name": "pg_stat_statements",
+      "version": "1.11",
+      "schema": "extensions"
+    }
+  ],
+  "note": "Only extensions with an installed_version were included. Available-but-not-installed extensions are intentionally excluded."
+}
