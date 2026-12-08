@@ -1,6 +1,6 @@
 # Supabase applied state — `trustmoney_tm`
 
-> **Historical snapshot warning:** the catalog and migration inventory below were captured on 2026-12-06. They are not the current audited catalog. The current roadmap records the later 2026-12-07 inventory (33 registered migrations, 17 tracked SQL sources, 16 original historical sources still missing). Re-run a read-only live catalog audit before relying on counts or migration status.
+> **Historical snapshot warning:** the catalog and migration inventory below were captured on 2026-12-06. They are not the current audited catalog. The root `PRODUCTION_MASTER_CHECKLIST.md` records the latest known inventory (33 registered migrations, 17 tracked SQL sources, 16 original historical sources still missing). Re-run a read-only live catalog audit before relying on counts or migration status.
 
 Project ref: `jjzrgbbobhpjjduegeal`  
 Region: `ap-southeast-2`  
