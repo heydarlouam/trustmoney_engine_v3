@@ -470,3 +470,13 @@
 - این نتیجه static review است، نه اثبات runtime correctness. اجرای کامل pytest، Ruff، mypy و smoke/acceptance فقط در مرحله نهایی انجام می‌شود.
 - هنوز مغایرت Migration filename `20261205121420` در live در برابر فایل `20261205115000` در repo باز است؛ تا تعیین provenance هیچ migration replay یا db push مجاز نیست.
 - آخرین Supabase security issues scan در 2026-12-08 با وضعیت complete و بدون warning/critical finding بود؛ تنظیم Auth تغییر نکرد.
+
+
+### وضعیت نهایی شاخه در پایان این دور — 2026-12-08
+
+- HEAD شاخه `integration/engine-refactor`: `81ce2646645924eab28f48419b62356589d0d1d1`.
+- نسبت به `production-readiness`: 97 commit جلوتر، 0 عقب‌تر، 32 فایل تغییرکرده.
+- نسبت به `main`: 271 commit جلوتر و 5 commit عقب‌تر؛ 60 فایل در compare اختلاف دارند. پنج commit عقب‌ماندهٔ main از نظر محتوای بررسی‌شده مستنداتی‌اند و نسخه‌های شاخه هدف کامل‌تر/به‌روزترند؛ کد اجرایی جدیدی از main جا نمانده است.
+- Push workflow برای HEAD فعلی اجرا نشده؛ Workflow اصلی CI روی push به شاخه integration فعال نیست.
+- هیچ PR، Merge به main، Deploy یا تغییر Schema/Data انجام نشده است.
+- این شاخه بهترین نسخهٔ تجمیع‌شدهٔ فعلی برای ادامه است؛ هنوز نباید آن را «تأییدشده برای Production» نامید. اجرای یک‌بارهٔ تست‌ها و تعیین تکلیف migration source mismatch دو Gate باز هستند.
