@@ -494,8 +494,11 @@ class PriceFeedClient:
                 reason = self._resume_recovery_reasons.get(
                     replay_symbol, "worker_reported_recovery_required"
                 )
+                already_reported = (
+                    self._recovery_required_symbols.get(replay_symbol) == reason
+                )
                 self._recovery_required_symbols[replay_symbol] = reason
-                if self._on_recovery_required is not None:
+                if self._on_recovery_required is not None and not already_reported:
                     result = self._on_recovery_required(replay_symbol, reason)
                     if result is not None:
                         self._pending_callbacks.append(result)
