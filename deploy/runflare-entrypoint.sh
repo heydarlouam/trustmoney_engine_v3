@@ -17,7 +17,10 @@ esac
 # Reject non-canonical components before creating anything. In particular,
 # never let mkdir -p create directories outside the persistent disk.
 case "/${DB_PATH#/}/" in
-  */../*|*/./*|*//* ) reject_path ;;
+  */../*|*/./*) reject_path ;;
+esac
+case "$DB_PATH" in
+  *//* ) reject_path ;;
 esac
 
 [ "$DB_PATH" != "$DATA_DIR/" ] || reject_path
