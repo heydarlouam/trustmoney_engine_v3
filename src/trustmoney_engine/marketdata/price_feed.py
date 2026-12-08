@@ -372,10 +372,10 @@ class PriceFeedClient:
             self._resume_requested = self._feed_status in {"live", "subscribed"}
             return False
         if message_type == "resume_state":
-            if self._feed_status not in {"live", "subscribed"}:
-                raise PriceFeedPayloadError("resume_state_while_feed_unhealthy")
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_resume_state_protocol_version")
+            if self._feed_status not in {"live", "subscribed"}:
+                raise PriceFeedPayloadError("resume_state_while_feed_unhealthy")
             resume_symbol = payload.get("symbol")
             if not isinstance(resume_symbol, str) or resume_symbol not in SUPPORTED_SYMBOLS:
                 raise PriceFeedPayloadError("resume_state_symbol_invalid")
@@ -409,10 +409,10 @@ class PriceFeedClient:
             self._resume_state_symbols.add(resume_symbol)
             return False
         if message_type == "replay_complete":
-            if self._feed_status not in {"live", "subscribed"}:
-                raise PriceFeedPayloadError("replay_complete_while_feed_unhealthy")
             if payload.get("protocolVersion") != 1:
                 raise PriceFeedPayloadError("unsupported_replay_complete_protocol_version")
+            if self._feed_status not in {"live", "subscribed"}:
+                raise PriceFeedPayloadError("replay_complete_while_feed_unhealthy")
             replay_symbol = payload.get("symbol")
             if not isinstance(replay_symbol, str) or replay_symbol not in SUPPORTED_SYMBOLS:
                 raise PriceFeedPayloadError("replay_complete_symbol_invalid")
@@ -533,10 +533,10 @@ class PriceFeedClient:
                 logger.warning("price_feed_drop_invalid_market_state", extra={"reason": str(exc)})
             return False
         if message_type == "tick_event":
-            if self._feed_status not in {"live", "subscribed"}:
-                raise PriceFeedPayloadError("tick_event_while_feed_unhealthy")
             if not self._require_protocol_v1 or not self._handshaken:
                 raise PriceFeedPayloadError("tick_event_before_protocol_handshake")
+            if self._feed_status not in {"live", "subscribed"}:
+                raise PriceFeedPayloadError("tick_event_while_feed_unhealthy")
             quote, event_id, sequence, stream_epoch = parse_tick_event_payload(payload)
             if quote.symbol not in self._resume_state_symbols:
                 raise PriceFeedPayloadError("tick_event_before_resume_state")
