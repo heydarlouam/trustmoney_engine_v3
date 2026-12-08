@@ -133,6 +133,8 @@ The five legacy Engine financial claim/complete/fail/renew/apply RPCs remain def
 
 Live `list_migrations` verification returned **33 registered migrations**. The repository tracks **17 migration SQL files**, beginning with migration 17; **16 original historical SQL sources remain absent**. One tracked filename does not match the live registry: the database records `20261205121420_withdrawal_review_policy_v2`, while the repository contains `supabase/migrations/20261205115000_withdrawal_review_policy_v2.sql`. No file with the live version prefix was found on the audited branches. Do not rename, apply, repair, or otherwise alter this migration until its provenance is confirmed. No missing SQL has been reconstructed or invented.
 
+The tracked file body also differs from the current live definition of `public.engine_complete_financial_event_v1`: the file references `v_request_id` in its body without declaring it, while the live function definition uses `p_request_id`. A later migration may have corrected the function, but the migration registry does not prove which SQL body was applied. Treat this tracked file as unverified historical source, not as the exact applied migration.
+
 ### All 33 live migration versions
 
 1. `20261205044443_core_schema_local_first`
