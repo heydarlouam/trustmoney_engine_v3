@@ -979,6 +979,9 @@ def test_replayed_tick_is_not_used_as_live_quote_until_replay_complete() -> None
         state,
         price_feed_token="x" * 32,
         on_tick_event=persist,
+        source_cursors=lambda: {
+            "ETHUSD": {"sequence": 1, "streamEpoch": 1},
+        },
     )
     handshake = {
         "type": "connected",
@@ -1393,7 +1396,7 @@ def test_tick_event_is_not_acked_when_durable_append_is_not_confirmed() -> None:
         "streamEpoch": 1,
         "recoveryRequired": False,
     }))
-    event = tick()
+    event = tick("XAUUSD")
     event.update({
         "type": "tick_event",
         "protocolVersion": 1,
@@ -1523,7 +1526,7 @@ def test_feed_disconnect_invalidates_resume_and_rejects_ticks_until_new_resume()
     client.handle_message(json.dumps(resume_state))
     assert "XAUUSD" in client._resume_state_symbols
 
-    event = tick()
+    event = tick("XAUUSD")
     event.update({
         "type": "tick_event",
         "protocolVersion": 1,
@@ -1805,7 +1808,7 @@ def test_resume_required_discards_pending_acks_before_new_resume() -> None:
         "streamEpoch": 1,
         "recoveryRequired": False,
     }))
-    event = tick()
+    event = tick("XAUUSD")
     event.update({
         "type": "tick_event",
         "protocolVersion": 1,

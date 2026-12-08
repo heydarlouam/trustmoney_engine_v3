@@ -474,7 +474,7 @@ def test_equity_non_positive_liquidates_entire_account_in_one_outbox_event(
         ).fetchone()["status"] == "delivered"
 
 
-def test_stale_open_symbol_defers_liquidation_but_healthy_symbol_sl_tp_continues(
+def test_stale_open_symbol_defers_account_liquidation_and_symbol_execution(
     tmp_path: Path,
 ) -> None:
     account = _snapshot()
@@ -513,14 +513,14 @@ def test_stale_open_symbol_defers_liquidation_but_healthy_symbol_sl_tp_continues
         )
     )
 
-    assert result["committed_accounts"] == 1
+    assert result["committed_accounts"] == 0
     assert result["skipped_accounts"] == 0
-    assert store.load_account("u1")["balance"] == "-10.00000000"
+    assert store.load_account("u1")["balance"] == "100.00000000"
     active = {item["id"]: item for item in store.list_active_orders("u1")}
-    assert set(active) == {"o2"}
-    assert active["o2"]["status"] == "open"
+    assert set(active) == {"o1", "o2"}
+    assert all(item["status"] == "open" for item in active.values())
     with store.reader() as db:
-        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
 
 
 def test_pending_fill_insufficient_margin_syncs_rejection_without_rewriting_order_terms(
