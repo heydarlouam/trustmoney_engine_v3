@@ -116,7 +116,7 @@
 | شناسه | کار | وضعیت | خروجی مورد انتظار |
 |---|---|---|---|
 | W1 | بازبینی مسیرهای HTTP، احراز هویت، اعتبارسنجی و Idempotency | [~] | کد موجود و PRهای قبلی؛ تطبیق با Engine فعلی |
-| W2 | محدود نگه‌داشتن Worker به Gateway سفارش | [~] | کد Worker سفارش‌محور است؛ README آن هنوز یک عبارت قدیمی درباره پردازش `financial_events` توسط Engine دارد و باید در مخزن Worker اصلاح شود |
+| W2 | محدود نگه‌داشتن Worker به Gateway سفارش | [x] | مرز کد سفارش‌محور است؛ README در شاخه `integration/architecture-doc-sync` مخزن Order Worker اصلاح شد؛ هنوز Merge نشده است |
 | W3 | تطبیق API Request/Response با Intake و Order Intent Engine | [ ] | قرارداد نسخه‌بندی‌شده و خطاهای استاندارد |
 | W4 | مدیریت Timeout، Retry و درخواست‌های تکراری بدون سفارش تکراری | [ ] | Retry امن و شناسه درخواست پایدار |
 | W5 | تکمیل Observability، Rate Limit، Abuse Protection و Runbook | [ ] | لاگ امن، بدون Token و اطلاعات حساس |
@@ -280,7 +280,8 @@
 - اعتبارسنجی Precision قیمت‌های SL/TP در ایجاد سفارش و Protection Modification یکسان شد.
 - اسناد زنده Supabase از PR #23 به‌صورت انتخابی منتقل شدند؛ گزارش 33 Migration، 17 SQL source و 16 source تاریخی مفقود به‌عنوان آخرین inventory شناخته‌شده ثبت شد. PR #24 account-version recovery gap را بسته و در قرارداد Supabase منعکس شد.
 - تست‌های Regression متناظر اضافه/اصلاح شدند، اما عمداً اجرا نشده‌اند.
-- آخرین commit شاخه در زمان این ثبت: `8944074c83cc83215a1aaf2bcb96a366b48ea36d`؛ تست یا CI روی این تغییرات اجرا نشده است.
+- آخرین commit کد پروتکل و قرارداد Replay: `8944074c83cc83215a1aaf2bcb96a366b48ea36d`؛ پس از آن فقط مستندات و چک‌لیست به‌روزرسانی شده‌اند. تست یا CI روی تغییرات شاخه اجرا نشده است.
+- مخزن Order Worker نیز شاخه `integration/architecture-doc-sync` دارد که متن نادرست مالکیت مالی را اصلاح می‌کند؛ هنوز Merge نشده است.
 
 ### مواردی که هنوز انتقال یا تأیید نشده‌اند
 
