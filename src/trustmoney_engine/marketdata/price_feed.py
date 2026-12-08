@@ -541,7 +541,7 @@ class PriceFeedClient:
                 logger.warning("price_feed_drop_invalid_feed_status")
                 return False
             try:
-                checked_at = _timestamp(payload.get("timestamp"), "timestamp")
+                _timestamp(payload.get("timestamp"), "timestamp")
             except PriceFeedPayloadError:
                 logger.warning("price_feed_drop_invalid_feed_status_timestamp")
                 return False
