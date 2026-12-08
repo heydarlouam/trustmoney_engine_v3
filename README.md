@@ -8,14 +8,16 @@ active orders, order intake, and synchronization outbox records.
 
 > **Status: in-progress demo engine. Not approved for live-money or public demo-user traffic.**
 > Financial ownership has been cut over: Supabase performs financial mutations
-> synchronously; the Engine has no financial-event consumer. Current release
-> readiness is tracked in `PRODUCTION_ROADMAP.md`. The Engine runtime has not
-> been deployed.
+> synchronously; the Engine has no financial-event consumer. The single source of
+> truth for current status, branch integration, blockers, and final acceptance is
+> [`PRODUCTION_MASTER_CHECKLIST.md`](PRODUCTION_MASTER_CHECKLIST.md). The Engine
+> runtime has not been deployed.
 
 ## Project dashboard
 
-See [`PRODUCTION_ROADMAP.md`](PRODUCTION_ROADMAP.md) for the Single Engine goal,
-scope decisions, verified progress metrics, and remaining work.
+See [`PRODUCTION_MASTER_CHECKLIST.md`](PRODUCTION_MASTER_CHECKLIST.md) for the
+single current roadmap, branch-by-branch integration decisions, blockers, and
+final test/production acceptance status. Older roadmaps are historical references.
 
 ## Development setup
 
@@ -47,7 +49,7 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
 - One active Engine process uses one durable SQLite database. Multi-Engine,
   horizontal scaling, and distributed multi-host fencing are deferred.
 
-## Implemented and tested
+## Implemented capabilities (final integration tests pending)
 
 - **Trading calculations:** Decimal-only commission, margin, realized/unrealized
   PnL, account metrics, bid/ask execution sides, instrument precision, and
@@ -64,9 +66,12 @@ Python Engine -> Supabase account bootstrap and balance/version reconciliation
   waits for earlier journaled Ticks to drain. Normal backlog is observable and
   does not trigger an arbitrary low capacity stop. Healthy symbol lanes
   continue independently; account-wide liquidation waits for a coherent quote
-  cut. This is Engine-local durability only: upstream Worker ACK/Replay and
-  source sequence continuity are still release gates. See
-  [the Tick Queue Backpressure contract](docs/TICK_QUEUE_BACKPRESSURE.md).
+  cut. The Engine-side Price Worker protocol v1 now persists source cursors and
+  exact Decimal ticks atomically, and sends ACK only after durable append. Replay
+  completion is the only normal recovery-clear handoff. The matching Worker PR
+  and live Durable Object acceptance remain release gates. See the
+  [Tick Queue Backpressure contract](docs/TICK_QUEUE_BACKPRESSURE.md) and
+  [Price Feed Protocol v1](docs/ENGINE_PRICE_FEED_PROTOCOL_V1.md).
 - **Market-state behavior:** The Price Worker now emits upstream
   `feed_status` transitions and gates market-state refreshes on a healthy
   SignalR session. Engine phase-3 consumes those events, invalidates market
