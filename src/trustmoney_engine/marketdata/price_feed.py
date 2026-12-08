@@ -589,7 +589,11 @@ class PriceFeedClient:
             )
             result = callback(engine_quote, event_id, sequence, stream_epoch)
             if inspect.isawaitable(result):
-                await result
+                result = await result
+            if result is not True:
+                raise PriceFeedPayloadError(
+                    "tick_event_durable_append_not_confirmed"
+                )
             # A source replay may be an exact duplicate already present in
             # SQLite. It is still safe to ACK after the durable cursor confirms it.
             # Retained replay events are journal input, not a live freshness
