@@ -17,7 +17,9 @@ The live database catalog currently contains:
 
 No deployed Edge Functions, Storage buckets or Realtime-published tables were found. The \`ensure_rls\` event trigger is enabled.
 
-Live Supabase has **33 registered migrations**. The repository tracks **17 migration SQL files**; **16 original historical SQL sources remain missing**. One tracked migration filename differs from the live registry (`20261205121420` live versus `20261205115000` in the repository). Do not apply or rename it until provenance is confirmed. Missing SQL must not be guessed or reconstructed as original history.
+Live Supabase has **33 registered migrations**. The repository tracks **17 migration SQL files**; **16 original historical SQL sources remain missing**. One tracked migration filename differs from the live registry (`20261205121420` live versus `20261205115000` in the repository). Do not apply or rename it until provenance is confirmed.
+
+The tracked `withdrawal_review_policy_v2` SQL also differs from the current live `engine_complete_financial_event_v1` definition (`v_request_id` in the file versus `p_request_id` live). Do not use that file as an exact replay source until its provenance is resolved. Missing SQL must not be guessed or reconstructed as original history.
 
 ## Files currently tracked
 
