@@ -307,10 +307,16 @@ class PriceFeedClient:
                 "live", "subscribed", "connecting", "handshaking",
                 "disconnected", "error",
             }
-            if self._require_protocol_v1 and feed_status not in allowed_feed_statuses:
+            if self._require_protocol_v1 and (
+                not isinstance(feed_status, str)
+                or feed_status not in allowed_feed_statuses
+            ):
                 logger.error("price_feed_protocol_v1_handshake_feed_status_required")
                 return False
-            if feed_status is not None and feed_status not in allowed_feed_statuses:
+            if feed_status is not None and (
+                not isinstance(feed_status, str)
+                or feed_status not in allowed_feed_statuses
+            ):
                 logger.warning("price_feed_drop_invalid_handshake_feed_status")
                 return False
             self._feed_status = feed_status or "live"
@@ -540,7 +546,10 @@ class PriceFeedClient:
                 "live", "subscribed", "connecting", "handshaking",
                 "disconnected", "error",
             }
-            if feed_status not in allowed_feed_statuses:
+            if (
+                not isinstance(feed_status, str)
+                or feed_status not in allowed_feed_statuses
+            ):
                 if self._require_protocol_v1:
                     self._invalidate_feed_authorization("error")
                     raise PriceFeedPayloadError("feed_status_invalid")
