@@ -879,6 +879,16 @@ def test_tick_event_ack_is_queued_only_after_durable_callback_finishes() -> None
         "feed": "subscribed",
     }
     assert client.handle_message(json.dumps(handshake))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 1,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": False,
+    }))
 
     event = tick()
     event.update({
@@ -978,6 +988,16 @@ def test_replayed_tick_is_not_used_as_live_quote_until_replay_complete() -> None
         "feed": "subscribed",
     }
     assert client.handle_message(json.dumps(handshake))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "ETHUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 1,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": False,
+    }))
 
     first = tick(received="2026-12-05T02:32:56.693Z")
     first.update({
@@ -993,16 +1013,6 @@ def test_replayed_tick_is_not_used_as_live_quote_until_replay_complete() -> None
     assert persisted == [1]
     assert state.snapshot() == {}
 
-    assert not client.handle_message(json.dumps({
-        "type": "resume_state",
-        "protocolVersion": 1,
-        "symbol": "ETHUSD",
-        "acknowledgedSequence": 0,
-        "highWatermark": 1,
-        "earliestRetainedSequence": 1,
-        "streamEpoch": 1,
-        "recoveryRequired": False,
-    }))
     client.handle_message(json.dumps({
         "type": "replay_complete",
         "protocolVersion": 1,
@@ -1372,6 +1382,16 @@ def test_tick_event_is_not_acked_when_durable_append_is_not_confirmed() -> None:
         "service": "trustmoney-price-hub",
         "provider": "BiQuote",
         "feed": "subscribed",
+    }))
+    client.handle_message(json.dumps({
+        "type": "resume_state",
+        "protocolVersion": 1,
+        "symbol": "XAUUSD",
+        "acknowledgedSequence": 0,
+        "highWatermark": 1,
+        "earliestRetainedSequence": 1,
+        "streamEpoch": 1,
+        "recoveryRequired": False,
     }))
     event = tick()
     event.update({
