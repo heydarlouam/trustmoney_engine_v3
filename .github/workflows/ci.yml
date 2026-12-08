@@ -88,3 +88,34 @@ jobs:
         run: uv export --locked --all-extras --no-emit-project --no-hashes --format requirements-txt --output-file /tmp/requirements-audit.txt
       - name: Audit dependencies for known vulnerabilities
         run: uvx --from pip-audit pip-audit --strict -r /tmp/requirements-audit.txt
+
+
+  runflare-container:
+    name: Runflare container build and persistent-path guards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Build Runflare container
+        run: docker build --tag trustmoney-engine-v3:ci .
+      - name: Verify persistent database path containment
+        run: |
+          docker run --rm --tmpfs /data --entrypoint /bin/sh trustmoney-engine-v3:ci -ec '
+            expect_rejected() {
+              set +e
+              "$@"
+              status=$?
+              set -e
+              test "$status" -eq 64
+            }
+
+            expect_rejected env TM_DATABASE_PATH=/data/../tmp/trustmoney-ci-escape/db.sqlite3 /usr/local/bin/runflare-entrypoint true
+            test ! -e /tmp/trustmoney-ci-escape
+
+            mkdir -p /data/escape
+            ln -s /tmp /data/escape/outside
+            expect_rejected env TM_DATABASE_PATH=/data/escape/outside/nested/db.sqlite3 /usr/local/bin/runflare-entrypoint true
+            test ! -e /tmp/nested
+
+            TM_DATABASE_PATH=/data/normal/db.sqlite3 /usr/local/bin/runflare-entrypoint true
+          '
