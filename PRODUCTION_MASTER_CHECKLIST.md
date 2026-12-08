@@ -1,0 +1,287 @@
+# TrustMoney V3 — نقشه‌راه و چک‌لیست واحد آمادگی انتشار
+
+> **مرجع واحد وضعیت پروژه:** از این فایل برای ثبت پیشرفت، موانع، شواهد و قدم بعدی استفاده می‌شود. رودمپ‌ها و گزارش‌های قدیمی‌تر صرفاً مرجع تاریخی/تخصصی هستند و نباید وضعیت جاری را جداگانه اعلام کنند.
+>
+> **سیاست اجرای کار:** هر بسته ابتدا بررسی و پیاده‌سازی می‌شود؛ تست‌های نهایی، یکپارچه و سراسری همگی به انتهای پروژه موکول شده‌اند. در طول توسعه تست اجرا نمی‌کنیم. هیچ موردی صرفاً به‌دلیل وجود کد «تکمیل‌شده» محسوب نمی‌شود.
+>
+> **محدوده:** دمو تریدینگ TrustMoney V3، یک Engine فعال، Supabase، Cloudflare Price Worker، Cloudflare Order Worker و اپ Flutter.
+>
+> **آخرین ثبت وضعیت:** 2026-12-08  
+> **شاخه پیش‌فرض مخزن Engine:** `main`  
+> **مخزن مرجع این فایل:** `heydarlouam/trustmoney_engine_v3`
+
+## راهنمای وضعیت
+
+- [ ] انجام‌نشده
+- [~] در حال انجام / نیازمند بررسی
+- [x] پیاده‌سازی یا بررسی مستند شده؛ پذیرش نهایی همچنان تابع Gateهای این فایل است
+- **مسدود:** وابسته به دسترسی، تصمیم یا سرویس بیرونی
+
+هر آیتم باید با مسیر فایل/کامپوننت، تغییر موردنیاز، وابستگی، نتیجه و مدرک نهایی بسته شود. وضعیت تست‌های تاریخی با پذیرش نهایی اشتباه گرفته نشود.
+
+---
+
+## 0. کنترل نسخه‌ها و یکپارچه‌سازی
+
+| شناسه | کار | وضعیت | وابستگی / مدرک |
+|---|---|---|---|
+| V0.1 | تعیین `main` به‌عنوان شاخه پیش‌فرض و نقطه انتشار نهایی Engine | [x] | GitHub default branch |
+| V0.2 | بررسی اختلاف `main` با `production-readiness` و تعیین دقیق کدهای قابل انتقال | [x] | آخرین مقایسه SHA و بررسی commitها؛ هیچ Merge خودکاری انجام نشود |
+| V0.3 | بررسی زنجیره PRهای Engine، به‌خصوص PRهای #23، #29 و #30 و وابستگی‌هایشان | [~] | PR #23 مستندات؛ PR #30 پروتکل Price Worker و وابستگی اعلام‌شده به #29 |
+| V0.4 | تعیین تکلیف PR #31 اسنپ‌شات Schema فقط پس از بازبینی محتوای DDL | [~] | PR باز؛ Snapshot نباید روی Supabase اعمال شود |
+| V0.5 | حفظ تاریخچه و جلوگیری از حذف/ادغام شاخه‌ها بدون تأیید صریح | [x] | قاعده عملیاتی پروژه |
+
+## 1. معماری و مرز مالکیت سرویس‌ها
+
+| شناسه | کار | وضعیت | خروجی مورد انتظار |
+|---|---|---|---|
+| A1 | تثبیت مرز مالکیت: Engine مسئول تصمیم و محاسبات معاملاتی؛ Supabase مرجع حساب و تاریخچه؛ Flutter مصرف‌کننده APIها | [x] | قرارداد معماری واحد |
+| A2 | تثبیت مسیر قیمت BiQuote → Price Worker / Durable Object → Engine و عدم ذخیره Feed قیمت در Supabase | [x] | قرارداد Price Feed |
+| A3 | تثبیت مالکیت مالی: واریز، برداشت، تأیید/رد و اصلاح موجودی مستقیماً در Supabase | [x] | Engine هیچ Financial Worker یا مصرف‌کننده صف مالی نداشته باشد |
+| A4 | تثبیت Order Worker به‌عنوان Gateway صرفاً سفارش؛ بدون پردازش واریز/برداشت | [~] | کد و README هر سه مخزن با این مرز هماهنگ شوند |
+| A5 | تثبیت هدف استقرار: یک Engine فعال با SQLite پایدار؛ Multi-Engine و Multi-host فعلاً خارج از محدوده | [x] | تصمیم معماری ثبت‌شده |
+| A6 | تطبیق تمام READMEها، قراردادها و Roadmapها با معماری نهایی | [~] | حذف تناقض‌ها و ارجاع همه اسناد وضعیت به همین فایل |
+
+## 2. Engine V3 — کد و پایداری
+
+| شناسه | کار | وضعیت | مسیر / معیار تکمیل |
+|---|---|---|---|
+| E1 | تکمیل و بازبینی محاسبات Decimal، Margin، Commission، PnL و Account Metrics | [x] | ماژول‌های trading و account؛ پذیرش نهایی در بخش تست |
+| E2 | تکمیل چرخه Market/Pending، Fill، Cancel، Close، Modify و SL/TP | [x] | processor، intake و مدل Order؛ پذیرش نهایی در بخش تست |
+| E3 | تکمیل Liquidation اتمیک حساب و حفظ provenance قیمت | [x] | liquidation processor و Supabase sync |
+| E4 | حفظ Account Snapshot در SQLite حتی وقتی حساب سفارش فعال ندارد | [x] | account repository؛ حذف نشدن رکورد حساب |
+| E5 | حذف سفارش بسته از دیتابیس عملیاتی SQLite فقط پس از تأیید ثبت نهایی در Supabase | [x] | Outbox acknowledgement؛ حفظ audit/tombstone/idempotency metadata |
+| E6 | تکمیل Account Bootstrap و Reconciliation بدون بازنویسی سفارش‌های فعال یا Floating PnL محلی | [~] | اختلاف نسخه/حساب و recovery پس از conflict باید بررسی و نهایی شود |
+| E7 | اصلاح قرارداد Close خودکار SL/TP با RPC Supabase؛ شامل حفظ margin، close_reason و closed_at | [x] | بررسی دقیق processor و migration قرارداد Sync؛ رفع هر mismatch پیش از پذیرش |
+| E8 | اعمال اولویت Liquidation حساب نسبت به پردازش SL/TP نمادمحور | [x] | مسیر market loop و ترتیب پردازش حساب |
+| E9 | یکسان‌سازی اعتبارسنجی precision در سفارش اولیه و Protection Modification | [x] | validation در Engine با قواعد Instrument/Supabase هم‌راستا شود |
+| E10 | تکمیل مدیریت خطا، Timeout، Retry، Idempotency و جلوگیری از اجرای دوباره | [~] | Intake، Outbox، receipt و request lock |
+| E11 | تکمیل Tick Journal، Backpressure، Freeze و Recovery محلی | [~] | کد موجود بازبینی شود؛ پذیرش سراسری در انتهای پروژه |
+| E12 | نهایی‌سازی تنظیمات محیطی، Logging، Health/Readiness و Shutdown امن | [~] | بدون افشای Token/Secret؛ runbook عملیاتی |
+
+## 3. Price Worker و قرارداد زنده قیمت
+
+مخزن: `heydarlouam/trustmoney-price-feed`
+
+| شناسه | کار | وضعیت | خروجی مورد انتظار |
+|---|---|---|---|
+| P1 | تثبیت اتصال upstream به BiQuote و نگاشت هفت نماد | [x] | XAUUSD، XAGUSD، BTCUSD، ETHUSD، UKOIL، USOIL، US30 |
+| P2 | تثبیت Durable Object و WebSocket health/handshake/tick | [x] | قرارداد پایه Worker |
+| P3 | تکمیل Feed Status و وضعیت Open/Closed/Unknown هر نماد | [x] | جلوگیری از انتشار قیمت بسته به‌عنوان Tick جدید |
+| P4 | بازبینی PR #4 و پیاده‌سازی Journal، Event ID، Sequence، Epoch، ACK و Replay | [~] | PR باز؛ قبل از Merge باید با Engine تطبیق کامل شود |
+| P5 | تطبیق ایستا و نسخه‌بندی پیام‌های Worker با پروتکل v1 سمت Engine | [x] | handshake، resume، replay، ACK، recovery و retention gap |
+| P6 | بررسی ماندگاری Journal بعد از Restart و رفتار Storage Failure | [ ] | مدرک Durable Object واقعی |
+| P7 | بررسی مدیریت Token و دسترسی WebSocket | [~] | Secretها فقط در محیط امن؛ بدون درج در کد یا مستند عمومی |
+| P8 | تکمیل مشاهده‌پذیری per-symbol: cursor، lag، queue، replay و recovery | [ ] | Health/metrics و runbook |
+| P9 | آماده‌سازی استقرار و بازگشت نسخه (Rollback) | [ ] | فقط پس از تأیید صریح انتشار |
+
+## 4. اتصال Engine ↔ Price Worker
+
+| شناسه | کار | وضعیت | خروجی مورد انتظار |
+|---|---|---|---|
+| I1 | انتقال اتصال احراز هویت‌شده Engine به WebSocket Worker به شاخه یکپارچه‌سازی | [x] | PR #30 و شاخه وابسته؛ هنوز پذیرش زنده نشده |
+| I2 | ذخیره اتمیک Tick و Source Cursor در SQLite | [x] | هیچ ACK قبل از Commit پایدار صادر نشود |
+| I3 | مدیریت Duplicate، Event ID متناقض، Sequence Gap و Epoch Change | [x] | Fail Closed و جلوگیری از اثر تکراری |
+| I4 | تکمیل Replay تا High Watermark و تحویل بدون شکاف به Live | [ ] | ترتیب و عدم فقدان Tick |
+| I5 | تکمیل Recovery Pending و Recovery Clear فقط پس از replay_complete معتبر Worker | [x] | reconnect یا آخرین قیمت به‌تنهایی Recovery را پاک نکند |
+| I6 | پذیرش مشترک Durable Object و Engine شامل Restart، قطع ACK، Replay و Retention Gap | [ ] | گزارش E2E با شواهد هر دو سرویس |
+| I7 | اثبات آمادگی هفت نماد در زمان باز بودن بازار | [ ] | هر هفت نماد Fresh و Ready؛ پنجره و مدت Soak در برنامه پذیرش نهایی تعیین شود |
+
+## 5. Supabase — Schema، RPC و داده
+
+مخزن کد/مستندات: `heydarlouam/trustmoney_engine_v3`  
+پروژه Supabase: `trustmoney_tm`
+
+| شناسه | کار | وضعیت | خروجی مورد انتظار |
+|---|---|---|---|
+| S1 | حفظ Supabase به‌عنوان مرجع User، Account، Balance، Transaction و Order History | [x] | قرارداد داده |
+| S2 | حفظ Financial RPCهای مستقیم و تراکنشی؛ مستقل از روشن بودن Engine | [x] | مهاجرت Cutover و قرارداد فعلی |
+| S3 | اطمینان از اینکه Engine، `financial_events` را Poll/Claim/Lease/Apply نمی‌کند | [x] | مجوزهای RPC و کد Engine |
+| S4 | تکمیل و بازبینی Order Intent و Order/Pending Fill/Liquidation Sync RPCها | [~] | قرارداد idempotent و محدود به service_role |
+| S5 | بررسی و تعیین تکلیف اختلاف مستندات مالی قدیمی با Cutover جدید | [~] | به‌روزرسانی اسناد قدیمی؛ عدم تغییر منطق مالی بدون نیاز |
+| S6 | بازبینی PR #31 اسنپ‌شات Schema و اطمینان از DDL-only بودن آن | [~] | بدون داده، Secret یا اعمال خودکار روی Live |
+| S7 | بازیابی ۱۶ منبع اصلی Migration مفقود از منبع معتبر | [ ] | فقط نسخه‌های اصلی؛ SQL تاریخی حدس زده نشود |
+| S8 | اگر بازیابی دقیق ممکن نبود، تولید Canonical Schema Baseline با برچسب روشن | [ ] | Snapshot مرجع و اثبات Rebuild روی دیتابیس ایزوله |
+| S9 | تثبیت روش Backup، نگهداری Snapshot و Restore Drill | [ ] | نسخه پشتیبان قابل بازیابی و گزارش Restore |
+| S10 | بازبینی RLS، Policies، Grants، SECURITY DEFINER، search_path و دسترسی نقش‌ها | [~] | ماتریس مجوزها و گزارش امنیتی |
+| S11 | بررسی هشدارهای باقیمانده Supabase و تعیین اقدام/پذیرش ریسک | [~] | هشدار Auth leaked-password protection قبلاً ثبت شده؛ وضعیت روز باید دوباره خوانده شود |
+| S12 | عدم ایجاد Table/Column/Migration جدید بدون نیاز اثبات‌شده و تأیید صریح | [x] | قاعده ثابت پروژه |
+
+**یادداشت صحت داده:** اعداد ۳۳ Migration ثبت‌شده، ۱۷ فایل SQL موجود و ۱۶ منبع تاریخی مفقود، آخرین اعداد ثبت‌شده در مستندات هستند و ممیزی زنده جدید محسوب نمی‌شوند. پیش از پذیرش نهایی باید وضعیت Live دوباره فقط‌خواندنی بررسی شود.
+
+## 6. Cloudflare Order Worker
+
+مخزن: `heydarlouam/trustmoney-order-worker`
+
+| شناسه | کار | وضعیت | خروجی مورد انتظار |
+|---|---|---|---|
+| W1 | بازبینی مسیرهای HTTP، احراز هویت، اعتبارسنجی و Idempotency | [~] | کد موجود و PRهای قبلی؛ تطبیق با Engine فعلی |
+| W2 | محدود نگه‌داشتن Worker به Gateway سفارش | [~] | هیچ Deposit/Withdrawal/Admin Financial Workflow در Worker نباشد |
+| W3 | تطبیق API Request/Response با Intake و Order Intent Engine | [ ] | قرارداد نسخه‌بندی‌شده و خطاهای استاندارد |
+| W4 | مدیریت Timeout، Retry و درخواست‌های تکراری بدون سفارش تکراری | [ ] | Retry امن و شناسه درخواست پایدار |
+| W5 | تکمیل Observability، Rate Limit، Abuse Protection و Runbook | [ ] | لاگ امن، بدون Token و اطلاعات حساس |
+| W6 | پذیرش زنده Worker → Engine و رفتار قطع/وصل Engine | [ ] | فقط بعد از آماده بودن Engine |
+| W7 | استقرار و Rollback | [ ] | پس از بسته‌شدن Gateهای Engine و تأیید صریح |
+
+**قید انتشار:** Order Worker تا بسته‌شدن Gateهای Single Engine و تأیید صریح، به Production متصل یا Deploy نشود.
+
+## 7. Flutter و تجربه کاربر
+
+**وضعیت دسترسی:** مخزن Flutter در GitHub متصل‌شده فعلی در دسترس نیست؛ بنابراین این بخش هنوز ممیزی کد نشده است.
+
+| شناسه | کار | وضعیت | وابستگی / خروجی |
+|---|---|---|---|
+| F1 | اتصال مخزن Flutter به دسترسی GitHub پروژه | مسدود | دسترسی مخزن لازم است |
+| F2 | تطبیق Login/Profile/Account با قرارداد Supabase | [ ] | مخزن Flutter |
+| F3 | تطبیق درخواست Deposit/Withdrawal و پاسخ synchronous RPC | [ ] | پاسخ مالی بدون نیاز به Engine |
+| F4 | تطبیق Admin/Deputy permissions و نمایش عملیات مالی | [ ] | Admin مجاز؛ Deputy فقط خواندنی |
+| F5 | اتصال قیمت‌ها به Price Worker و مدیریت stale/disconnected/closed | [ ] | قرارداد Feed |
+| F6 | اتصال سفارش‌ها از مسیر Order Worker و نمایش وضعیت واقعی سفارش | [ ] | قرارداد Gateway و Engine |
+| F7 | مدیریت خطا، Retry، Idempotency و قطع اینترنت در UI | [ ] | جلوگیری از ارسال چندباره سفارش |
+| F8 | بررسی امنیت Client، عدم وجود Service Role Key و مدیریت Session | [ ] | بازبینی امنیتی Flutter |
+| F9 | پذیرش کامل مسیر کاربر از ثبت‌نام تا معامله و تاریخچه | [ ] | پس از دسترسی به مخزن و تکمیل سرویس‌ها |
+
+## 8. امنیت، عملیات و آمادگی انتشار
+
+| شناسه | کار | وضعیت | خروجی مورد انتظار |
+|---|---|---|---|
+| O1 | بازبینی کامل احراز هویت و مجوزهای بین Flutter، Worker، Engine و Supabase | [~] | ماتریس اعتماد و مجوز |
+| O2 | بازبینی Secretها، Rotation و عدم ثبت در Log | [ ] | فهرست Secretهای لازم و محل نگهداری امن |
+| O3 | تکمیل Health، Readiness، Monitoring و Alerting | [~] | وضعیت مستقل Engine، Price Worker، Order Worker و Supabase |
+| O4 | تکمیل Runbook شروع/توقف، Restart، Recovery و Rollback | [ ] | دستورالعمل عملیاتی |
+| O5 | تکمیل Backup/Restore و Reconciliation پس از بازیابی | [ ] | Restore Drill موفق |
+| O6 | بررسی ظرفیت، Queue Age، Outbox، SQLite growth و محدودیت‌های تک‌نمونه‌ای | [ ] | آستانه و هشدار |
+| O7 | آماده‌سازی محیط سرور Engine و تنظیمات Production | [ ] | هنوز استقرار نهایی تأیید نشده |
+| O8 | تعیین سیاست نگهداری Log، Audit و داده‌های عملیاتی | [ ] | بدون حذف تاریخچه مالی/سفارش |
+| O9 | تهیه Release/Rollback Plan برای هر سرویس | [ ] | ترتیب انتشار و برگشت نسخه |
+| O10 | پذیرش نهایی Demo Production و ثبت تصمیم Go/No-Go | [ ] | فقط پس از عبور از همه Gateها |
+
+## 9. مرحله آخر — اجرای یک‌جای تمام تست‌ها و پذیرش
+
+> **طبق تصمیم پروژه، هیچ تست جدیدی در مراحل توسعه اجرا نمی‌شود.** این بخش آخرین مرحله است و پس از بسته‌شدن اصلاحات کد، قراردادها، مستندات و زیرساخت اجرا خواهد شد. تست‌های تاریخی صرفاً شواهد قبلی‌اند و جای این پذیرش نهایی را نمی‌گیرند.
+
+| شناسه | مجموعه تست نهایی | وضعیت | معیار قبولی |
+|---|---|---|---|
+| T1 | Engine Unit/Integration و Regression کامل | [ ] | تمام تست‌ها سبز؛ بدون تست Skip/Cancelled غیرموجه |
+| T2 | Python Version Matrix، Ruff، Mypy و Dependency Security Scan | [ ] | تمام Jobها روی SHA نهایی موفق |
+| T3 | محاسبات مالی، هفت Instrument، Precision و Boundary | [ ] | تطبیق با مرجع مستقل و قرارداد Supabase |
+| T4 | چرخه کامل Market/Pending، SL/TP، Cancel، Close و Modify | [ ] | بدون وضعیت نامعتبر یا اثر تکراری |
+| T5 | Race و Concurrency: Fill در برابر Cancel/SLTP/Modify و سفارش هم‌زمان | [ ] | نتیجه اتمیک و Idempotent |
+| T6 | Liquidation چندنمادی، Restart و بازیابی | [ ] | کامل یا توقف Fail-Closed؛ بدون Liquidation نیمه‌کاره |
+| T7 | SQLite Crash/Restart، Outbox، Idempotency و پاک‌سازی سفارش | [ ] | Sync پیش از حذف؛ حفظ Tombstone و Audit |
+| T8 | Supabase PostgREST، RLS، RPC، Grants و Financial Workflow | [ ] | مسیرهای User/Admin/Deputy و Exact-once |
+| T9 | Price Worker Durable Object: Restart، Storage Failure، ACK Loss و Replay | [ ] | هیچ Tick تأییدنشده از دست نرود |
+| T10 | Engine ↔ Worker هفت‌نمادی، Sequence/Epoch/Gap/Recovery | [ ] | تحویل بدون شکاف و Ready معتبر |
+| T11 | Network Chaos، Disconnect/Reconnect، Timeout و Rate Limit | [ ] | بازیابی امن و عدم اجرای معامله با داده نامعتبر |
+| T12 | Mixed Load و Soak | [ ] | Queue/Latency/SQLite در حدود تعیین‌شده |
+| T13 | Backup/Restore و تطبیق مجدد با Supabase | [ ] | بازیابی واقعی و بدون از دست‌رفتن تاریخچه |
+| T14 | Order Worker ↔ Engine E2E | [ ] | Auth، Validation، Idempotency و Retry |
+| T15 | Flutter ↔ Supabase/Price Worker/Order Worker E2E | [ ] | مسیر کامل کاربر و نقش‌ها |
+| T16 | Security Review و Release Checklist | [ ] | هیچ Blocker امنیتی باز نماند |
+| T17 | Smoke نهایی پس از Deploy آزمایشی و Rollback Drill | [ ] | سلامت همه سرویس‌ها و برگشت‌پذیری |
+
+**قانون بستن پروژه:** فقط وقتی تمام Gateهای لازم این بخش با SHA، لینک Run، گزارش و نتیجه روشن ثبت شدند، وضعیت پروژه می‌تواند «آماده انتشار دمو» شود. سبز بودن CI به‌تنهایی مجوز Deploy یا استفاده با پول واقعی نیست.
+
+---
+
+## 10. گزارش پیشرفت و ثبت تغییرات
+
+برای هر بسته تکمیل‌شده این اطلاعات ثبت شود:
+
+- تاریخ و شناسه بسته:
+- مخزن / شاخه:
+- SHA قبل و بعد:
+- فایل‌ها و تغییرات:
+- مواردی که عمداً تغییر نکردند:
+- وابستگی‌ها و ریسک‌های باقی‌مانده:
+- شواهد بازبینی کد:
+- شواهد تست نهایی (فقط در مرحله ۹):
+- PR / Commit:
+- وضعیت نهایی و قدم بعدی:
+
+### قواعد غیرقابل‌تغییر
+
+1. کارها یکی‌یکی پیش می‌روند؛ هر بسته قبل از شروع بسته بعدی مستند می‌شود.
+2. تست‌های جدید تا مرحله ۹ اجرا نمی‌شوند.
+3. هیچ Merge، حذف Branch، تغییر Schema/Data، تغییر Secret یا Deploy بدون مجوز صریح انجام نمی‌شود.
+4. Migration تاریخی مفقود بازسازی حدسی نمی‌شود.
+5. هیچ‌گاه اطلاعات مالی، تاریخچه سفارش یا Audit برای ساده‌سازی حذف نمی‌شود.
+6. وضعیت «پیاده‌سازی شده» با «پذیرفته‌شده برای انتشار» یکی نیست.
+
+
+---
+
+## 11. ممیزی تمام برنچ‌های Engine و تصمیم انتقال
+
+**تاریخ ممیزی:** 2026-12-08  
+**مخزن:** `heydarlouam/trustmoney_engine_v3`  
+**شاخه کاری یکپارچه‌سازی:** `integration/engine-refactor`  
+**مبنای انتخاب:** `production-readiness`؛ در مقایسه با `main` در زمان ممیزی 174 commit جلو و 5 commit عقب بود. مقایسه‌ها بر اساس GitHub Compare و PRهای ثبت‌شده انجام شدند. هیچ شاخه‌ای حذف یا Merge نشده است.
+
+| برنچ | حوزه / نتیجه ممیزی | تصمیم |
+|---|---|---|
+| `main` | شاخه پیش‌فرض؛ مبنای نسخه‌های ادغام‌شده PRهای اولیه | مرجع اصلی انتشار؛ فعلاً بدون تغییر |
+| `production-readiness` | تجمیع اصلاحات PRهای 24 تا 29 و پایهٔ مناسب‌تر برای Engine | مبنای شاخه یکپارچه‌سازی |
+| `feat/engine-price-feed-protocol-v1` | پروتکل v1، احراز هویت، Source Cursor، Replay و ACK؛ 50 commit جلو و 69 عقب نسبت به production-readiness | فایل‌های کد و تست مربوط به پروتکل به‌صورت انتخابی منتقل شدند؛ شاخه اصلی حفظ شد |
+| `fix/outbox-account-version-recovery` | اصلاح بازیابی تعارض نسخه حساب؛ PR #24 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
+| `fix/account-snapshot-reconciliation` | Reconciliation حساب‌های دارای سفارش و حساب‌های Idle؛ PR #25 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
+| `fix/order-idempotency-replay` | Idempotency و Replay درخواست سفارش؛ PR #26 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
+| `fix/order-intent-replay-idempotency` | تلاش قبلی برای Replay؛ PR #27 | توسط PR #26 جایگزین شده؛ انتقال نشود |
+| `fix/closed-market-margin-liquidation` | حسابداری Margin در بازار بسته و Liquidation؛ PR #28 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
+| `fix/tick-queue-backpressure-engine` | Tick Journal پایدار، پردازش نمادمحور و Recovery؛ PR #29 | در production-readiness موجود؛ انتقال مجدد لازم نیست |
+| `feature/atomic-liquidation-outbox-recovery` | پیاده‌سازی قدیمی Liquidation/Outbox؛ تاریخچه قدیمی‌تر از نسخه فعلی | با PR #2 و اصلاحات بعدی جایگزین شده؛ انتقال نشود |
+| `phase-1-foundation-hardening` | سخت‌سازی اولیه؛ PR #1 | در main ادغام شده و بسیار قدیمی است |
+| `work/financial-http-acceptance` | پذیرش مالی و چرخه HTTP؛ PR #3 | در main ادغام شده؛ انتقال مجدد لازم نیست |
+| `work/supabase-schema-sync` | مالکیت مالی Supabase و همگام‌سازی Schema؛ PR #4 | در main ادغام شده؛ انتقال مجدد لازم نیست |
+| `work/order-http-lifecycle-coverage` | پوشش HTTP چرخه سفارش؛ PR #5 | در main ادغام شده؛ انتقال مجدد لازم نیست |
+| `work/docs-sync-current-state` | همگام‌سازی وضعیت مستندات؛ PR #6 | در main ادغام شده؛ مرجع وضعیت اکنون این چک‌لیست است |
+| `work/auth-advisory-status` | ثبت هشدار امنیتی Auth؛ PR #8 | در main ادغام شده؛ وضعیت زنده در Gate امنیتی دوباره بررسی شود |
+| `work/market-state-worker-compat` | سازگاری اولیه Feed و Market State؛ PR #9 | توسط PR #21 جایگزین شده؛ انتقال نشود |
+| `work/remove-engine-financial-workflow` | انتقال مالکیت مالی از Engine به Supabase؛ PR #12 | در main ادغام شده؛ معماری فعلی حفظ شود |
+| `work/admin-deputy-read-only` | محدودیت نقش Deputy؛ PR #11 | در main ادغام شده؛ انتقال مجدد لازم نیست |
+| `work/admin-deputy-access-audit` | ممیزی اولیه دسترسی Admin/Deputy؛ PR #14 | توسط PR #15 جایگزین شده |
+| `work/admin-deputy-access-audit-v2` | دسترسی فقط‌خواندنی مدیریت؛ PR #15 | در main ادغام شده؛ انتقال مجدد لازم نیست |
+| `ci/isolated-admin-deputy-rls` | برنچ موقت اجرای تست RLS؛ PR #16 | فقط CI؛ بسته شده و نباید به‌عنوان کد محصول منتقل شود |
+| `ci/admin-deputy-rls-postgrest-verification` | برنچ موقت تأیید JWT/RLS؛ PR #17 | فقط CI/تأیید؛ مبنای محصول نیست |
+| `ops/production-backup-before-admin-deputy-migration` | نسخه اولیه Backup؛ PR #18 | در main ادغام شده و توسط نسخه بعدی Backup تکمیل شده |
+| `ops/public-repo-encrypted-backup` | Backup رمزنگاری‌شده برای مخزن Public؛ PR #19 | در main ادغام شده؛ Run/Restore عملیاتی هنوز Gate جداگانه است |
+| `work/phase-3-engine-resilience` | تاب‌آوری پردازش نماد و حساب؛ PR #20 | در main ادغام شده؛ انتقال مجدد لازم نیست |
+| `work/phase-3-market-state-contract` | قرارداد Market State و Reopen؛ PR #21 | در main ادغام شده؛ انتقال مجدد لازم نیست |
+| `work/admin-deputy-security-audit` | ممیزی امنیتی اولیه Admin/Deputy؛ PR #13 | توسط PR #22 جایگزین شده |
+| `security/admin-deputy-global-read-audit` | ممیزی Global Read برای Deputy؛ PR #22 | در main ادغام شده؛ انتقال مجدد لازم نیست |
+| `work/docs-final-verification` | تکمیل شواهد و مستندات قدیمی | تاریخی؛ مرجع وضعیت جاری نیست |
+| `docs/live-supabase-engine-contract-audit` | ممیزی مستندات قرارداد زنده Supabase؛ PR #23 باز | فقط اسناد منتخب پس از تطبیق وارد می‌شوند؛ PR باز باقی بماند |
+| `automation/supabase-schema-snapshot` | Snapshot زنده Schema؛ PR #31 باز | جداگانه بازبینی شود؛ بدون Merge یا اعمال DDL |
+ 
+### نتیجه انتخاب نسخه‌ها به تفکیک حوزه
+
+| حوزه | نسخه منتخب | وضعیت انتقال |
+|---|---|---|
+| Foundation، Order Lifecycle، Supabase financial ownership | main و PRهای ادغام‌شده 1 تا 23 | در مبنای production-readiness وجود دارد |
+| Outbox account-version recovery | PR #24 | از قبل در مبنا وجود دارد |
+| Account snapshot reconciliation | PR #25 | از قبل در مبنا وجود دارد |
+| Order request idempotency | PR #26؛ نه PR #27 | از قبل در مبنا وجود دارد |
+| Closed-market margin/liquidation | PR #28 | از قبل در مبنا وجود دارد |
+| Durable per-symbol Tick journal/backpressure | PR #29 | از قبل در مبنا وجود دارد |
+| Worker protocol v1 و Engine source cursor | PR #30 + Worker PR #4 | کد Engine به integration منتقل شده؛ Worker هنوز Draft/open است |
+| Live Supabase schema snapshot | PR #31 | جداگانه برای بازبینی نگه داشته شده |
+
+### ثبت تغییرات شاخه یکپارچه‌سازی
+
+- شاخه `integration/engine-refactor` از `production-readiness` ساخته شد.
+- کد پروتکل v1، Source Cursor، Replay/ACK و تست‌های متناظر از PR #30 به‌صورت انتخابی منتقل شدند.
+- مسیر Recovery اصلاح شد: فقط `replay_complete` با `recoveryRequired: false` می‌تواند Recovery محلی را از طریق callback صریح پاک کند.
+- ACK فقط وقتی صف می‌شود که callback ذخیره پایدار صریحاً `True` برگرداند.
+- قرارداد بسته‌شدن خودکار SL/TP با RPC Supabase هم‌راستا شد: Margin اصلی حفظ، `close_reason` و `closed_at` ثبت می‌شوند.
+- Liquidation حساب در Equity غیرمثبت بر اجرای SL/TP و Pending نمادمحور اولویت دارد؛ اگر Quote لازم برای Liquidation در دسترس نباشد، اجرای معاملاتی متوقف و حساب برای تصمیم منسجم بعدی نگه داشته می‌شود.
+- اعتبارسنجی Precision قیمت‌های SL/TP در ایجاد سفارش و Protection Modification یکسان شد.
+- تست‌های Regression متناظر اضافه/اصلاح شدند، اما عمداً اجرا نشده‌اند.
+
+### مواردی که هنوز انتقال یا تأیید نشده‌اند
+
+1. PR #4 در مخزن Price Worker هنوز Draft/open است؛ هیچ Worker deploy یا merge نشده است.
+2. پذیرش واقعی Cloudflare Durable Object ↔ Engine برای Restart، ACK loss، Replay، Retention Gap و Storage Failure اجرا نشده است.
+3. PR #23 اسناد Supabase و PR #31 Schema Snapshot هنوز جداگانه نیازمند بازبینی‌اند.
+4. Flutter repository هنوز در دسترسی GitHub موجود نیست.
+5. تست‌های نهایی تمام مخازن و تست‌های E2E طبق تصمیم پروژه فقط در مرحله پایانی اجرا می‌شوند.
+
