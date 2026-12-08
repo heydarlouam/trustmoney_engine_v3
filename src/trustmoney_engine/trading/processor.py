@@ -89,6 +89,7 @@ class OrderProcessor:
         instrument = self._instrument(symbol)
         validate_size(size, instrument)
         self._validate_protection(side, stop_loss, take_profit)
+        self._validate_protection_precision(instrument, stop_loss, take_profit)
         leverage = self._leverage(snapshot)
         balance = _snapshot_decimal(snapshot, "balance")
         used_margin = _snapshot_decimal(snapshot, "used_margin")
@@ -260,7 +261,9 @@ class OrderProcessor:
             )
             closed = self._replace_order(
                 order, status="closed", version=order.version + 1,
-                exit_price=exit_price, pnl=realized, margin=ZERO,
+                exit_price=exit_price, pnl=realized,
+                close_reason=exit_reason, closed_at=(now or datetime.now(UTC)).isoformat(),
+                cancel_reason=None, reject_reason=None,
             )
             balance += realized
             used_margin -= order.margin
@@ -400,12 +403,7 @@ class OrderProcessor:
             raise ValueError("terminal_order_cannot_be_modified")
         self._validate_protection(order.side, stop_loss, take_profit)
         instrument = self._instrument(order.symbol)
-        precision = Decimal(1).scaleb(-instrument.price_precision)
-        for value in (stop_loss, take_profit):
-            if value is not None and (
-                value <= ZERO or value != value.quantize(precision)
-            ):
-                raise ValueError("protection_price_invalid")
+        self._validate_protection_precision(instrument, stop_loss, take_profit)
         modified = self._replace_order(
             order, stop_loss=stop_loss, take_profit=take_profit, version=order.version + 1
         )
@@ -435,11 +433,7 @@ class OrderProcessor:
             raise ValueError("pending_price_precision_invalid")
         validate_size(new_size, instrument)
         self._validate_protection(order.side, stop_loss, take_profit)
-        for value in (stop_loss, take_profit):
-            if value is not None and (
-                value <= ZERO or value != value.quantize(precision)
-            ):
-                raise ValueError("protection_price_invalid")
+        self._validate_protection_precision(instrument, stop_loss, take_profit)
         if (
             new_size == order.size
             and new_pending_price == order.pending_price
@@ -537,6 +531,17 @@ class OrderProcessor:
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise ValueError("account_leverage_invalid")
         return value
+
+    @staticmethod
+    def _validate_protection_precision(
+        instrument: Instrument,
+        stop_loss: Decimal | None,
+        take_profit: Decimal | None,
+    ) -> None:
+        precision = Decimal(1).scaleb(-instrument.price_precision)
+        for value in (stop_loss, take_profit):
+            if value is not None and value != value.quantize(precision):
+                raise ValueError("protection_price_invalid")
 
     @staticmethod
     def _validate_protection(
