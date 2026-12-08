@@ -57,7 +57,8 @@ Real PostgREST HTTP integration verifies:
 - Last valid quote retained for closed markets but not used for normal execution.
 - Pending triggers and SL/TP deferred while closed.
 - Open symbols continue independently.
-- Pending placement while closed is accepted but not triggered until live reopen.
+- New pending placement is rejected while closed. A request accepted while open
+  but reaching Intake after close is deferred without consuming an attempt until reopen.
 - Market orders and manual close are rejected for closed/unknown markets.
 - Account liquidation can use last-known closed-market prices; Outbox records
   price provenance and timestamps.
