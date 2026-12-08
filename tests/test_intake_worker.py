@@ -682,3 +682,57 @@ def test_pending_order_accepted_before_market_close_defers_without_attempt_until
     account_after = store.load_account("u1")
     assert account_after is not None
     assert account_after["pending_margin"] == "63.33333333"
+
+
+def test_synced_rejected_order_intent_releases_user_fifo(tmp_path: Path) -> None:
+    store, _, _, _ = _setup(tmp_path)
+    now = datetime.now(UTC)
+    first = {
+        "request_id": "rejected-first", "user_id": "u1", "account_id": "a1",
+        "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+        "order_type": "market", "size": "0.10",
+    }
+    second = {
+        "request_id": "next-request", "user_id": "u1", "account_id": "a1",
+        "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+        "order_type": "market", "size": "0.10",
+    }
+    store.accept_request(first["request_id"], "u1", "place_order", first, now.isoformat())
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE intake_queue SET status='failed',attempts=max_attempts,last_error=? WHERE request_id=?",
+            ("ValueError: insufficient_free_margin", first["request_id"]),
+        )
+    # State 2 is written only after Supabase confirms the rejection.
+    store.mark_order_intent_rejected(first["request_id"])
+    later = (now + timedelta(seconds=1)).isoformat()
+    store.accept_request(second["request_id"], "u1", "place_order", second, later)
+
+    claimed = store.claim_intake()
+
+    assert [item["request_id"] for item in claimed] == ["next-request"]
+
+
+def test_unsynchronized_failed_order_intent_keeps_user_fifo_blocked(tmp_path: Path) -> None:
+    store, _, _, _ = _setup(tmp_path)
+    now = datetime.now(UTC)
+    first = {
+        "request_id": "failed-unsynced", "user_id": "u1", "account_id": "a1",
+        "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+        "order_type": "market", "size": "0.10",
+    }
+    second = {
+        "request_id": "must-wait", "user_id": "u1", "account_id": "a1",
+        "operation": "place_order", "symbol": "XAUUSD", "side": "buy",
+        "order_type": "market", "size": "0.10",
+    }
+    store.accept_request(first["request_id"], "u1", "place_order", first, now.isoformat())
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE intake_queue SET status='failed',attempts=max_attempts,last_error=? WHERE request_id=?",
+            ("ValueError: insufficient_free_margin", first["request_id"]),
+        )
+    later = (now + timedelta(seconds=1)).isoformat()
+    store.accept_request(second["request_id"], "u1", "place_order", second, later)
+
+    assert store.claim_intake() == []
